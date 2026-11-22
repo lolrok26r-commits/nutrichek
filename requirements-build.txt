@@ -1,0 +1,3 @@
+-r requirements.txt
+pyinstaller>=6.6
+pillow>=10.3      # only for tools/make_icon.py and the tests
