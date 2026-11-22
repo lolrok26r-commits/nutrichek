@@ -5,6 +5,9 @@ on:
   push:
     tags: ["v*"]
 
+permissions:
+  contents: write      # to attach the .dmg to a release
+
 jobs:
   build:
     runs-on: macos-latest      # Apple Silicon (arm64)
