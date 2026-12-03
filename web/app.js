@@ -1930,6 +1930,61 @@
       hideProgress();
     });
   }
+
+  function readEntry(entry, prefix) {
+    return new Promise((resolve) => {
+      if (entry.isFile) {
+        entry.file((f) => resolve([{ file: f, relPath: prefix + f.name }]), () => resolve([]));
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const acc = [];
+        const more = () => reader.readEntries((batch) => {
+          if (!batch.length) {
+            Promise.all(acc.map((en) => readEntry(en, prefix + entry.name + "/"))).then((r) => resolve(r.flat()));
+            return;
+          }
+          acc.push(...batch);
+          more();
+        }, () => resolve([]));
+        more();
+      } else {
+        resolve([]);
+      }
+    });
+  }
+  function dropEntries(entries, fid) {
+    return guardBusy(async () => {
+      const ok = entries.filter((e) => /\.(txt|docx|pdf)$/i.test(e.file.name));
+      const failed = entries.filter((e) => !ok.includes(e)).map((e) => ({ name: e.relPath, error: 'Поддерживаются только .txt, .docx и .pdf.' }));
+      let folderId = fid;
+      if (folderId === null) {
+        const top = (entries[0] && entries[0].relPath ? entries[0].relPath.split('/')[0] : '') || 'Импорт';
+        const r = await call('ensure_folder', top, S.activeId);
+        if (!r.ok) return showBanner(r.error);
+        folderId = r.data.folder_id;
+        setLibrary(r.data);
+      }
+      let added = 0;
+      for (let i = 0; i < ok.length; i++) {
+        const e = ok[i];
+        showProgress(`Добавляю ${i + 1} из ${ok.length}: ${e.relPath}`, i / ok.length);
+        let res;
+        try {
+          res = await call('load_document_bytes', e.file.name, toBase64(await e.file.arrayBuffer()), folderId, S.activeId);
+        } catch (err) {
+          res = { ok: false, error: 'Не удалось прочитать файл.' };
+        }
+        if (res.ok) { added++; setLibrary(res.data); } else failed.push({ name: e.relPath, error: res.error });
+      }
+      showProgress(`Добавлено файлов: ${added} из ${entries.length}`, 1);
+      setExpanded(folderId, added <= 12);
+      renderKb();
+      const msg = failureText(failed);
+      if (msg) showBanner(msg);
+      await sleep(700);
+      hideProgress();
+    });
+  }
   async function describeFolder(fid) {
     const f = findFolder(fid);
     if (!f) return;
@@ -2022,9 +2077,21 @@
       document.body.classList.remove('dragging');
       const box = e.target.closest && e.target.closest('.kb-folder:not(.kb-new-folder)');
       clearOver();
-      const files = e.dataTransfer && e.dataTransfer.files;
-      if (!files || !files.length) return;
       let fid = box ? +box.dataset.fid : null;
+      const dt = e.dataTransfer;
+      const roots = dt && dt.items
+        ? [...dt.items].filter((it) => it.kind === 'file')
+            .map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean)
+        : [];
+      if (roots.some((en) => en.isDirectory)) {      // a dropped folder: all its files into one folder
+        Promise.all(roots.map((en) => readEntry(en, ''))).then((groups) => {
+          const items = groups.flat();
+          if (items.length) dropEntries(items, fid);
+        });
+        return;
+      }
+      const files = dt && dt.files;
+      if (!files || !files.length) return;
       if (fid === null && S.folders.length === 1) fid = S.folders[0].id;
       if (fid === null) {
         showBanner(S.folders.length ? 'Перетащите файлы прямо на нужную папку в списке слева.' : 'Сначала создайте папку, потом перетащите файлы на неё.');
@@ -2507,18 +2574,13 @@
         <p id="dl-status" class="dl-status"></p>
         <div class="dl-progress"><i id="dl-bar"></i></div>
         <div class="dl-row">
-          <span id="dl-folder" class="dl-status" style="flex:1;margin:0">Папка не выбрана</span>
-          <button id="dl-pick" class="btn btn-soft sm" type="button">Папка…</button>
-        </div>
-        <div class="dl-row">
-          <button id="dl-start" class="btn btn-primary sm" type="button">Скачать</button>
+          <button id="dl-start" class="btn btn-primary sm" type="button">Скачать в приложение</button>
           <button id="dl-stop" class="btn btn-soft sm" type="button">Стоп</button>
         </div>
         <div id="dl-list" class="dl-list"></div>
       </div>`;
     $('#stage').append(panel);
 
-    let dest = '';
     const status = (t) => { const s = $('#dl-status'); if (s) s.textContent = t || ''; };
     const show = () => { panel.classList.add('open'); btn.classList.add('on'); };
     const hide = () => { panel.classList.remove('open'); btn.classList.remove('on'); };
@@ -2538,17 +2600,9 @@
       const r = await call('dl_scan', $('#dl-url').value);
       if (r.ok) status('Сканирую уроки…'); else status(r.error);
     });
-    $('#dl-pick').addEventListener('click', async () => {
-      const r = await call('pick_folder');
-      if (!r.ok) return status(r.error);
-      if (r.data.cancelled) return;
-      dest = r.data.path;
-      $('#dl-folder').textContent = dest;
-    });
     $('#dl-start').addEventListener('click', async () => {
-      if (!dest) return status('Сначала выберите папку.');
-      const r = await call('dl_start', dest);
-      status(r.ok ? 'Скачиваю…' : r.error);
+      const r = await call('dl_start');
+      status(r.ok ? 'Добавляю файлы в базу знаний…' : r.error);
     });
     $('#dl-stop').addEventListener('click', () => call('dl_cancel'));
 
@@ -2566,7 +2620,7 @@
       });
       const files = list.filter((t) => t.kind === 'file').length;
       const vids = list.length - files;
-      status(`Найдено файлов: ${files}` + (vids ? `, видео: ${vids}` : '') + '. Выберите папку и нажмите «Скачать».');
+      status(`Найдено файлов: ${files}` + (vids ? `, видео: ${vids}` : '') + '. Нажмите «Скачать в приложение».');
     }
     function item(d) {
       const row = [...$('#dl-list').children].find((r) => r.dataset.url === d.url);
@@ -2580,7 +2634,7 @@
     }
     function done(d) {
       $('#dl-bar').style.width = '100%';
-      status(`Готово: ${d.done} из ${d.total}. Файлы сохранены в «${dest}».`);
+      status(`Готово: ${d.done} из ${d.total}. Файлы добавлены в базу знаний приложения.`);
     }
 
     dlUI = { status, renderTasks, item, done, show };
@@ -2605,7 +2659,7 @@
     const msg = !r.ok ? r.error
       : r.data.need_login
         ? 'Открыл отдельное окно для входа на edpro. Войдите в НЁМ (не в своём браузере) — загрузка начнётся автоматически. Если окно не появилось, нажмите «Войти на edpro» в панели «Загрузки».'
-        : 'Запустил загрузку с edpro. Прогресс — в панели «Загрузки», файлы сохранятся в папку «Загрузки/edpro».';
+        : 'Запустил загрузку с edpro. Прогресс — в панели «Загрузки», файлы добавятся в базу знаний приложения.';
     const note = el('article', 'msg a explain');
     note.innerHTML = '<div class="a-head"><span class="badge info"><span>Чат</span></span></div><div class="x-text rt"></div>';
     richBlocks($('.x-text', note), msg);

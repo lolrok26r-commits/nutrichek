@@ -35,6 +35,7 @@ MAX_QUESTION = 2000
 MAX_PARALLEL_CALLS = 3     # simultaneous model calls across all sessions
 INDEX_CACHE = 3            # file sets kept ready for search
 DOC_EXT = (".txt", ".docx", ".pdf")
+SUPPORTED_IMPORT_EXT = (".txt", ".docx", ".pdf")   # formats the knowledge base can index
 MAX_FOLDER_FILES = 2000    # files taken from one folder of the disk
 
 
@@ -76,10 +77,10 @@ class _Job:
 class _ImportJob:
     """Files being added to a folder in the background."""
 
-    def __init__(self, paths: list[str], folder_id: int | None):
+    def __init__(self, items: list[tuple[str, int | None]]):
         self.id = uuid.uuid4().hex
-        self.paths = paths
-        self.folder_id = folder_id
+        self.items = items                       # [(path, library folder id)]
+        self.folder_id = items[0][1] if items else None
         self.state = "running"      # running | done
         self.done = 0
         self.added = 0
@@ -122,6 +123,7 @@ class Api:
         self._dl_job: dict[str, Any] | None = None
         self._pending_download: str | None = None
         self._watching = False
+        self._dl_course_title: str = ""
 
     # ------------------------------------------------------------ plumbing
     def attach_window(self, window: Any) -> None:
@@ -318,6 +320,16 @@ class Api:
         return {"folder": folder, **self._library(session_id)}
 
     @_safe
+    def ensure_folder(self, name: str, session_id: str | None = None) -> dict[str, Any]:
+        """Find or create a library folder with this exact name (used when a whole folder is dropped)."""
+        name = " ".join((name or "").split())[:120] or "Папка"
+        for f in self._storage.list_library(None):
+            if f["name"] == name:
+                return {"folder_id": int(f["id"]), **self._library(session_id)}
+        folder = self._storage.create_folder(name)
+        return {"folder_id": int(folder["id"]), **self._library(session_id)}
+
+    @_safe
     def rename_folder(self, folder_id: int, name: str, session_id: str | None = None) -> dict[str, Any]:
         try:
             ok = self._storage.rename_folder(int(folder_id), name)
@@ -408,11 +420,11 @@ class Api:
         if not chosen:
             return {"cancelled": True}
         paths = [str(p) for p in (chosen if isinstance(chosen, (list, tuple)) else [chosen])]
-        return {"cancelled": False, "job_id": self._start_import(paths, folder, session_id)}
+        return {"cancelled": False, "job_id": self._start_import([(p, folder) for p in paths], session_id)}
 
     @_safe
     def pick_disk_folder(self, folder_id: int | None = None, session_id: str | None = None) -> dict[str, Any]:
-        """Choose a folder on the computer: its files (also in subfolders) go into one library folder.
+        """Choose a folder on the computer: its files keep their subfolder structure as library folders.
         Without folder_id a new library folder with the same name is created."""
         chosen = self._dialog("folder")
         if not chosen:
@@ -420,29 +432,33 @@ class Api:
         root = str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
         if not os.path.isdir(root):
             raise err("parse_failed")
-        paths: list[str] = []
+        items = self._collect_disk_items(root, folder_id)
+        if not items:
+            raise err("parse_failed", "В этой папке нет файлов .txt, .docx или .pdf.")
+        return {"cancelled": False, "job_id": self._start_import(items, session_id)}
+
+    def _collect_disk_items(self, root: str, folder_id: int | None) -> list[tuple[str, int | None]]:
+        """(path, folder id) for every document; all files go into ONE library folder."""
+        base_name = os.path.basename(root.rstrip("\\/")) or "Папка"
+        if folder_id is None:
+            base_id = self._storage.create_folder(base_name)["id"]
+        else:
+            base_id = self._target_folder(folder_id)
+        items: list[tuple[str, int | None]] = []
         for base, dirs, files in os.walk(root):
             dirs.sort()
             for f in sorted(files):
                 if f.lower().endswith(DOC_EXT) and not f.startswith("~$"):
-                    paths.append(os.path.join(base, f))
-                    if len(paths) >= MAX_FOLDER_FILES:
-                        break
-            if len(paths) >= MAX_FOLDER_FILES:
-                break
-        if not paths:
-            raise err("parse_failed", "В этой папке нет файлов .txt, .docx или .pdf.")
-        if folder_id is None:
-            folder = self._storage.create_folder(os.path.basename(root.rstrip("\\/")) or "Папка")["id"]
-        else:
-            folder = self._target_folder(folder_id)
-        return {"cancelled": False, "folder_id": folder, "job_id": self._start_import(paths, folder, session_id)}
+                    items.append((os.path.join(base, f), base_id))
+                    if len(items) >= MAX_FOLDER_FILES:
+                        return items
+        return items
 
-    def _start_import(self, paths: list[str], folder_id: int | None, session_id: str | None) -> str:
+    def _start_import(self, items: list[tuple[str, int | None]], session_id: str | None) -> str:
         with self._jobs_lock:
             if any(isinstance(j, _ImportJob) and j.state == "running" for j in self._imports.values()):
                 raise err("import_busy")
-            job = _ImportJob(paths, folder_id)
+            job = _ImportJob(items)
             self._imports[job.id] = job
             for old in [k for k, j in self._imports.items() if j.state != "running"][:-3]:
                 del self._imports[old]
@@ -450,13 +466,13 @@ class Api:
         return job.id
 
     def _run_import(self, job: "_ImportJob", session_id: str | None) -> None:
-        for path in job.paths:
+        for path, folder_id in job.items:
             name = os.path.basename(path)
             job.current = name
             try:
                 with open(path, "rb") as fh:
                     data = fh.read()
-                self._load(name, data, session_id, job.folder_id)
+                self._load(name, data, session_id, folder_id)
                 job.added += 1
             except AppError as exc:
                 job.failed.append({"name": name, "error": exc.message})
@@ -472,7 +488,7 @@ class Api:
         job = self._imports.get(job_id)
         if not job:
             raise err("internal")
-        out = {"state": job.state, "total": len(job.paths), "done": job.done, "added": job.added,
+        out = {"state": job.state, "total": len(job.items), "done": job.done, "added": job.added,
                "current": job.current, "failed": job.failed, "folder_id": job.folder_id}
         if job.state != "running":
             out.update(self._library(session_id))
@@ -1045,6 +1061,8 @@ class Api:
     def _dl_course_worker(self, url: str, job: dict[str, Any]) -> None:
         try:
             opener = downloader.make_opener(self._dl_cookies)
+            course = downloader.fetch(opener, url)
+            self._dl_course_title = downloader.parse_course_title(course) or "edpro"
             tasks = downloader.collect_course(
                 opener, url,
                 lambda i, n, title: self._emit("dl_scan", done=i, total=n, lesson=title),
@@ -1054,7 +1072,7 @@ class Api:
         except Exception as exc:
             self._emit("dl_error", message=str(exc))
             return
-        self._dl_download_worker(downloader.DEFAULT_DIR, job)
+        self._dl_download_worker(job)
 
     @_safe
     def dl_scan(self, course_url: str) -> dict[str, Any]:
@@ -1073,6 +1091,8 @@ class Api:
     def _dl_scan_worker(self, url: str, job: dict[str, Any]) -> None:
         try:
             opener = downloader.make_opener(self._dl_cookies)
+            course = downloader.fetch(opener, url)
+            self._dl_course_title = downloader.parse_course_title(course) or "edpro"
             tasks = downloader.collect_course(
                 opener, url,
                 lambda i, n, title: self._emit("dl_scan", done=i, total=n, lesson=title),
@@ -1087,36 +1107,47 @@ class Api:
         return {"url": t.url, "name": t.name, "lesson": t.lesson, "kind": t.kind, "status": t.status}
 
     @_safe
-    def dl_start(self, dest: str) -> dict[str, Any]:
-        """Download the found files into dest (background; progress arrives as events)."""
+    def dl_start(self) -> dict[str, Any]:
+        """Import the found files into a library folder named after the course."""
         if not self._dl_tasks:
             raise err("internal", "Сначала найдите файлы кнопкой «Найти файлы».")
-        dest = (dest or "").strip()
-        if not dest:
-            raise err("internal", "Выберите папку для сохранения.")
         job = {"stop": threading.Event()}
         self._dl_job = job
-        threading.Thread(target=self._dl_download_worker, args=(dest, job), daemon=True).start()
+        threading.Thread(target=self._dl_download_worker, args=(job,), daemon=True).start()
         return {"started": True}
 
-    def _dl_download_worker(self, dest: str, job: dict[str, Any]) -> None:
+    def _dl_folder_id(self, title: str) -> int:
+        """A library folder for the course, reused if it already exists."""
+        name = (f"edpro · {title}" if title else "edpro").strip()
+        for f in self._storage.list_library(None):
+            if f["name"] == name:
+                return int(f["id"])
+        return int(self._storage.create_folder(name)["id"])
+
+    def _dl_download_worker(self, job: dict[str, Any]) -> None:
         opener = downloader.make_opener(self._dl_cookies)
+        folder_id = self._dl_folder_id(self._dl_course_title or "edpro")
         tasks = [t for t in self._dl_tasks if t.kind == "file"]
         total = len(tasks)
         done = 0
         for t in tasks:
             if job["stop"].is_set():
                 break
-            folder = os.path.join(dest, downloader.safe_name(t.lesson or "Урок", "Урок"))
             try:
-                t.path = downloader.download(opener, t.url, folder, t.name)
+                ext = os.path.splitext(t.name)[1].lower()
+                if ext not in SUPPORTED_IMPORT_EXT:
+                    raise err("parse_failed", "Формат файла пока не поддерживается приложением")
+                data = downloader.fetch_bytes(opener, t.url)
+                self._load(t.name, data, None, folder_id)
                 t.status = "done"
+            except AppError as exc:
+                t.status, t.error = "error", exc.message
             except Exception as exc:
                 t.status, t.error = "error", str(exc)
             done += 1
-            self._emit("dl_item", url=t.url, name=t.name, status=t.status, path=t.path,
+            self._emit("dl_item", url=t.url, name=t.name, status=t.status, path="",
                        done=done, total=total)
-        self._emit("dl_done", done=done, total=total)
+        self._emit("dl_done", done=done, total=total, folder_id=folder_id)
 
     @_safe
     def dl_cancel(self) -> dict[str, Any]:

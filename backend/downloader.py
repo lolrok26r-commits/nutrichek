@@ -70,6 +70,22 @@ def parse_lesson_title(page: str) -> str:
     return clean(m.group(1)) if m else ""
 
 
+def parse_course_title(page: str) -> str:
+    m = re.search(r"<title>(.*?)</title>", page or "", re.I | re.S)
+    if not m:
+        return ""
+    title = clean(m.group(1))
+    if " - " in title:               # e.g. "Кабинет - Библиотека нутрициолога"
+        title = title.split(" - ", 1)[1]
+    return title.strip()
+
+
+def fetch_bytes(opener: urllib.request.OpenerDirector, url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with opener.open(req, timeout=180) as resp:
+        return resp.read()
+
+
 def _article(page: str) -> str:
     m = _ARTICLE_RE.search(page or "")
     return m.group(1) if m else (page or "")
