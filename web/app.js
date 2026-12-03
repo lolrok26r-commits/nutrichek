@@ -2345,14 +2345,66 @@
   }
   async function installUpdate() {
     const install = $('#update-install');
-    install.disabled = true;
-    $('#update-text').textContent = 'Устанавливаю обновление…';
+    const text = $('#update-text');
+    if (install) install.disabled = true;
+    if (text) text.textContent = 'Устанавливаю обновление…';
     const r = await call('install_update');
-    install.disabled = false;
-    if (!r.ok) { $('#update-text').textContent = r.error; return; }
-    $('#update-text').textContent = r.data.started
+    if (install) install.disabled = false;
+    if (!r.ok) { if (text) text.textContent = r.error; return; }
+    if (text) text.textContent = r.data.started
       ? 'Обновляю. NutriChek закроется, заменит свои файлы и откроется уже новой версией. Ваши документы и история сохранятся.'
       : 'Страница загрузки открыта в браузере.';
+  }
+
+  /* Like Telegram: one silent check when the app opens, and a top button if an update is ready. */
+  let updateCta = null;
+  function ensureUpdateCtaStyle() {
+    if ($('#update-cta-style')) return;
+    const st = document.createElement('style');
+    st.id = 'update-cta-style';
+    st.textContent = `
+      .update-cta { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; margin-right: 4px;
+        border-radius: 999px; border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+        background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent);
+        font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+        transition: background-color .3s var(--ease), box-shadow .3s var(--ease), transform .3s var(--ease);
+        animation: updateCtaIn .45s var(--ease) backwards; }
+      .update-cta:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: 0 0 22px var(--glow); }
+      .update-cta:active { transform: scale(.97); }
+      .update-cta:disabled { opacity: .6; cursor: default; }
+      .update-cta .update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+        box-shadow: 0 0 0 0 var(--glow); animation: updatePulse 2s ease-in-out infinite; }
+      @keyframes updateCtaIn { from { opacity: 0; transform: translateY(-6px) scale(.96); } to { opacity: 1; transform: none; } }
+      @keyframes updatePulse { 0%, 100% { box-shadow: 0 0 0 0 var(--glow); } 50% { box-shadow: 0 0 0 6px transparent; } }
+      @media (prefers-reduced-motion: reduce) { .update-cta, .update-cta .update-dot { animation: none !important; } }
+    `;
+    document.head.appendChild(st);
+  }
+  function showUpdateCta(info) {
+    if (!info || !info.available) return;
+    if (updateCta) { updateCta.title = `Доступна версия ${info.latest}`; return; }
+    ensureUpdateCtaStyle();
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'update-cta';
+    b.className = 'update-cta';
+    b.title = `Доступна версия ${info.latest} (у вас ${info.current})`;
+    b.innerHTML = '<span class="update-dot"></span><span>Обновиться</span>';
+    b.addEventListener('click', () => {
+      b.disabled = true;
+      const label = b.querySelector('span:last-child');
+      if (label) label.textContent = 'Обновляю…';
+      installUpdate();
+    });
+    const right = $('.topbar-right');
+    if (right) right.insertBefore(b, $('#gear'));
+    updateCta = b;
+  }
+  async function autoCheckUpdate() {
+    const r = await call('check_update');
+    if (!r || !r.ok || !r.data) return;
+    updateInfo = r.data;
+    if (r.data.available) showUpdateCta(r.data);
   }
 
   /* ----------------------------------------------------------- settings */
@@ -2586,6 +2638,7 @@
     resumeBatch(S.activeId);
     updateHasText();
     qInput.focus();
+    setTimeout(autoCheckUpdate, 1000);   // one silent check on open; a top button appears if an update is ready
   }
 
   init();
