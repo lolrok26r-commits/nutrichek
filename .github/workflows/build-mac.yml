@@ -32,6 +32,22 @@ jobs:
       - name: Ad-hoc sign (Apple Silicon refuses unsigned code)
         run: codesign --force --deep --sign - dist/NutriChek.app
 
+      - name: Smoke-test the bundle (PyObjC/WebKit, web assets, API)
+        run: ./dist/NutriChek.app/Contents/MacOS/NutriChek --selftest
+
+      - name: Launch smoke test (best effort)
+        continue-on-error: true
+        run: |
+          ./dist/NutriChek.app/Contents/MacOS/NutriChek --debug > /tmp/nutrichek-gui.log 2>&1 &
+          APP_PID=$!
+          sleep 10
+          if kill -0 "$APP_PID" 2>/dev/null; then
+            echo "GUI stayed alive for 10s"
+            kill "$APP_PID" 2>/dev/null || true
+          else
+            echo "GUI exited early:"; cat /tmp/nutrichek-gui.log
+          fi
+
       - name: Make the .dmg (app + shortcut to Applications)
         run: |
           mkdir -p dmg

@@ -213,7 +213,7 @@ class Api:
             "sessions": sessions,
             "documents": self._storage.list_documents(),
             "folders": self._storage.list_library(None),
-            "features": {"ocr": ocr.available(), "windows": sys.platform == "win32"},
+            "features": {"ocr": ocr.available(), "windows": sys.platform == "win32", "mac": sys.platform == "darwin"},
         }
 
     # ------------------------------------------------------------ settings
@@ -986,6 +986,18 @@ class Api:
             updater.self_replace(path, sys.executable)
             if self._window is not None:        # exit so the helper can overwrite the running exe
                 threading.Timer(2.5, self._window.destroy).start()
+            return {"started": True, **info}
+        if sys.platform == "darwin" and info.get("dmg_url") and getattr(sys, "frozen", False):
+            # macOS: download the .dmg, then a helper swaps the whole .app bundle after we quit
+            path = updater.download(info["dmg_url"], lambda v: self._emit("update_progress", value=round(v, 3)))
+            bundle = os.path.abspath(os.path.join(os.path.dirname(sys.executable), "..", ".."))
+            if not bundle.endswith(".app"):
+                raise err("update_failed")
+            self._log.info("Replacing the app bundle %s with %s", bundle, path)
+            self._settings.update({"whats_new": {"version": info["latest"], "notes": info["notes"]}})
+            updater.self_replace_mac(path, bundle)
+            if self._window is not None:        # exit so the helper can swap the bundle
+                threading.Timer(1.2, self._window.destroy).start()
             return {"started": True, **info}
         if info["page"]:
             webbrowser.open(info["page"])

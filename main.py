@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 import webview
@@ -12,10 +13,32 @@ from backend.paths import app_data_dir, resource_path
 from backend.themeboot import write_boot_script
 
 
+def _selftest() -> int:
+    """Verify that the packaged build can import the GUI stack and find its web assets."""
+    if sys.platform == "darwin":
+        import webview.platforms.cocoa  # noqa: F401  (proves PyObjC/WebKit were bundled)
+    for name in ("web/index.html", "web/style.css", "web/fx.css", "web/fx.js",
+                 "web/app.js", "web/boot.js"):
+        path = resource_path(name)
+        if not os.path.exists(path):
+            print("SELFTEST FAIL missing:", path)
+            return 1
+    result = Api().bootstrap()
+    if not isinstance(result, dict) or not result.get("ok"):
+        print("SELFTEST FAIL bootstrap:", result)
+        return 1
+    print("SELFTEST OK", __version__)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="NutriChek")
     parser.add_argument("--debug", action="store_true", help="open developer tools")
+    parser.add_argument("--selftest", action="store_true", help="check the build and exit")
     args = parser.parse_args()
+
+    if args.selftest:
+        return _selftest()
 
     api = Api()
     theme = api._settings.get("theme")

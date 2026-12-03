@@ -24,7 +24,7 @@
 
   /* -------------------------------------------------------------- icons */
   const svg = (inner) =>
-    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true">${inner}</svg>`;
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
 
   function gearPath() {            // 8-tooth gear, generated so the geometry is exact
     const cx = 12, cy = 12, rOut = 10, rIn = 7.6, teeth = 8;
@@ -75,6 +75,11 @@
     mkNone: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
     gear: svg(gearPath()),
   };
+  /* one eye for both states: the lid closes and opens (see .kb-eye in fx.css) */
+  const EYE = '<svg class="eye" viewBox="0 0 24 24" aria-hidden="true"><path class="eye-o" d="M2 12C2 12 5.6 5 12 5S22 12 22 12S18.4 19 12 19S2 12 2 12Z"/>' +
+    '<g class="eye-iris"><circle cx="12" cy="12" r="3"/></g><path class="eye-lash" d="M7 15.8l-1.4 2.2M12 17v2.8M17 15.8l1.4 2.2"/></svg>';
+  const FOLDER = '<svg class="fi" viewBox="0 0 24 24" aria-hidden="true"><path class="fi-back" d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>' +
+    '<path class="fi-front" d="M2.6 11h18.8l-1.3 7.5a2 2 0 0 1-2 1.6H5.9a2 2 0 0 1-2-1.6z"/></svg>';
   function fillIcons(root = document) {
     root.querySelectorAll('[data-icon]').forEach((n) => {
       if (!n.firstElementChild) n.innerHTML = ICONS[n.dataset.icon] || '';
@@ -1539,8 +1544,8 @@
     box.setAttribute('role', 'listitem');
     const head = el('div', 'kb-fhead');
     head.tabIndex = 0;
-    head.innerHTML = `<span class="kb-fold">${ICONS.chevron}</span><span class="kb-fname"></span><span class="kb-fcount"></span><span class="kb-fmk"></span>` +
-      `<button class="kb-eye" type="button" data-act="eye" aria-pressed="${f.visible}" aria-label="${f.visible ? 'Модель видит эту папку' : 'Модель не видит эту папку'}" title="${f.visible ? 'Открыт: модель видит эту папку. Нажмите, чтобы скрыть.' : 'Закрыт: модель не видит эту папку. Нажмите, чтобы открыть.'}">${f.visible ? ICONS.eye : ICONS.eyeOff}</button>` +
+    head.innerHTML = `<span class="kb-fold">${ICONS.chevron}</span><span class="kb-ficon">${FOLDER}</span><span class="kb-fname"></span><span class="kb-fcount"></span><span class="kb-fmk"></span>` +
+      `<button class="kb-eye" type="button" data-act="eye" aria-pressed="${f.visible}" aria-label="${f.visible ? 'Модель видит эту папку' : 'Модель не видит эту папку'}" title="${f.visible ? 'Открыт: модель видит эту папку. Нажмите, чтобы скрыть.' : 'Закрыт: модель не видит эту папку. Нажмите, чтобы открыть.'}">${EYE}</button>` +
       `<button class="icon-btn sm" type="button" data-act="add" aria-label="Добавить файлы" title="Добавить файлы в папку">${ICONS.plus}</button>` +
       `<button class="icon-btn sm" type="button" data-act="more" aria-label="Ещё" title="Ещё">${ICONS.dots}</button>` +
       '<div class="lib-confirm"><span>Удалить папку и файлы?</span><button class="btn btn-del" type="button" data-act="folder-del-yes">Да</button><button class="btn btn-soft" type="button" data-act="folder-del-no">Нет</button></div>';
@@ -1626,106 +1631,126 @@
     paintMarks();
   }
 
-  /* the eye that runs over the files: the very same eye as the toggle on the folders, only it moves and squints */
+  /* The scan: the eye of each visible folder looks at the files that slide out of it, a translucent beam
+     follows its gaze, coloured signs fly into the eye, then the files tuck back into the folder. */
   const scanEye = (() => {
     const node = document.createElement('div');
-    node.className = 'scan-eye';
+    node.className = 'scan-fx';
     node.setAttribute('aria-hidden', 'true');
-    node.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
-      '<path class="se-line"/><circle class="se-pupil" cy="12" r="3"/></svg><span class="scan-bang">!</span>';
-    const line = node.querySelector('.se-line');
-    const pupil = node.querySelector('.se-pupil');
-    const st = { o: 0.4, look: -3.4 };
-    let tweenId = 0;
+    node.innerHTML = '<i class="scan-beam"></i>';
+    const beam = node.firstChild;
     let token = 0;
-    const SQUINT = { o: 0.4, look: -3.4 };      // narrowed, looking to the left
-    const WIDE = { o: 1.2, look: -0.8 };        // wide open at a find
-    const OPEN_H = 7;                           // half-height of the toggle icon's eye
-
-    function render() {
-      const h = Math.max(0.15, OPEN_H * st.o);
-      const t = (12 - h).toFixed(2);
-      const b = (12 + h).toFixed(2);
-      // the same almond as the eye icon (M2 12 ... 22 12), only its height changes
-      line.setAttribute('d', `M2 12C2 12 5.6 ${t} 12 ${t}S22 12 22 12S18.4 ${b} 12 ${b}S2 12 2 12Z`);
-      pupil.setAttribute('cx', (12 + st.look).toFixed(2));
-      const r = Math.min(3, h - 1.7);              // the ring of the pupil shrinks with the lids and vanishes when they close
-      pupil.setAttribute('r', Math.max(0, r).toFixed(2));
-      pupil.style.opacity = r < 0.9 ? '0' : '1';
+    const peeked = new Set();                    // folders opened only for the scan
+    const KIND = { hit: 'mkHit', weak: 'mkWeak', none: 'mkNone' };
+    function box(n) {
+      const lr = kbList.getBoundingClientRect(), r = n.getBoundingClientRect(), s = S.scale || 1;
+      return { x: (r.left - lr.left) / s, y: (r.top - lr.top) / s + kbList.scrollTop, w: r.width / s, h: r.height / s };
     }
-    function tween(to, ms) {
-      const from = { ...st };
-      const t0 = performance.now();
-      const my = ++tweenId;
-      return new Promise((res) => {
-        (function step(now) {
-          if (my !== tweenId) { res(); return; }
-          const k = Math.min(1, (now - t0) / Math.max(1, ms));
-          const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
-          Object.keys(to).forEach((key) => { st[key] = from[key] + (to[key] - from[key]) * e; });
-          render();
-          if (k < 1) requestAnimationFrame(step); else res();
-        })(t0);
-      });
-    }
-    function placeAt(row) {
-      const lr = kbList.getBoundingClientRect();
-      const rr = row.getBoundingClientRect();
-      // keep the row in view, then centre the eye on it
+    function aim(eye, row) {
+      const lr = kbList.getBoundingClientRect(), rr = row.getBoundingClientRect();
       if (rr.top < lr.top + 4) kbList.scrollTop -= lr.top + 4 - rr.top;
       else if (rr.bottom > lr.bottom - 4) kbList.scrollTop += rr.bottom - lr.bottom + 4;
-      const r2 = row.getBoundingClientRect();
-      const scale = S.scale || 1;
-      node.style.top = ((r2.top - lr.top) / scale + kbList.scrollTop + r2.height / 2 / scale - 10) + 'px';
+      const e = box(eye), r = box(row);
+      const ex = e.x + e.w / 2, ey = e.y + e.h / 2;
+      node.style.width = kbList.clientWidth + 'px';
+      node.style.height = kbList.scrollHeight + 'px';
+      beam.style.setProperty('--bx', ex + 'px');
+      beam.style.setProperty('--by', ey + 'px');
+      beam.style.clipPath = `polygon(${ex}px ${ey}px, ${r.x}px ${r.y}px, ${r.x + r.w}px ${r.y + r.h}px)`;
+      const dx = Math.max(-1, Math.min(1, (r.x + r.w / 2 - ex) / 60));
+      const dy = Math.max(-1, Math.min(1, (r.y + r.h / 2 - ey) / 40));
+      eye.style.setProperty('--lx', (dx * 2.4).toFixed(2) + 'px');
+      eye.style.setProperty('--ly', (dy * 1.8).toFixed(2) + 'px');
+      return { ex, ey };
     }
-    async function bang() {
-      node.classList.remove('bang'); void node.offsetWidth; node.classList.add('bang');
-      await tween(WIDE, 150);
-      await sleep(430);
-      node.classList.remove('bang');
-      await tween(SQUINT, 190);
-    }
-    async function blink() {
-      await tween({ o: 0.03 }, 70);
-      await tween({ o: SQUINT.o }, 90);
+    function fly(kind, from, to, eye) {
+      const sx = from.x + from.w - 20, sy = from.y + from.h / 2;
+      const mk = (cls, html, color) => {
+        const g = el('span', cls, html);
+        if (color) g.style.background = color;
+        g.style.left = (sx - 10) + 'px';
+        g.style.top = (sy - 10) + 'px';
+        node.append(g);
+        return g;
+      };
+      const path = (dx, dy, lift) => [
+        { transform: 'translate(0,0) scale(.3)', opacity: 0 },
+        { transform: `translate(${lift}px,-9px) scale(1.15)`, opacity: 1, offset: 0.3 },
+        { transform: `translate(${dx}px,${dy}px) scale(.25)`, opacity: 0.15 },
+      ];
+      const dx = to.ex - sx, dy = to.ey - sy;
+      const g = mk('scan-glyph mk-' + kind, ICONS[KIND[kind]]);
+      g.animate(path(dx, dy, 0), { duration: 660, easing: 'cubic-bezier(.55,0,.25,1)' }).onfinish = () => g.remove();
+      ['var(--accent)', 'var(--gold)', 'var(--yes)'].forEach((c, i) => {
+        const d = mk('scan-dot', '', c);
+        d.animate(path(dx, dy, (i - 1) * 14), { duration: 600 + i * 70, delay: 40 + i * 60, easing: 'cubic-bezier(.55,0,.25,1)', fill: 'backwards' })
+          .onfinish = () => d.remove();
+      });
+      setTimeout(() => { eye.classList.remove('gulp'); void eye.offsetWidth; eye.classList.add('gulp'); }, 640);
     }
     function cancel() {
       token++;
-      tweenId++;
-      node.classList.remove('on', 'bang');
+      node.classList.remove('on');
+      beam.style.clipPath = '';
+      kbList.querySelectorAll('.kb-eye.looking').forEach((e) => e.classList.remove('looking'));
+      peeked.forEach((b) => b.classList.remove('open', 'peeking', 'tuck'));
+      peeked.clear();
+      kbList.querySelectorAll('.peeking, .tuck').forEach((b) => b.classList.remove('peeking', 'tuck'));
     }
-    /* rows: [{ row, paint(), kind() }] in reading order */
-    async function run(rows) {
+    async function run() {
       cancel();
       const my = token;
-      if (!rows.length) return;
-      if (reduced) { rows.forEach((r) => r.paint()); return; }
-      Object.assign(st, { o: 0.03, look: -3.4 });
-      render();
-      placeAt(rows[0].row);
+      const folders = [...kbList.querySelectorAll('.kb-folder:not(.closed)')];
+      if (!folders.length) return;
+      if (reduced) { kbList.querySelectorAll('.kb-file').forEach(paintRowMark); paintMarks(); return; }
       node.classList.add('on');
-      await tween(SQUINT, 200);
-      const stride = Math.max(1, Math.ceil(rows.length / 36));
-      const groups = Math.ceil(rows.length / stride);
-      const dwell = Math.min(260, Math.max(55, 2000 / groups));
-      let first = true;
-      for (let i = 0; i < rows.length; i += stride) {
+      for (const fb of folders) {
         if (my !== token) return;
-        const group = rows.slice(i, i + stride);
-        placeAt(group[Math.floor(group.length / 2)].row);
-        await sleep(dwell * 0.55);
-        if (my !== token) return;
-        group.forEach((r) => r.paint());
-        if (group.some((r) => r.kind() === 'hit')) {
-          if (first) { first = false; await bang(); } else await blink();
+        const eye = $('.kb-eye', fb), head = $('.kb-fhead', fb);
+        const was = fb.classList.contains('open');
+        if (!was) { fb.classList.add('open'); peeked.add(fb); }
+        const files = [...fb.querySelectorAll('.kb-file')];
+        files.forEach((r, i) => r.style.setProperty('--i', i));
+        fb.classList.add('peeking');
+        eye.classList.add('looking');
+        await sleep(was ? 160 : 440);
+        const stride = Math.max(1, Math.ceil(files.length / 24));
+        const dwell = Math.min(240, Math.max(60, 1800 / Math.max(1, files.length / stride)));
+        for (let i = 0; i < files.length; i += stride) {
+          if (my !== token) return;
+          const grp = files.slice(i, i + stride);
+          const g = aim(eye, grp[Math.floor(grp.length / 2)]);
+          await sleep(dwell * 0.5);
+          if (my !== token) return;
+          let best = null, bestRow = null;
+          grp.forEach((r) => {
+            paintRowMark(r);
+            const m = S.marks[+r.dataset.doc];
+            if (m && (!best || RANK[m] > RANK[best])) { best = m; bestRow = r; }
+          });
+          if (best) fly(best, box(bestRow), g, eye);
+          await sleep(dwell * 0.5);
         }
-        await sleep(dwell * 0.45);
+        if (my !== token) return;
+        beam.style.clipPath = '';
+        eye.style.removeProperty('--lx');
+        eye.style.removeProperty('--ly');
+        await sleep(300);
+        if (my !== token) return;
+        eye.classList.remove('looking');
+        if (peeked.has(fb)) {                     // the files tuck back into the folder
+          fb.classList.add('tuck');
+          await sleep(360);
+          if (my !== token) return;
+          fb.classList.remove('open', 'peeking', 'tuck');
+          peeked.delete(fb);
+          paintRowMark(head);
+        } else {
+          fb.classList.remove('peeking');
+        }
       }
-      if (my !== token) return;
-      await tween({ o: 0.03 }, 160);
       node.classList.remove('on');
     }
-    render();
     return { node, run, cancel };
   })();
 
@@ -1882,8 +1907,13 @@
   async function toggleEye(fid) {
     const f = findFolder(fid);
     if (!f) return;
-    const r = await call('set_folder_visible', S.activeId, fid, !f.visible);
-    if (!r.ok) return showBanner(r.error);
+    const eyeBtn = kbList.querySelector(`.kb-folder[data-fid="${fid}"] .kb-eye`);
+    if (eyeBtn) {                                 // the lid moves first, the list is redrawn after it
+      eyeBtn.setAttribute('aria-pressed', String(!f.visible));
+      eyeBtn.closest('.kb-folder').classList.toggle('closed', f.visible);
+    }
+    const [r] = await Promise.all([call('set_folder_visible', S.activeId, fid, !f.visible), reduced ? null : sleep(460)]);
+    if (!r.ok) { renderKb(); return showBanner(r.error); }
     S.marks = {}; S.cited = null;
     setLibrary(r.data);
     hideBanner();
@@ -2536,7 +2566,7 @@
       text.textContent = `Доступна версия ${r.data.latest} (у вас ${r.data.current}).` + (r.data.notes ? '\n' + r.data.notes : '');
       text.style.whiteSpace = 'pre-wrap';
       install.hidden = false;
-      install.textContent = S.features.windows && r.data.asset_url ? 'Обновить приложение' : 'Открыть страницу загрузки';
+      install.textContent = (S.features.windows || S.features.mac) && (r.data.asset_url || r.data.dmg_url) ? 'Обновить приложение' : 'Открыть страницу загрузки';
     } else {
       text.textContent = `У вас последняя версия (${r.data.current}).`;
     }
@@ -2547,15 +2577,21 @@
     if (!scr) {
       scr = el('div', 'update-screen');
       scr.id = 'update-screen';
-      scr.innerHTML = '<div class="update-inner"><div class="update-spin"></div>' +
-        '<div class="update-title">Загрузка</div><div class="update-pct" id="update-pct"></div></div>';
+      scr.innerHTML = '<div class="update-inner"><div class="orb ind" id="update-orb"><i class="orb-wave w1"></i><i class="orb-wave w2"></i>' +
+        '<b class="orb-pct" id="update-pct"></b></div>' +
+        '<div class="update-title">Загрузка<span class="ud"><i></i><i></i><i></i></span></div>' +
+        '<div class="update-sub">Скачиваю новую версию. Окно закроется само.</div></div>';
       document.body.append(scr);
     }
     scr.hidden = false;
   }
   function setUpdateScreenPct(v) {
-    const p = $('#update-pct');
+    const p = $('#update-pct'), orb = $('#update-orb');
     if (p) p.textContent = v == null ? '' : Math.round(v * 100) + '%';
+    if (orb) {
+      orb.classList.toggle('ind', v == null);
+      if (v != null) orb.style.setProperty('--pct', String(Math.round(Math.max(0, Math.min(1, v)) * 100)));
+    }
   }
   /* The changelog saved when the app was updated, shown once after the restart. */
   async function checkWhatsNew() {

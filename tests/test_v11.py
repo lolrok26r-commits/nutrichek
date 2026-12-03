@@ -342,6 +342,14 @@ class UpdaterTests(unittest.TestCase):
         self.assertFalse(info["asset_url"].endswith("NutriChek-Setup.exe"))
         self.assertTrue(info["setup_url"].endswith("NutriChek-Setup.exe"))
 
+    def test_dmg_asset_is_found(self):
+        release = dict(self.RELEASE, assets=[
+            {"name": "NutriChek.dmg",
+             "browser_download_url": "https://github.com/x/y/releases/download/v1.2.0/NutriChek.dmg"}])
+        info = updater.check("1.1.0", lambda url: release)
+        self.assertTrue(info["dmg_url"].endswith("NutriChek.dmg"))
+        self.assertIsNone(info["asset_url"])      # no .exe in this release
+
     def test_up_to_date_and_untrusted_links(self):
         self.assertFalse(updater.check("1.2.0", lambda url: self.RELEASE)["available"])
         evil = dict(self.RELEASE, assets=[{"name": "NutriChek-Setup.exe", "browser_download_url": "https://evil.example/a.exe"}],

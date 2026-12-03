@@ -11,6 +11,7 @@ import os
 import re
 import ssl
 import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -75,6 +76,7 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
     # Prefer the plain single-file build: the app replaces its own exe instead of running a new installer.
     exe_url = pick(lambda n: n == "nutrichek.exe") or pick(lambda n: n.endswith(".exe") and "setup" not in n)
     setup_url = pick(lambda n: n.endswith(".exe") and "setup" in n)
+    dmg_url = pick(lambda n: n.endswith(".dmg"))
     asset_url = exe_url or setup_url
     page = data.get("html_url")
     return {
@@ -84,6 +86,7 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
         "page": page if page and _host_ok(page) else None,
         "asset_url": asset_url if asset_url and _host_ok(asset_url) else None,
         "setup_url": setup_url if setup_url and _host_ok(setup_url) else None,
+        "dmg_url": dmg_url if dmg_url and _host_ok(dmg_url) else None,
         "notes": str(data.get("body") or "")[:1500],
     }
 
@@ -155,3 +158,71 @@ def self_replace(new_exe: str, target: str) -> None:
     env = {k: v for k, v in os.environ.items()
            if not k.startswith("_MEIPASS") and not k.startswith("_PYI_")}
     subprocess.Popen(["cmd", "/c", script], creationflags=flags, close_fds=True, env=env)
+
+
+def _shell_quote(value: str) -> str:
+    """A single-quoted POSIX shell word (safe for spaces, parentheses and Cyrillic paths)."""
+    return "'" + value.replace("'", "'\\''") + "'"
+
+
+def self_replace_mac(dmg_path: str, bundle: str) -> None:
+    """Replace the running .app with the one inside the downloaded .dmg, then reopen it (macOS).
+
+    A detached shell helper waits for this process to quit, mounts the .dmg, copies the new
+    NutriChek.app over the old bundle, clears the quarantine flag, ad-hoc signs it (Apple Silicon
+    refuses unsigned code) and opens it again. User data in ~/Library is untouched.
+    """
+    folder = os.path.dirname(os.path.abspath(dmg_path))
+    mount = os.path.join(folder, "mnt")
+    new_app = os.path.join(folder, "NutriChek.app")
+    os.makedirs(mount, exist_ok=True)
+    try:
+        subprocess.run(
+            ["hdiutil", "attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg_path],
+            check=True, capture_output=True,
+        )
+    except Exception:
+        raise err("update_failed")
+
+    copied = False
+    try:
+        source = os.path.join(mount, "NutriChek.app")
+        if not os.path.isdir(source):
+            apps = [n for n in os.listdir(mount) if n.endswith(".app")]
+            if apps:
+                source = os.path.join(mount, apps[0])
+        if os.path.isdir(source):
+            subprocess.run(["cp", "-R", source, new_app], check=True, capture_output=True)
+            copied = os.path.isdir(new_app)
+    except Exception:
+        copied = False
+    finally:
+        subprocess.run(["hdiutil", "detach", mount, "-force"], capture_output=True)
+    if not copied:
+        raise err("update_failed")
+
+    script = os.path.join(folder, "nutrichek-update.sh")
+    body = (
+        "#!/bin/bash\n"
+        f"PID={os.getpid()}\n"
+        "for _ in $(seq 1 240); do\n"
+        '  kill -0 "$PID" 2>/dev/null || break\n'
+        "  sleep 0.5\n"
+        "done\n"
+        f"NEW={_shell_quote(new_app)}\n"
+        f"BUNDLE={_shell_quote(bundle)}\n"
+        f"DMG={_shell_quote(dmg_path)}\n"
+        'if rm -rf "$BUNDLE" && cp -R "$NEW" "$BUNDLE"; then\n'
+        '  xattr -cr "$BUNDLE" 2>/dev/null || true\n'
+        '  codesign --force --deep --sign - "$BUNDLE" 2>/dev/null || true\n'
+        "fi\n"
+        'open "$BUNDLE"\n'
+        'rm -rf "$NEW" "$DMG" "$0"\n'
+    )
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(body)
+    os.chmod(script, 0o755)
+    subprocess.Popen(
+        ["/bin/bash", script], start_new_session=True,
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True,
+    )

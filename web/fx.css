@@ -1,0 +1,126 @@
+/* =====================================================================
+   NutriChek — fx.css: water scrollbars, animated eye and folder, scan beam,
+   update orb, ripples. Loaded after style.css.
+   ===================================================================== */
+:root { --folder: #F2B705; }
+:root[data-theme="dark"] { --folder: #5B8CFF; }
+@property --pct { syntax: '<number>'; inherits: true; initial-value: 0; }
+
+/* ---------------------------------------------------------- water scrollbars */
+.scroller::-webkit-scrollbar, .wn-body::-webkit-scrollbar, .dl-body::-webkit-scrollbar { width: 0; height: 0; }
+#wsb-layer { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
+.wsb { position: absolute; left: 0; top: 0; width: 14px; opacity: 0; pointer-events: none; will-change: transform, height; }
+.wsb.show { pointer-events: auto; cursor: grab; }
+.wsb.drag { cursor: grabbing; }
+.wsb i {
+  position: absolute; right: 2px; top: 0; bottom: 0; width: 5px; border-radius: 99px;
+  background: var(--accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 70%, #fff) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 72%, #5ef0ff) 100%);
+  box-shadow: inset 0 1px 1px rgba(255,255,255,.6), inset 0 -2px 3px rgba(0,0,0,.12), 0 0 10px var(--glow);
+  opacity: .72; transition: width .35s var(--spring), opacity .3s var(--ease);
+}
+.wsb:hover i, .wsb.drag i { width: 9px; opacity: 1; }
+
+.to-bottom {
+  position: absolute; left: 0; top: 0; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  color: var(--accent); background: var(--surface-2); border: 1px solid var(--border);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  box-shadow: 0 10px 28px -10px var(--shadow), 0 0 22px var(--glow);
+  opacity: 0; pointer-events: none; margin: 12px 0 0 12px; transition: opacity .35s var(--ease), margin .45s var(--spring);
+}
+.to-bottom.on { opacity: 1; pointer-events: auto; margin-top: 0; }
+.to-bottom svg { width: 20px; height: 20px; animation: ncBob 1.6s ease-in-out infinite; }
+.to-bottom:hover { box-shadow: 0 10px 28px -10px var(--shadow), 0 0 30px var(--glow); }
+
+/* ----------------------------------------------------------------- water slider */
+.rg-fill { background: var(--accent); background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, #7fe), var(--accent)); }
+.rg-fill::before {
+  content: ""; position: absolute; inset: 0; opacity: .6;
+  background: radial-gradient(circle at 8px 50%, rgba(255,255,255,.55) 0 1.6px, transparent 2.6px) 0 0 / 16px 100%;
+  animation: rgFlow 1.4s linear infinite;
+}
+@keyframes rgFlow { to { background-position: -16px 0; } }
+.rg-thumb { transition: transform .55s var(--spring), box-shadow .4s var(--ease); transform: scale(calc(1 + var(--jx, 0) * .05), calc(1 - var(--jx, 0) * .03)); }
+.range-wrap.drag .rg-thumb { transform: scale(calc(1.16 + var(--jx, 0) * .05), calc(1.16 - var(--jx, 0) * .035)); }
+
+/* ------------------------------------------------------ folder icon (yellow / blue) */
+.kb-ficon { width: 20px; height: 20px; flex: none; display: grid; place-items: center; margin: 0 2px 0 0; }
+.fi { width: 20px; height: 20px; overflow: visible; }
+.fi-back { fill: var(--folder); fill: color-mix(in srgb, var(--folder) 70%, #000); transition: fill .5s var(--ease); }
+.fi-front { fill: var(--folder); transform-box: fill-box; transform-origin: 50% 100%; transition: transform .5s var(--spring), fill .5s var(--ease); }
+.kb-folder.open > .kb-fhead .fi-front, .kb-folder.peeking > .kb-fhead .fi-front { transform: skewX(-10deg) scaleY(.86); }
+.kb-fhead:hover .fi { animation: fiHop .5s var(--spring); }
+@keyframes fiHop { 40% { transform: translateY(-2px) rotate(-4deg); } }
+.kb-empty-icon, [data-icon="folder"] { color: var(--folder); transition: color .5s var(--ease); }
+.kb-empty-icon svg, .kb-bar [data-icon="folder"] svg { fill: currentColor; fill: color-mix(in srgb, var(--folder) 24%, transparent); }
+.kb-empty-icon svg { animation: fiHop 3.2s ease-in-out infinite; }
+
+/* ---------------------------------------------------- the eye: lid opens and closes */
+.kb-eye .eye { width: 20px; height: 20px; overflow: visible; }
+.eye-o { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round;
+  d: path("M2 12C2 12 5.6 5 12 5S22 12 22 12S18.4 19 12 19S2 12 2 12Z"); transition: d .46s var(--spring); }
+.eye-iris { fill: none; stroke: currentColor; stroke-width: 1.6; transform-box: fill-box; transform-origin: center;
+  transform: translate(var(--lx, 0px), var(--ly, 0px)); transition: transform .42s var(--spring), opacity .22s var(--ease); }
+.eye-lash { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; opacity: 0; transform: translateY(-3px); transition: opacity .25s var(--ease), transform .45s var(--spring); }
+.kb-eye[aria-pressed="false"] .eye-o { d: path("M2 12C2 12 5.6 15 12 15S22 12 22 12S18.4 15 12 15S2 12 2 12Z"); }
+.kb-eye[aria-pressed="false"] .eye-iris { transform: translateY(3px) scaleY(.05); opacity: 0; }
+.kb-eye[aria-pressed="false"] .eye-lash { opacity: 1; transform: none; transition-delay: .18s; }
+.kb-eye[aria-pressed="true"] .eye { animation: eyeBlink 6s ease-in-out infinite; transform-origin: center; }
+.kb-folder:nth-child(2n) .kb-eye .eye { animation-delay: -2.2s; }
+.kb-folder:nth-child(3n) .kb-eye .eye { animation-delay: -4.1s; }
+@keyframes eyeBlink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.08); } }
+.kb-eye.looking { transform: scale(1.2); background: var(--glow); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: 0 0 22px var(--glow); }
+.kb-eye.looking .eye-o { d: path("M2 12C2 12 5.6 3.8 12 3.8S22 12 22 12S18.4 20.2 12 20.2S2 12 2 12Z"); }
+.kb-eye.looking .eye { animation: none; }
+.kb-eye.gulp .eye-iris circle { animation: eyeGulp .5s var(--spring); transform-box: fill-box; transform-origin: center; }
+@keyframes eyeGulp { 40% { transform: scale(1.5); } }
+
+/* ------------------------------------------ files slide out of the folder, then tuck back */
+.kb-folder.peeking .kb-file { animation: filePop .5s var(--spring) backwards; animation-delay: calc(var(--i, 0) * 55ms); }
+.kb-folder.tuck > .kb-files { animation: fileTuck .34s var(--ease) forwards; }
+@keyframes filePop { from { opacity: 0; transform: translateY(-14px) scale(.94); } to { opacity: 1; transform: none; } }
+@keyframes fileTuck { to { opacity: 0; transform: translateY(-12px) scaleY(.86); } }
+
+/* the translucent beam of the gaze and the signs flying into the eye */
+.scan-fx { position: absolute; left: 0; top: 0; z-index: 6; pointer-events: none; opacity: 0; transition: opacity .3s var(--ease); }
+.scan-fx.on { opacity: 1; }
+.scan-beam { position: absolute; inset: 0; clip-path: polygon(0 0, 0 0, 0 0); transition: clip-path .26s var(--ease);
+  background: var(--glow);
+  background: radial-gradient(circle at var(--bx, 0) var(--by, 0), color-mix(in srgb, var(--accent) 42%, transparent), color-mix(in srgb, var(--accent) 6%, transparent) 78%); }
+.scan-glyph, .scan-dot { position: absolute; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; z-index: 7; }
+.scan-glyph svg { width: 13px; height: 13px; stroke-width: 2.4; }
+.scan-dot { width: 7px; height: 7px; margin: 6px; }
+.scan-eye { display: none; }
+
+/* ------------------------------------------------------- update: the water orb */
+.update-screen { background: radial-gradient(circle at 50% 42%, rgba(60, 100, 220, .38), rgba(0, 0, 0, .46)); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+.orb { position: relative; width: 140px; height: 140px; border-radius: 50%; overflow: hidden; display: grid; place-items: center;
+  border: 3px solid rgba(255, 255, 255, .6); background: rgba(255, 255, 255, .07);
+  box-shadow: 0 0 56px rgba(120, 160, 255, .6), inset 0 0 30px rgba(255, 255, 255, .15); transition: --pct .7s var(--ease); }
+.orb.ind { animation: orbInd 2.6s ease-in-out infinite; }
+@keyframes orbInd { 0%, 100% { --pct: 28; } 50% { --pct: 62; } }
+.orb-wave { position: absolute; left: -50%; width: 200%; height: 200%; border-radius: 42%;
+  top: calc(100% - var(--pct) * 1% - 6%); background: rgba(160, 196, 255, .6); animation: orbSpin 6s linear infinite; }
+.orb-wave.w2 { background: rgba(120, 165, 255, .45); border-radius: 38%; animation-duration: 9s; animation-direction: reverse; }
+@keyframes orbSpin { to { transform: rotate(360deg); } }
+.orb-pct { position: relative; z-index: 2; font-size: 30px; font-weight: 700; color: #fff; text-shadow: 0 2px 14px rgba(20, 40, 120, .7); font-variant-numeric: tabular-nums; }
+.update-spin { display: none; }
+.ud { display: inline-flex; gap: 3px; margin-left: 4px; }
+.ud i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: dots 1.2s ease-in-out infinite; }
+.ud i:nth-child(2) { animation-delay: .2s; } .ud i:nth-child(3) { animation-delay: .4s; }
+.update-sub { font-size: 14px; color: #dfe8ff; opacity: .85; }
+
+/* ------------------------------------------------------------ everywhere else */
+.btn, .icon-btn { transition: transform .3s var(--spring), background-color .3s var(--ease), box-shadow .4s var(--ease), color .3s var(--ease), border-color .3s var(--ease), opacity .3s var(--ease), filter .3s var(--ease); }
+.btn:not(:disabled):hover { transform: translateY(-1px); }
+.btn:not(:disabled):active, .icon-btn:active { transform: scale(.95); }
+.icon-btn svg { transition: transform .4s var(--spring); }
+.icon-btn:hover svg { transform: scale(1.12) rotate(-5deg); }
+.rip { position: absolute; border-radius: 50%; pointer-events: none; background: currentColor; opacity: .22; transform: scale(0);
+  animation: ripple .7s var(--ease) forwards; }
+@keyframes ripple { to { transform: scale(1); opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .eye-o, .eye-iris, .eye-lash, .fi-front, .rg-thumb, .wsb i, .to-bottom { transition-duration: .01s !important; }
+  .kb-eye .eye, .fi, .kb-empty-icon svg, .orb-wave, .orb.ind, .rg-fill::before, .rip, .to-bottom svg, .kb-folder.peeking .kb-file { animation: none !important; }
+}
