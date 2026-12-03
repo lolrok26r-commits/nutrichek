@@ -103,11 +103,11 @@
                 <i class="modes-thumb"></i>
                 <button type="button" class="mode" data-mode="check" role="tab">Проверка</button>
                 <button type="button" class="mode" data-mode="explain" role="tab">Объяснение</button>
-                <button type="button" class="mode" data-mode="chat" role="tab">Чат</button>
               </div>
               <form id="composer" class="composer field" autocomplete="off">
                 <textarea id="q" rows="1" maxlength="2000" spellcheck="true"
                   placeholder="Задайте вопрос или напишите утверждение для проверки"></textarea>
+                <button id="chat-toggle" class="icon-btn" type="button" aria-pressed="false" aria-label="Чат без файлов" title="Чат: вопрос без документов (клавиша 3)" data-icon="chat"></button>
                 <button id="think-toggle" class="icon-btn" type="button" aria-pressed="false" aria-label="Размышление" title="Размышление: модель думает дольше, расходуется больше токенов" data-icon="spark"></button>
                 <button id="batch-toggle" class="icon-btn" type="button" aria-label="Проверить список утверждений" title="Проверить список утверждений" data-icon="list"></button>
                 <button id="ask" class="btn btn-primary" type="submit"><span>Спросить</span><span data-icon="send"></span></button>

@@ -52,6 +52,7 @@
     warning: svg('<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>'),
     swap: svg('<path d="M4 8h13l-3-3M20 16H7l3 3"/>'),
     list: svg('<path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/>'),
+    chat: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
     spark: svg('<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/>'),
     chevron: svg('<path d="M6 9l6 6 6-6"/>'),
     word: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11l1.2 6 1.8-5 1.8 5 1.2-6"/>'),
@@ -106,6 +107,7 @@
     features: {},
     version: '',
     mode: ['check', 'explain', 'chat'].includes(store.get('nc-mode', 'check')) ? store.get('nc-mode', 'check') : 'check',
+    lastMode: ['check', 'explain'].includes(store.get('nc-mode', 'check')) ? store.get('nc-mode', 'check') : 'check',
     think: store.get('nc-think', '0') === '1',
     scale: 1,
   };
@@ -863,6 +865,8 @@
     });
     qInput.placeholder = PLACEHOLDERS[S.mode];
     $('#batch-toggle').disabled = S.mode !== 'check';
+    const ct = $('#chat-toggle');
+    if (ct) { ct.classList.toggle('on', S.mode === 'chat'); ct.setAttribute('aria-pressed', S.mode === 'chat' ? 'true' : 'false'); }
     const tt = $('#think-toggle');
     tt.classList.toggle('on', S.think);
     tt.setAttribute('aria-pressed', S.think ? 'true' : 'false');
@@ -871,11 +875,13 @@
   }
   function setMode(mode) {
     if (S.mode === mode) return;
+    if (S.mode !== 'chat') S.lastMode = S.mode;
     S.mode = mode;
     store.set('nc-mode', mode);
     if (mode !== 'check' && S.batchOpen) S.batchOpen = false;
     syncDock();
   }
+  function toggleChat() { setMode(S.mode === 'chat' ? (S.lastMode || 'check') : 'chat'); }
   function toggleThink() {
     S.think = !S.think;
     store.set('nc-think', S.think ? '1' : '0');
@@ -2418,7 +2424,7 @@
       case 'KeyD': if (e.shiftKey) return done(toggleTheme); break;
       case 'Digit1': case 'Numpad1': return done(() => setMode('check'));
       case 'Digit2': case 'Numpad2': return done(() => setMode('explain'));
-      case 'Digit3': case 'Numpad3': return done(() => setMode('chat'));
+      case 'Digit3': case 'Numpad3': return done(() => toggleChat());
       case 'Comma': return done(openSettings);
       case 'Equal': case 'NumpadAdd': return done(() => nudgeScale(0.05));
       case 'Minus': case 'NumpadSubtract': return done(() => nudgeScale(-0.05));
@@ -2454,12 +2460,40 @@
     const text = $('#update-text');
     if (install) install.disabled = true;
     if (text) text.textContent = 'Устанавливаю обновление…';
+    setUpdateProgress(null);
     const r = await call('install_update');
     if (install) install.disabled = false;
+    if (!r.ok || !r.data || !r.data.started) setUpdateProgress(undefined);
     if (!r.ok) { if (text) text.textContent = r.error; return; }
     if (text) text.textContent = r.data.started
       ? 'Обновляю. NutriChek закроется, заменит свои файлы и откроется уже новой версией. Ваши документы и история сохранятся.'
       : 'Страница загрузки открыта в браузере.';
+  }
+
+  /* Update progress: null = unknown (sliding bar), 0..1 = percent, undefined = reset. */
+  function setUpdateProgress(v, e) {
+    const b = updateCta;
+    if (b) {
+      let bar = b.querySelector('.update-bar');
+      if (!bar) { bar = document.createElement('i'); bar.className = 'update-bar'; b.append(bar); }
+      const label = b.querySelector('span:nth-of-type(2)');
+      if (v === undefined) {
+        b.classList.remove('ind'); b.disabled = false; bar.style.setProperty('--p', 0);
+        if (label) label.textContent = 'Обновиться';
+      } else if (v === null) {
+        b.disabled = true; b.classList.add('ind');
+        if (label) label.textContent = 'Обновляю…';
+      } else {
+        b.disabled = true; b.classList.remove('ind');
+        bar.style.setProperty('--p', Math.max(0, Math.min(1, v)));
+        let mb = '';
+        if (e && e.total > 1048576) mb = ` (${(e.done / 1048576).toFixed(1)} из ${(e.total / 1048576).toFixed(1)} МБ)`;
+        if (label) label.textContent = `Загружено ${Math.round(v * 100)}%`;
+        b.title = `Загружено ${Math.round(v * 100)}%` + mb;
+      }
+    }
+    const vl = $('#version-line');
+    if (vl && typeof v === 'number') vl.textContent = `Загружаю обновление… ${Math.round(v * 100)}%`;
   }
 
   /* Like Telegram: one silent check when the app opens, and a top button if an update is ready. */
@@ -2497,9 +2531,6 @@
     b.title = `Доступна версия ${info.latest} (у вас ${info.current})`;
     b.innerHTML = '<span class="update-dot"></span><span>Обновиться</span>';
     b.addEventListener('click', () => {
-      b.disabled = true;
-      const label = b.querySelector('span:last-child');
-      if (label) label.textContent = 'Обновляю…';
       installUpdate();
     });
     const right = $('.topbar-right');
@@ -2581,6 +2612,15 @@
       </div>`;
     $('#stage').append(panel);
 
+    btn.insertAdjacentHTML('beforeend', '<span class="dl-badge"></span>');
+    const badge = $('.dl-badge', btn);
+    let badgeTimer = 0;
+    const indeterminate = (on) => { const p = $('.dl-progress', panel); if (p) p.classList.toggle('ind', on); };
+    const busy = (on, text) => {
+      clearTimeout(badgeTimer);
+      btn.classList.toggle('busy', on);
+      if (on) badge.textContent = text || '…';
+    };
     const status = (t) => { const s = $('#dl-status'); if (s) s.textContent = t || ''; };
     const show = () => { panel.classList.add('open'); btn.classList.add('on'); };
     const hide = () => { panel.classList.remove('open'); btn.classList.remove('on'); };
@@ -2598,13 +2638,14 @@
     });
     $('#dl-scan').addEventListener('click', async () => {
       const r = await call('dl_scan', $('#dl-url').value);
-      if (r.ok) status('Сканирую уроки…'); else status(r.error);
+      if (r.ok) { status('Сканирую уроки…'); indeterminate(true); busy(true, '…'); } else status(r.error);
     });
     $('#dl-start').addEventListener('click', async () => {
       const r = await call('dl_start');
       status(r.ok ? 'Добавляю файлы в базу знаний…' : r.error);
+      if (r.ok) { indeterminate(true); busy(true, '…'); }
     });
-    $('#dl-stop').addEventListener('click', () => call('dl_cancel'));
+    $('#dl-stop').addEventListener('click', () => { indeterminate(false); busy(false); call('dl_cancel'); });
 
     function renderTasks(list) {
       const box = $('#dl-list');
@@ -2620,6 +2661,7 @@
       });
       const files = list.filter((t) => t.kind === 'file').length;
       const vids = list.length - files;
+      indeterminate(false); busy(false);
       status(`Найдено файлов: ${files}` + (vids ? `, видео: ${vids}` : '') + '. Нажмите «Скачать в приложение».');
     }
     function item(d) {
@@ -2629,15 +2671,20 @@
       row.classList.add(d.status === 'done' ? 'done' : d.status === 'error' ? 'error' : 'pending');
       $('.dl-s', row).textContent = d.status === 'done' ? '✓' : d.status === 'error' ? 'ошибка' : '';
       if (d.path) row.title = d.path;
-      $('#dl-bar').style.width = d.total ? (d.done / d.total * 100) + '%' : '0';
+      indeterminate(false);
+      const pct = d.total ? Math.round(d.done / d.total * 100) : 0;
+      $('#dl-bar').style.width = pct + '%';
+      busy(true, pct + '%');
       status(`Скачано ${d.done} из ${d.total}`);
     }
     function done(d) {
+      indeterminate(false);
       $('#dl-bar').style.width = '100%';
+      busy(true, '✓'); badgeTimer = setTimeout(() => busy(false), 4000);
       status(`Готово: ${d.done} из ${d.total}. Файлы добавлены в базу знаний приложения.`);
     }
 
-    dlUI = { status, renderTasks, item, done, show };
+    dlUI = { status, renderTasks, item, done, show, indeterminate, busy };
   }
 
   /* A chat command like «зайди на edpro и скачай файлы» starts the downloader instead of the model. */
@@ -2752,13 +2799,17 @@
     onEvent(e) {
       if (!e) return;
       if (e.event === 'scan') onScan(e);
-      else if (e.event === 'update_progress') { const ut = $('#update-text'); if (ut) ut.textContent = `Устанавливаю обновление… ${Math.round((e.value || 0) * 100)}%`; }
-      else if (e.event === 'dl_scan') { if (dlUI) dlUI.status(`Сканирую уроки: ${e.done} из ${e.total}` + (e.lesson ? ` — ${e.lesson}` : '')); }
+      else if (e.event === 'update_progress') {
+        const v = typeof e.value === 'number' ? e.value : (e.total ? e.done / e.total : 0);
+        const ut = $('#update-text'); if (ut) ut.textContent = `Устанавливаю обновление… ${Math.round(v * 100)}%`;
+        setUpdateProgress(v, e);
+      }
+      else if (e.event === 'dl_scan') { if (dlUI) dlUI.busy(true, e.total ? Math.round(e.done / e.total * 100) + '%' : '…'); if (dlUI) dlUI.status(`Сканирую уроки: ${e.done} из ${e.total}` + (e.lesson ? ` — ${e.lesson}` : '')); }
       else if (e.event === 'dl_tasks') { if (dlUI) dlUI.renderTasks(e.tasks || []); }
       else if (e.event === 'dl_item') { if (dlUI) dlUI.item(e); }
       else if (e.event === 'dl_done') { if (dlUI) dlUI.done(e); }
-      else if (e.event === 'dl_logged') { if (dlUI) { dlUI.show(); dlUI.status('Вход выполнен. Запускаю загрузку…'); } }
-      else if (e.event === 'dl_error') { if (dlUI) dlUI.status('Ошибка: ' + (e.message || '')); }
+      else if (e.event === 'dl_logged') { if (dlUI) { dlUI.show(); dlUI.indeterminate(true); dlUI.busy(true, '…'); dlUI.status('Вход выполнен. Запускаю загрузку…'); } }
+      else if (e.event === 'dl_error') { if (dlUI) { dlUI.indeterminate(false); dlUI.busy(false); } if (dlUI) dlUI.status('Ошибка: ' + (e.message || '')); }
     },
   };
 
@@ -2801,6 +2852,7 @@
     $('#test-conn').addEventListener('click', testConnection);
     $('#save-settings').addEventListener('click', saveSettings);
 
+    $('#chat-toggle').addEventListener('click', toggleChat);
     $('#think-toggle').addEventListener('click', toggleThink);
     document.querySelectorAll('#modes .mode').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
     bindKb();
