@@ -2346,7 +2346,7 @@
   async function installUpdate() {
     const install = $('#update-install');
     install.disabled = true;
-    $('#update-text').textContent = 'Скачиваю обновление…';
+    $('#update-text').textContent = 'Устанавливаю обновление…';
     const r = await call('install_update');
     install.disabled = false;
     if (!r.ok) { $('#update-text').textContent = r.error; return; }
@@ -2440,7 +2440,7 @@
     onEvent(e) {
       if (!e) return;
       if (e.event === 'scan') onScan(e);
-      else if (e.event === 'update_progress') $('#update-text').textContent = `Скачиваю обновление… ${Math.round((e.value || 0) * 100)}%`;
+      else if (e.event === 'update_progress') $('#update-text').textContent = `Устанавливаю обновление… ${Math.round((e.value || 0) * 100)}%`;
     },
   };
 

@@ -126,6 +126,8 @@ def self_replace(new_exe: str, target: str) -> None:
     body = (
         "@echo off\r\n"
         "setlocal\r\n"
+        'set "_MEIPASS2="\r\n'
+        'set "_MEIPASS="\r\n'
         f'set NEW="{new_exe}"\r\n'
         f'set TARGET="{target}"\r\n'
         "set /a tries=0\r\n"
@@ -147,4 +149,8 @@ def self_replace(new_exe: str, target: str) -> None:
     with open(script, "w", encoding="utf-8", newline="") as f:
         f.write(body)
     flags = 0x00000008 | 0x08000000 if sys.platform == "win32" else 0   # DETACHED_PROCESS | CREATE_NO_WINDOW
-    subprocess.Popen(["cmd", "/c", script], creationflags=flags, close_fds=True)
+    # Do not pass PyInstaller's onefile markers to the restarted app: a leftover _MEIPASS2 would make
+    # the new exe reuse the old (already deleted) _MEI folder and fail with "Failed to load Python DLL".
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith("_MEIPASS") and not k.startswith("_PYI_")}
+    subprocess.Popen(["cmd", "/c", script], creationflags=flags, close_fds=True, env=env)
