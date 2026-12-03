@@ -1566,9 +1566,10 @@
   function renderKb() {
     kbEl.dataset.state = S.folders.length ? 'list' : 'empty';
     const keep = scanEye.node;
+    const keepBeam = scanEye.beam;
     kbList.replaceChildren();
     S.folders.forEach((f) => kbList.append(folderEl(f)));
-    kbList.append(keep);
+    kbList.append(keepBeam, keep);
     paintMarks();
     const empty = $('#thread .empty-state');
     if (empty) $('p', empty).textContent = emptyText();   // refresh the wording in place, without replaying the entrance animation
@@ -1638,6 +1639,9 @@
     node.setAttribute('aria-hidden', 'true');
     node.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
       '<path class="se-line"/><circle class="se-pupil" cy="12" r="3"/></svg><span class="scan-bang">!</span>';
+    const beam = document.createElement('div');
+    beam.className = 'scan-beam';
+    beam.setAttribute('aria-hidden', 'true');
     const line = node.querySelector('.se-line');
     const pupil = node.querySelector('.se-pupil');
     const st = { o: 0.4, look: -3.4 };
@@ -1694,44 +1698,68 @@
       await tween({ o: 0.03 }, 70);
       await tween({ o: SQUINT.o }, 90);
     }
+    function nudge(row, out) {
+      row.style.transition = 'transform .3s var(--ease)';
+      row.style.transform = out ? 'translateX(7px) scale(1.015)' : '';
+      if (!out) setTimeout(() => { row.style.transition = ''; }, 320);
+    }
+    function anchorOf(row) {
+      const folder = row.closest('.kb-folder');
+      return (folder && $('.kb-fhead', folder)) || row;
+    }
+    function placeBeam(anchor) {
+      const lr = kbList.getBoundingClientRect();
+      const rr = anchor.getBoundingClientRect();
+      const scale = S.scale || 1;
+      beam.style.top = ((rr.top - lr.top) / scale + kbList.scrollTop + rr.height / 2 / scale - 10) + 'px';
+      beam.style.height = Math.min(kbList.clientHeight || 320, 380) + 'px';
+    }
     function cancel() {
       token++;
       tweenId++;
       node.classList.remove('on', 'bang');
+      beam.classList.remove('on');
+      kbList.querySelectorAll('.kb-file, .kb-fhead').forEach((r) => { r.style.transform = ''; });
     }
-    /* rows: [{ row, paint(), kind() }] in reading order */
+    /* The eye stays at the folder and «looks» at the files: they slide out toward it, the mark pops,
+       then they slide back. rows: [{ row, paint(), kind() }] in reading order. */
     async function run(rows) {
       cancel();
       const my = token;
       if (!rows.length) return;
       if (reduced) { rows.forEach((r) => r.paint()); return; }
+      const anchor = anchorOf(rows[0].row);
       Object.assign(st, { o: 0.03, look: -3.4 });
       render();
-      placeAt(rows[0].row);
+      placeAt(anchor);
+      placeBeam(anchor);
       node.classList.add('on');
-      await tween(SQUINT, 200);
-      const stride = Math.max(1, Math.ceil(rows.length / 36));
+      beam.classList.add('on');
+      await tween(SQUINT, 180);
+      const stride = Math.max(1, Math.ceil(rows.length / 22));
       const groups = Math.ceil(rows.length / stride);
-      const dwell = Math.min(260, Math.max(55, 2000 / groups));
+      const dwell = Math.min(240, Math.max(80, 1700 / groups));
       let first = true;
       for (let i = 0; i < rows.length; i += stride) {
         if (my !== token) return;
         const group = rows.slice(i, i + stride);
-        placeAt(group[Math.floor(group.length / 2)].row);
-        await sleep(dwell * 0.55);
+        group.forEach((r) => nudge(r.row, true));
+        await sleep(dwell * 0.5);
         if (my !== token) return;
         group.forEach((r) => r.paint());
+        group.forEach((r) => nudge(r.row, false));
         if (group.some((r) => r.kind() === 'hit')) {
           if (first) { first = false; await bang(); } else await blink();
         }
-        await sleep(dwell * 0.45);
+        await sleep(dwell * 0.5);
       }
       if (my !== token) return;
+      beam.classList.remove('on');
       await tween({ o: 0.03 }, 160);
       node.classList.remove('on');
     }
     render();
-    return { node, run, cancel };
+    return { node, beam, run, cancel };
   })();
 
   function scanRows() {
@@ -1887,10 +1915,18 @@
   async function toggleEye(fid) {
     const f = findFolder(fid);
     if (!f) return;
-    const r = await call('set_folder_visible', S.activeId, fid, !f.visible);
+    const willOpen = !f.visible;
+    const r = await call('set_folder_visible', S.activeId, fid, willOpen);
     if (!r.ok) return showBanner(r.error);
     S.marks = {}; S.cited = null;
     setLibrary(r.data);
+    const box = kbList.querySelector(`.kb-folder[data-fid="${fid}"]`);
+    const eye = box && $('.kb-eye', box);
+    if (eye) {                                   // the eyelid closes on hide, opens on show
+      const cls = willOpen ? 'eye-opening' : 'eye-closing';
+      eye.classList.add(cls);
+      eye.addEventListener('animationend', () => eye.classList.remove(cls), { once: true });
+    }
     hideBanner();
   }
   async function deleteFolder(fid) {

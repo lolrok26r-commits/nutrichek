@@ -226,12 +226,20 @@ svg { display: block; }
 .field ::placeholder { color: var(--text-2); opacity: .8; }
 
 /* ------------------------------------------------------------ scrollers */
-.scroller { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; scrollbar-color: transparent transparent; }
-.scroller::-webkit-scrollbar { width: 6px; }
-.scroller::-webkit-scrollbar-track { background: transparent; }
-.scroller::-webkit-scrollbar-thumb { background: transparent; border-radius: 6px; transition: background-color .5s var(--ease); }
-.scroller.is-scrolling::-webkit-scrollbar-thumb { background: var(--thumb); }
-.scroller.is-scrolling { scrollbar-color: var(--thumb) transparent; }
+.scroller { overflow-y: auto; overflow-x: hidden; }
+/* Custom scrollbars. WebView2 shows the default bar (with arrow buttons) and ignores
+   `scrollbar-color`; worse, setting `scrollbar-width`/`scrollbar-color` turns ::-webkit-scrollbar
+   styling OFF entirely — that is why the bars looked system-default. So neither is used. Thin,
+   rounded, subtle; the accent shows on hover; the arrow buttons are removed. */
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-2) 24%, transparent);
+  border: 3px solid transparent; border-radius: 999px; background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background: color-mix(in srgb, var(--accent) 62%, transparent); background-clip: padding-box; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-corner { background: transparent; }
 
 /* -------------------------------------------------------------- sessions */
 .session-scroll { flex: 1 1 150px; min-height: 96px; margin: 0 -8px; padding: 4px 8px; }
@@ -744,6 +752,11 @@ kbd { font: inherit; font-size: 12px; padding: 1px 7px; border-radius: 6px; bord
 .kb-eye:active { transform: scale(.92); }
 .kb-eye[aria-pressed="false"] { color: var(--text-2); }
 .kb-eye.nudge { animation: errGlow 1s ease-in-out 2; }
+/* the folder eye blinks shut on hide and opens on show */
+.kb-eye.eye-closing svg { animation: eyeClose .5s var(--ease); }
+.kb-eye.eye-opening svg { animation: eyeOpen .5s var(--ease); }
+@keyframes eyeClose { 0% { transform: scaleY(1); } 55% { transform: scaleY(.05); } 100% { transform: scaleY(1); } }
+@keyframes eyeOpen { 0% { transform: scaleY(.05); } 60% { transform: scaleY(1.18); } 100% { transform: scaleY(1); } }
 .kb-fhead .icon-btn { opacity: 0; transition: opacity .3s var(--ease), background-color .4s var(--ease), box-shadow .4s var(--ease); }
 .kb-fhead:hover .icon-btn, .kb-fhead:focus-within .icon-btn, .kb-fhead.confirming .icon-btn { opacity: 1; }
 .kb-files { display: none; padding: 0 4px 6px 24px; }
@@ -799,6 +812,11 @@ kbd { font: inherit; font-size: 12px; padding: 1px 7px; border-radius: 6px; bord
 .scan-bang { position: absolute; left: -19px; top: -8px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 12px; line-height: 1; color: #fff; background: linear-gradient(145deg, #ffb020, #f08a24); box-shadow: 0 0 16px rgba(240, 138, 36, .65); opacity: 0; transform: scale(.2) translateY(6px); }
 .scan-eye.bang .scan-bang { animation: bangPop .62s var(--ease) forwards; }
 @keyframes bangPop { 0% { opacity: 0; transform: scale(.2) translateY(6px); } 35% { opacity: 1; transform: scale(1.25) translateY(-2px); } 70% { opacity: 1; transform: scale(1) translateY(0); } 100% { opacity: 0; transform: scale(.9) translateY(-4px); } }
+/* the see-through beam of sight that falls from the eye onto the files */
+.scan-beam { position: absolute; right: 30px; width: 170px; z-index: 5; pointer-events: none; opacity: 0;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 32%, transparent), transparent 90%);
+  clip-path: polygon(100% 0, 100% 100%, 0 100%); transition: opacity .35s var(--ease); }
+.scan-beam.on { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .scan-eye, .mk, .kb-folder.open > .kb-files { animation: none !important; transition: none !important; } }
 
 
