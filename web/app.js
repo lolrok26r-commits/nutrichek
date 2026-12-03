@@ -52,7 +52,7 @@
     warning: svg('<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>'),
     swap: svg('<path d="M4 8h13l-3-3M20 16H7l3 3"/>'),
     list: svg('<path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/>'),
-    chat: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
+    chat: svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     spark: svg('<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/>'),
     chevron: svg('<path d="M6 9l6 6 6-6"/>'),
     word: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11l1.2 6 1.8-5 1.8 5 1.2-6"/>'),
