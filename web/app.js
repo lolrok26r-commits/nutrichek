@@ -1675,9 +1675,19 @@
     });
     const r = btn.getBoundingClientRect();
     const scale = S.scale || 1;
-    menu.style.top = (r.bottom / scale + 4) + 'px';
-    menu.style.left = Math.max(8, r.right / scale - 190) + 'px';
     $('#stage').append(menu);
+    // Place the menu next to the button, but keep it fully inside the window: if there is not enough
+    // room below, open it upward instead of letting it run off the bottom edge.
+    const vw = window.innerWidth / scale;
+    const vh = window.innerHeight / scale;
+    const rTop = r.top / scale, rBottom = r.bottom / scale, rRight = r.right / scale;
+    const h = menu.offsetHeight, w = menu.offsetWidth;
+    let top = rBottom + 4;
+    if (top + h > vh - 8 && rTop - 4 - h >= 8) top = rTop - 4 - h;
+    top = Math.max(8, Math.min(top, vh - 8 - h));
+    const left = Math.max(8, Math.min(rRight - w, vw - 8 - w));
+    menu.style.top = top + 'px';
+    menu.style.left = left + 'px';
     kbMenu = menu;
     const first = menu.querySelector('button');
     if (first) first.focus();
