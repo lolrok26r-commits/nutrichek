@@ -190,15 +190,20 @@
           </label>
         </div>
         <div class="set-row">
-          <label class="lbl" for="memory-select">Помнить предыдущие вопросы</label>
-          <div class="field select-field">
-            <select id="memory-select" class="select" aria-label="Сколько предыдущих вопросов помнит модель">
+          <label class="lbl" for="memory-btn">Помнить предыдущие вопросы</label>
+          <div id="memory-dd" class="field dd">
+            <select id="memory-select" class="select" tabindex="-1" aria-hidden="true">
               <option value="0">Не помнить</option>
               <option value="1">Последний вопрос</option>
               <option value="2">2 последних</option>
               <option value="3">3 последних</option>
               <option value="5">5 последних</option>
             </select>
+            <button id="memory-btn" class="dd-btn" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Сколько предыдущих вопросов помнит модель">
+              <span class="dd-label"></span>
+              <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div class="dd-menu" role="listbox" aria-label="Сколько предыдущих вопросов помнит модель"><i class="dd-hl"></i></div>
           </div>
           <p class="hint">Так уточнение вроде «сложи» или «а для детей?» понятно без повторения. Чем больше, тем немного дороже.</p>
         </div>
@@ -210,17 +215,19 @@
           <div class="range-head">
             <label class="lbl" for="scale-input">Размер интерфейса</label>
             <div class="range-meta">
-              <button id="scale-reset" class="kb-link" type="button" hidden>Сбросить</button>
+              <button id="scale-reset" class="kb-link rg-reset hide" type="button" tabindex="-1">Сбросить</button>
               <span id="scale-value" class="range-value">100%</span>
             </div>
           </div>
-          <div class="range-wrap">
+          <div id="scale-rg" class="range-wrap">
             <span class="range-a s" aria-hidden="true">A</span>
-            <div class="range-box">
+            <div class="rg">
               <input id="scale-input" class="range" type="range" min="85" max="150" step="5" value="100" aria-label="Размер интерфейса">
-              <div class="range-ticks" aria-hidden="true"><i class="m"></i><i></i><i></i><i class="m"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="m"></i>
-                <span style="--p:0">85%</span><span style="--p:23.08">100%</span><span style="--p:100">150%</span>
+              <div class="rg-track"><i class="rg-fill"></i></div>
+              <div class="rg-ticks" aria-hidden="true"><i data-v="85" class="m"></i><i data-v="90"></i><i data-v="95"></i><i data-v="100" class="m"></i><i data-v="105"></i><i data-v="110"></i><i data-v="115"></i><i data-v="120"></i><i data-v="125"></i><i data-v="130"></i><i data-v="135"></i><i data-v="140"></i><i data-v="145"></i><i data-v="150" class="m"></i>
+                <span data-v="85" style="--p:0">85%</span><span data-v="100" style="--p:23.08">100%</span><span data-v="150" style="--p:100">150%</span>
               </div>
+              <div class="rg-thumb" aria-hidden="true"></div>
             </div>
             <span class="range-a l" aria-hidden="true">A</span>
           </div>
@@ -283,27 +290,133 @@
 
   <script src="app.js"></script>
   <script>
-    /* Size slider: keeps the filled part of the track in sync and drives the "Сбросить" link. */
+    /* Animated controls for Settings: dropdown (memory) and size slider.
+       app.js keeps using the plain #memory-select / #scale-input elements (value, events);
+       the instance "value" setters below repaint the custom visuals when app.js sets them. */
     (function () {
-      var r = document.getElementById('scale-input');
-      if (!r) return;
-      var reset = document.getElementById('scale-reset');
-      function sync() {
-        var min = +r.min, max = +r.max, v = +r.value;
-        r.style.setProperty('--p', ((v - min) / (max - min) * 100).toFixed(2));
-        if (reset) reset.hidden = v === 100;
+      var $ = function (s, r) { return (r || document).querySelector(s); };
+      function retrigger(node, cls) { node.classList.remove(cls); void node.offsetWidth; node.classList.add(cls); }
+
+      /* ---------------------------------------------------------- dropdown */
+      var sel = $('#memory-select'), dd = $('#memory-dd');
+      if (sel && dd) {
+        var btn = $('.dd-btn', dd), menu = $('.dd-menu', dd), hl = $('.dd-hl', dd), label = $('.dd-label', dd);
+        var panel = $('#settings'), items = [], active = -1, reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var CHECK = '<svg class="dd-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"/></svg>';
+        Array.prototype.forEach.call(sel.options, function (o, i) {
+          var li = document.createElement('div');
+          li.className = 'dd-item'; li.setAttribute('role', 'option'); li.id = 'memory-opt-' + i;
+          li.style.setProperty('--i', i); li.dataset.value = o.value;
+          li.innerHTML = '<span></span>' + CHECK; li.firstChild.textContent = o.text;
+          menu.appendChild(li); items.push(li);
+        });
+        var sd = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+        Object.defineProperty(sel, 'value', {
+          configurable: true,
+          get: function () { return sd.get.call(sel); },
+          set: function (v) { sd.set.call(sel, v); paintSel(false); }
+        });
+        function paintSel(anim) {
+          var i = sel.selectedIndex, txt = i >= 0 ? sel.options[i].text : '';
+          items.forEach(function (li, k) { li.setAttribute('aria-selected', k === i ? 'true' : 'false'); });
+          if (label.textContent !== txt) { label.textContent = txt; if (anim) retrigger(label, 'swap'); }
+        }
+        function moveHl(i, instant) {
+          var li = items[i]; if (!li) return;
+          if (instant) hl.classList.add('jump');
+          hl.style.setProperty('--y', li.offsetTop + 'px'); hl.style.setProperty('--h', li.offsetHeight + 'px');
+          hl.classList.add('on');
+          if (instant) { void hl.offsetWidth; hl.classList.remove('jump'); }
+        }
+        function setActive(i, instant) {
+          active = i;
+          if (i >= 0) { moveHl(i, instant); btn.setAttribute('aria-activedescendant', items[i].id); }
+        }
+        function isOpen() { return dd.classList.contains('open'); }
+        function open() {
+          if (isOpen()) return;
+          var body = dd.closest('.panel-body'), r = btn.getBoundingClientRect(), k = r.height / (btn.offsetHeight || 1);
+          var need = menu.offsetHeight + 12, below = body ? (body.getBoundingClientRect().bottom - r.bottom) / k : 999;
+          var above = body ? (r.top - body.getBoundingClientRect().top) / k : 0;
+          dd.classList.toggle('up', below < need && above > below);
+          dd.classList.add('open'); btn.setAttribute('aria-expanded', 'true');
+          setActive(sel.selectedIndex, true);
+        }
+        function close(focusBtn) {
+          if (!isOpen()) return;
+          dd.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); hl.classList.remove('on');
+          if (focusBtn) btn.focus();
+        }
+        function choose(i) {
+          var v = items[i].dataset.value, changed = sd.get.call(sel) !== v;
+          sd.set.call(sel, v); paintSel(true);
+          if (changed) sel.dispatchEvent(new Event('change', { bubbles: true }));
+          close(true);
+        }
+        btn.addEventListener('click', function () { isOpen() ? close() : open(); });
+        btn.addEventListener('keydown', function (e) {
+          var n = items.length, k = e.key;
+          if (k === 'ArrowDown' || k === 'ArrowUp') {
+            e.preventDefault();
+            if (!isOpen()) return open();
+            setActive((active + (k === 'ArrowDown' ? 1 : -1) + n) % n);
+          } else if (k === 'Home' || k === 'End') {
+            if (isOpen()) { e.preventDefault(); setActive(k === 'Home' ? 0 : n - 1); }
+          } else if (k === 'Enter' || k === ' ') {
+            e.preventDefault();
+            if (isOpen()) choose(active < 0 ? sel.selectedIndex : active); else open();
+          } else if (k === 'Escape') {
+            if (isOpen()) { e.preventDefault(); e.stopPropagation(); close(true); }
+          } else if (k === 'Tab') { close(); }
+        });
+        items.forEach(function (li, i) {
+          li.addEventListener('pointermove', function () { if (active !== i) setActive(i); });
+          li.addEventListener('click', function () { choose(i); });
+        });
+        document.addEventListener('pointerdown', function (e) { if (isOpen() && !dd.contains(e.target)) close(); }, true);
+        if (panel) new MutationObserver(function () { if (!panel.classList.contains('open')) close(); })
+          .observe(panel, { attributes: true, attributeFilter: ['class'] });
+        paintSel(false);
       }
-      r.addEventListener('input', sync);
-      document.addEventListener('keyup', sync);
-      var panel = document.getElementById('settings');
-      if (panel) new MutationObserver(sync).observe(panel, { attributes: true, attributeFilter: ['class'] });
-      if (reset) reset.addEventListener('click', function () {
-        r.value = 100;
-        r.dispatchEvent(new Event('input', { bubbles: true }));
-        r.dispatchEvent(new Event('change', { bubbles: true }));
-        sync();
-      });
-      sync();
+
+      /* ------------------------------------------------------ size slider */
+      var r = $('#scale-input'), wrap = $('#scale-rg');
+      if (r && wrap) {
+        var chip = $('#scale-value'), reset = $('#scale-reset');
+        var ticks = Array.prototype.slice.call(wrap.querySelectorAll('.rg-ticks i, .rg-ticks span'));
+        var vd = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+        var last = null;
+        function paint(pop) {
+          var min = +r.min, max = +r.max, v = +vd.get.call(r);
+          wrap.style.setProperty('--p', ((v - min) / (max - min) * 100).toFixed(2));
+          ticks.forEach(function (t) {
+            var tv = +t.dataset.v;
+            t.classList.toggle('on', t.tagName === 'I' ? tv <= v : tv === v);
+          });
+          var atDefault = v === 100;
+          reset.classList.toggle('hide', atDefault); reset.tabIndex = atDefault ? -1 : 0;
+          if (pop && last !== null && last !== v && chip) retrigger(chip, 'pop');
+          last = v;
+        }
+        Object.defineProperty(r, 'value', {
+          configurable: true,
+          get: function () { return vd.get.call(r); },
+          set: function (v) { vd.set.call(r, v); paint(true); }
+        });
+        r.addEventListener('input', function () { paint(true); });
+        function down() { wrap.classList.add('drag'); }
+        function up() { wrap.classList.remove('drag'); }
+        r.addEventListener('pointerdown', down);
+        window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+        r.addEventListener('blur', up);
+        r.addEventListener('keydown', down); r.addEventListener('keyup', up);
+        reset.addEventListener('click', function () {
+          r.value = 100;
+          r.dispatchEvent(new Event('input', { bubbles: true }));
+          r.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        paint(false);
+      }
     })();
   </script>
 </body>
