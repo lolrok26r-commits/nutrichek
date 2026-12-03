@@ -210,21 +210,8 @@
       bg.classList.add('sigh');
       setTimeout(() => bg.classList.remove('sigh'), 700);
     }
-    // The recolour itself is instant (per-element colour transitions lag with hundreds of rows);
-    // the smooth fade is done by the View Transition API, which crossfades two snapshots on the GPU.
-    // Where it is unavailable the change is simply instant.
-    const paint = () => {
-      root.classList.add('theming');
-      root.dataset.theme = theme;
-      void root.offsetWidth;
-      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theming')));
-      try { localStorage.setItem('nc-theme', theme); } catch (e) { /* storage may be unavailable */ }
-    };
-    if (animate && !reduced && typeof document.startViewTransition === 'function') {
-      document.startViewTransition(paint);
-    } else {
-      paint();
-    }
+    root.dataset.theme = theme;              // the «:root» colour transitions animate the change
+    try { localStorage.setItem('nc-theme', theme); } catch (e) { /* storage may be unavailable */ }
   }
   function toggleTheme() {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
