@@ -2604,7 +2604,7 @@
     const r = await call('chat_download', url);
     const msg = !r.ok ? r.error
       : r.data.need_login
-        ? 'Нужно войти на edpro — я открыл окно входа. Войдите и нажмите «Я вошёл» в панели «Загрузки»: загрузка начнётся сама.'
+        ? 'Открыл отдельное окно для входа на edpro. Войдите в НЁМ (не в своём браузере) — загрузка начнётся автоматически. Если окно не появилось, нажмите «Войти на edpro» в панели «Загрузки».'
         : 'Запустил загрузку с edpro. Прогресс — в панели «Загрузки», файлы сохранятся в папку «Загрузки/edpro».';
     const note = el('article', 'msg a explain');
     note.innerHTML = '<div class="a-head"><span class="badge info"><span>Чат</span></span></div><div class="x-text rt"></div>';
@@ -2703,6 +2703,7 @@
       else if (e.event === 'dl_tasks') { if (dlUI) dlUI.renderTasks(e.tasks || []); }
       else if (e.event === 'dl_item') { if (dlUI) dlUI.item(e); }
       else if (e.event === 'dl_done') { if (dlUI) dlUI.done(e); }
+      else if (e.event === 'dl_logged') { if (dlUI) { dlUI.show(); dlUI.status('Вход выполнен. Запускаю загрузку…'); } }
       else if (e.event === 'dl_error') { if (dlUI) dlUI.status('Ошибка: ' + (e.message || '')); }
     },
   };

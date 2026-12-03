@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import threading
+import time
 import uuid
 import webbrowser
 from typing import Any, Callable
@@ -120,6 +121,7 @@ class Api:
         self._dl_tasks: list[Any] = []
         self._dl_job: dict[str, Any] | None = None
         self._pending_download: str | None = None
+        self._watching = False
 
     # ------------------------------------------------------------ plumbing
     def attach_window(self, window: Any) -> None:
@@ -971,18 +973,69 @@ class Api:
             self._start_course_download(pending)
         return {"cookies": len(self._dl_cookies)}
 
+    def _grab_cookies(self) -> bool:
+        """Read the session cookies from the login window, once."""
+        if self._dl_cookies:
+            return True
+        win = self._login_window
+        if win is None:
+            return False
+        try:
+            cookies = win.get_cookies() or []
+        except Exception:
+            return False
+        got = [dict(c) for c in cookies if isinstance(c, dict) and c.get("name")]
+        if got:
+            self._dl_cookies = got
+        return bool(got)
+
+    def _logged_in(self) -> bool:
+        """True when the stored cookies really open a course page (not the login page)."""
+        if not self._dl_cookies:
+            return False
+        try:
+            opener = downloader.make_opener(self._dl_cookies)
+            html = downloader.fetch(opener, downloader.DEFAULT_COURSE)
+        except Exception:
+            return False
+        return "/lesson/view/" in html or "module-" in html
+
+    def _watch_login(self) -> None:
+        """While the login window is open, wait until the sign-in really finishes, then continue."""
+        if self._watching:
+            return
+        self._watching = True
+
+        def loop() -> None:
+            try:
+                for _ in range(600):            # ~20 minutes
+                    time.sleep(2)
+                    if not self._pending_download:
+                        return
+                    if self._grab_cookies() and self._logged_in():
+                        url, self._pending_download = self._pending_download, None
+                        self._emit("dl_logged")
+                        self._start_course_download(url)
+                        return
+            finally:
+                self._watching = False
+
+        threading.Thread(target=loop, daemon=True).start()
+
     @_safe
     def chat_download(self, course_url: str = "") -> dict[str, Any]:
         """Start downloading a course right away (used by the chat command)."""
         url = (course_url or "").strip() or downloader.DEFAULT_COURSE
         if not url.lower().startswith("http"):
             url = downloader.BASE + ("/" + url.lstrip("/") if url else "")
-        if not self._dl_cookies:
-            self._pending_download = url
-            self.open_login()
-            return {"need_login": True}
-        self._start_course_download(url)
-        return {"started": True}
+        self._grab_cookies()
+        if self._logged_in():
+            self._start_course_download(url)
+            return {"started": True}
+        self._pending_download = url
+        self.open_login()
+        self._watch_login()
+        return {"need_login": True}
 
     def _start_course_download(self, url: str) -> None:
         job = {"stop": threading.Event()}
@@ -1006,6 +1059,7 @@ class Api:
     @_safe
     def dl_scan(self, course_url: str) -> dict[str, Any]:
         """Walk the course and collect its files (background; progress arrives as events)."""
+        self._grab_cookies()
         if not self._dl_cookies:
             raise err("internal", "Сначала войдите на сайт.")
         url = (course_url or "").strip() or downloader.DEFAULT_COURSE
