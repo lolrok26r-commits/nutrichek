@@ -1,62 +1,62 @@
 # NutriChek
 
-A desktop app (Windows and macOS) for a nutritionist-in-training. She loads one large document about vitamins,
-minerals and related topics, then asks questions or states a guess. NutriChek answers **strictly from
-that document**: `Да` with an exact quote and its location, or `Нет` when the document does not say it.
-The interface is in Russian.
+Настольное приложение (Windows и macOS) для обучающейся диетологии. Она загружает один большой документ о
+витаминах, минералах и смежных темах, затем задаёт вопросы или высказывает предположение. NutriChek отвечает
+**строго по этому документу**: «Да» с точной цитатой и её местоположением или «Нет», когда в документе этого нет.
+Интерфейс на русском языке.
 
-- Python 3.11+, pywebview (WebView2) window, HTML/CSS/JS UI, no Node.js build step
-- SQLite for sessions and history, `config.json` for settings
-- OpenAI-compatible API (ZvenoAI by default)
-- Packaged into one `.exe` with PyInstaller
+- Python 3.11+, окно pywebview (WebView2), интерфейс HTML/CSS/JS, сборка без Node.js
+- SQLite для сессий и истории, `config.json` для настроек
+- API, совместимый с OpenAI (по умолчанию ZvenoAI)
+- Собирается в один `.exe` с помощью PyInstaller
 
-## File tree
+## Структура файлов
 
 ```
 NutriChek/
-├── main.py                  # starts the pywebview window, exposes the Python API to JS
+├── main.py                  # открывает окно pywebview, отдаёт Python-API в JS
 ├── backend/
-│   ├── api.py               # the JS bridge: every method the UI can call
-│   ├── ai_client.py         # OpenAI-compatible client, API error -> Russian message
-│   ├── engine.py            # retrieval -> model -> strict contract validation -> one repair retry
-│   ├── batch.py             # list of claims: grouping, per-item validation, CSV export
-│   ├── prompts.py           # all model instructions (English)
-│   ├── documents.py         # .txt/.docx/.pdf parsing, chunking, BM25 retrieval, quote verification
-│   ├── storage.py           # SQLite: sessions, messages, the active document
-│   ├── settings.py          # config.json (API key never leaves Python in full)
-│   ├── errors.py            # short Russian error messages
-│   ├── log.py               # logging with API-key redaction
-│   ├── vault.py             # API key encrypted with the Windows account (DPAPI)
-│   ├── ocr.py               # scanned PDFs through the OCR built into Windows
-│   ├── exporters.py         # session/answer -> Word and PDF
-│   ├── claims_file.py       # lists of claims from .txt/.docx/.xlsx/.csv
-│   ├── updater.py           # update check against GitHub Releases
-│   ├── describe.py          # short descriptions and keywords of files
-│   ├── richtext.py          # the formatting language of answers + strip_markup
-│   ├── history.py           # memory of the last exchanges for follow-up questions
-│   ├── themeboot.py         # writes web/boot.js so the app starts in the saved theme
-│   └── paths.py             # %APPDATA%/NutriChek, PyInstaller resource paths
+│   ├── api.py               # мост в JS: все методы, которые может вызвать интерфейс
+│   ├── ai_client.py         # клиент, совместимый с OpenAI, ошибка API -> русское сообщение
+│   ├── engine.py            # поиск -> модель -> строгая проверка контракта -> одна попытка исправления
+│   ├── batch.py             # список утверждений: группировка, проверка по одному, экспорт в CSV
+│   ├── prompts.py           # все инструкции для модели (на английском)
+│   ├── documents.py         # разбор .txt/.docx/.pdf, нарезка на фрагменты, поиск BM25, проверка цитат
+│   ├── storage.py           # SQLite: сессии, сообщения, активный документ
+│   ├── settings.py          # config.json (ключ API никогда не покидает Python целиком)
+│   ├── errors.py            # короткие русские сообщения об ошибках
+│   ├── log.py               # логирование с маскировкой ключа API
+│   ├── vault.py             # ключ API, зашифрованный учётной записью Windows (DPAPI)
+│   ├── ocr.py               # сканы PDF через OCR, встроенный в Windows
+│   ├── exporters.py         # сессия/ответ -> Word и PDF
+│   ├── claims_file.py       # списки утверждений из .txt/.docx/.xlsx/.csv
+│   ├── updater.py           # проверка обновлений через GitHub Releases
+│   ├── describe.py          # короткие описания и ключевые слова файлов
+│   ├── richtext.py          # язык форматирования ответов + strip_markup
+│   ├── history.py           # память о последних обменах для уточняющих вопросов
+│   ├── themeboot.py         # пишет web/boot.js, чтобы приложение стартовало в сохранённой теме
+│   └── paths.py             # %APPDATA%/NutriChek, пути к ресурсам PyInstaller
 ├── web/
 │   ├── index.html
-│   ├── style.css            # theme tokens, breathing background, all animations
-│   ├── app.js               # sessions, Q&A flow, clarification picker, upload, settings
-│   └── fonts/fonts.css      # optional offline fonts
-├── tests/                   # offline tests (no network, no pywebview)
+│   ├── style.css            # токены темы, «дышащий» фон, все анимации
+│   ├── app.js               # сессии, поток вопросов и ответов, выбор уточнения, загрузка, настройки
+│   └── fonts/fonts.css      # необязательные офлайн-шрифты
+├── tests/                   # офлайн-тесты (без сети, без pywebview)
 │   ├── test_backend.py
 │   └── test_batch.py
-├── tools/make_icon.py       # regenerates assets/icon.ico
+├── tools/make_icon.py       # пересоздаёт assets/icon.ico
 ├── assets/icon.ico
-├── NutriChek.spec           # PyInstaller spec
-├── installer.iss            # Inno Setup script -> NutriChek-Setup.exe
+├── NutriChek.spec           # spec-файл PyInstaller
+├── installer.iss            # скрипт Inno Setup -> NutriChek-Setup.exe
 ├── requirements.txt
-├── requirements-ocr.txt     # optional Windows OCR packages
+├── requirements-ocr.txt     # необязательные пакеты OCR для Windows
 └── requirements-build.txt
 ```
 
-## Setup and run (Windows)
+## Установка и запуск (Windows)
 
-1. Install Python 3.11 or 3.12 from python.org (tick "Add python.exe to PATH").
-2. In the project folder:
+1. Установите Python 3.11 или 3.12 с python.org (отметьте «Add python.exe to PATH»).
+2. В папке проекта:
 
 ```bat
 python -m venv .venv
@@ -65,108 +65,108 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Add `--debug` (`python main.py --debug`) to open the browser developer tools.
+Добавьте `--debug` (`python main.py --debug`), чтобы открыть инструменты разработчика браузера.
 
-WebView2 is built into Windows 11 and current Windows 10. If the window is blank on an old PC, install the
-"Evergreen WebView2 Runtime" from Microsoft.
+WebView2 встроен в Windows 11 и актуальную Windows 10. Если окно пустое на старом ПК, установите
+«Evergreen WebView2 Runtime» от Microsoft.
 
-First launch: click the gear, paste the ZvenoAI API key, press **Проверить соединение**, then **Сохранить**.
-Drop a `.txt`, `.docx` or text `.pdf` into the left panel.
+Первый запуск: нажмите шестерёнку, вставьте ключ API ZvenoAI, нажмите **Проверить соединение**, затем **Сохранить**.
+Перетащите `.txt`, `.docx` или текстовый `.pdf` в левую панель.
 
-## Tests
+## Тесты
 
 ```bat
 pip install -r requirements-build.txt
 python -m unittest discover -s tests -v
 ```
 
-They cover (127 tests) parsing (txt, docx, text PDF, scanned PDF), retrieval, the answer contract, the repair retry,
-quote verification, error mapping and the API flow, all with a fake model.
+Они покрывают (127 тестов) разбор (txt, docx, текстовый PDF, скан PDF), поиск, контракт ответа, попытку
+исправления, проверку цитат, отображение ошибок и поток API — всё на поддельной модели.
 
-## Build the .exe
+## Сборка .exe
 
 ```bat
 pip install -r requirements-build.txt
 pyinstaller NutriChek.spec
 ```
 
-The result is `dist\NutriChek.exe` (single file, no console window). Send that file to the user.
+Результат — `dist\NutriChek.exe` (один файл, без окна консоли). Отправьте этот файл пользователю.
 
-Her settings, sessions and documents live in `%APPDATA%\NutriChek` and survive any update.
+Её настройки, сессии и документы живут в `%APPDATA%\NutriChek` и переживают любое обновление.
 
-If Windows SmartScreen warns about an unknown publisher, choose "More info" then "Run anyway". Code signing
-would remove the warning but is outside v1.
+Если Windows SmartScreen предупреждает о неизвестном издателе, выберите «Подробнее», затем «Выполнить в любом случае».
+Подпись кода убрала бы предупреждение, но это за рамками v1.
 
-## Windows installer and releases (v1.1)
+## Установщик для Windows и релизы (v1.1)
 
-`installer.iss` is an [Inno Setup](https://jrsoftware.org/isinfo.php) script. The workflow
-`.github/workflows/build-windows.yml` builds `NutriChek.exe` and then `NutriChek-Setup.exe` on GitHub:
+`installer.iss` — это скрипт [Inno Setup](https://jrsoftware.org/isinfo.php). Workflow
+`.github/workflows/build-windows.yml` собирает `NutriChek.exe`, а затем `NutriChek-Setup.exe` на GitHub:
 
-1. Actions → **Build Windows app** → **Run workflow**, then download the artifact **NutriChek-Setup**.
-2. Or push a tag such as `v1.2.0`: both files are attached to the GitHub Release, and the in-app button
-   **Проверить обновления** (Settings) finds it. Keep `backend/__init__.py` `__version__` in step with the tag.
+1. Actions → **Build Windows app** → **Run workflow**, затем скачайте артефакт **NutriChek-Setup**.
+2. Либо отправьте тег вроде `v1.2.0`: оба файла прикрепятся к GitHub Release, и кнопка в приложении
+   **Проверить обновления** (Настройки) найдёт его. Держите `__version__` в `backend/__init__.py` в соответствии с тегом.
 
-The installer is per-user (no administrator rights), Russian, creates Start-menu and desktop shortcuts, closes a
-running NutriChek when updating and never touches `%APPDATA%\NutriChek`. It is not code-signed, so SmartScreen
-asks once: **More info → Run anyway**.
+Установщик — для одного пользователя (без прав администратора), на русском, создаёт ярлыки в меню «Пуск» и на рабочем столе,
+закрывает работающий NutriChek при обновлении и никогда не трогает `%APPDATA%\NutriChek`. Он не подписан кодом, поэтому SmartScreen
+спрашивает один раз: **Подробнее → Выполнить в любом случае**.
 
-## What is new in 1.1
+## Что нового в 1.1
 
-- Interface: zoom 85–150 % (Settings, or Ctrl +/−/0), hotkeys (listed in Settings), pinned sessions.
-- Under every answer: copy, bookmark, personal note, open the document at the quote, save as Word or PDF.
-- Top bar: search over the whole history, bookmarks, statistics ("стоит повторить" lists claims the document did
-  not confirm; they disappear once the same claim later gets Да), save the whole session as Word or PDF.
-- Lists of claims: load from `.txt`, `.docx`, `.xlsx`, `.csv`; no 30-claim limit (ceiling 500).
-- In-app document viewer with the quote highlighted (`document_view` in `backend/api.py`).
-- Scanned PDFs are recognised with the OCR built into Windows (`backend/ocr.py`, packages in
-  `requirements-ocr.txt`; needs a recognition language in Windows, Russian for Russian text). Without it the old
-  scanned-PDF message is shown.
-- API key encrypted with the Windows account (`backend/vault.py`).
-- Update check and one-click install from GitHub Releases (`backend/updater.py`).
-- New tests: `tests/test_v11.py`. `python tests/ocr_windows_check.py` checks real OCR on a Windows PC.
+- Интерфейс: масштаб 85–150 % (Настройки или Ctrl +/−/0), горячие клавиши (перечислены в Настройках), закреплённые сессии.
+- Под каждым ответом: копировать, закладка, личная заметка, открыть документ на цитате, сохранить как Word или PDF.
+- Верхняя панель: поиск по всей истории, закладки, статистика («стоит повторить» перечисляет утверждения, которые документ
+  не подтвердил; они исчезают, когда то же утверждение позже получает «Да»), сохранить всю сессию как Word или PDF.
+- Списки утверждений: загрузка из `.txt`, `.docx`, `.xlsx`, `.csv`; лимита в 30 утверждений больше нет (потолок 500).
+- Просмотр документа прямо в приложении с подсветкой цитаты (`document_view` в `backend/api.py`).
+- Сканы PDF распознаются с помощью OCR, встроенного в Windows (`backend/ocr.py`, пакеты в
+  `requirements-ocr.txt`; нужен язык распознавания в Windows, русский для русского текста). Без него показывается старое
+  сообщение о скане PDF.
+- Ключ API зашифрован учётной записью Windows (`backend/vault.py`).
+- Проверка обновлений и установка в один клик из GitHub Releases (`backend/updater.py`).
+- Новые тесты: `tests/test_v11.py`. `python tests/ocr_windows_check.py` проверяет реальный OCR на ПК с Windows.
 
-## What is new in 1.3
+## Что нового в 1.3
 
-- **Formatted answers.** In «Объяснение» the model may use `**bold**`, `*italic*`, colours `{green:..}` `{red:..}`
-  `{orange:..}` `{blue:..}` `{gray:..}`, lists, `## headings` and `| tables |` (`backend/richtext.py` describes the
-  language, `richBlocks` in `web/app.js` builds elements from it, never raw HTML). Copy, export, bookmarks, search and
-  the model's own memory use the plain text (`strip_markup`).
-- **The model does the work.** The explanation prompt now asks it to add up, compare, convert and combine facts from
-  several excerpts, to show the numbers it used and to mark what is missing instead of inventing it. Quotes are still
-  verified verbatim. A language model can slip in arithmetic: the calculation is shown so it can be checked, and
-  «Подумать ещё раз» (thinking) helps with longer sums.
-- **Memory of the chat.** The last few exchanges (Settings → «Помнить предыдущие вопросы», default 3, 0 = off) go to the
-  model as `<history>` (`backend/history.py`), marked as «not evidence». A short follow-up («сложи», «а для детей?») also
-  looks up the files with the previous question and the excerpts it quoted (`retrieval_query` in `backend/engine.py`),
-  so the same passages are found again. It works in both modes.
-- **Dark start without a flash.** The webview keeps no localStorage between runs, so `main.py` writes the saved theme
-  into `web/boot.js` (`backend/themeboot.py`) and `index.html` loads it first, together with an inline background
-  colour. The webview also keeps its storage between runs now (`private_mode=False`, `%APPDATA%\NutriChek\webview`).
+- **Форматированные ответы.** В «Объяснении» модель может использовать `**жирный**`, `*курсив*`, цвета `{green:..}` `{red:..}`
+  `{orange:..}` `{blue:..}` `{gray:..}`, списки, `## заголовки` и `| таблицы |` (`backend/richtext.py` описывает
+  язык, `richBlocks` в `web/app.js` строит из него элементы, никогда не сырой HTML). Копирование, экспорт, закладки, поиск и
+  собственная память модели используют чистый текст (`strip_markup`).
+- **Работу делает модель.** Промпт объяснения теперь просит её складывать, сравнивать, переводить и объединять факты из
+  нескольких фрагментов, показывать использованные числа и помечать то, чего не хватает, вместо того чтобы выдумывать. Цитаты по-прежнему
+  проверяются дословно. Языковая модель может ошибиться в арифметике: расчёт показывается, чтобы его можно было проверить, а
+  «Подумать ещё раз» (размышление) помогает с длинными суммами.
+- **Память чата.** Последние несколько обменов (Настройки → «Помнить предыдущие вопросы», по умолчанию 3, 0 = выкл.) уходят в
+  модель как `<history>` (`backend/history.py`), помеченные как «не доказательство». Короткий уточняющий вопрос («сложи», «а для детей?») также
+  ищет файлы с предыдущим вопросом и процитированными фрагментами (`retrieval_query` в `backend/engine.py`),
+  так что те же отрывки находятся снова. Работает в обоих режимах.
+- **Тёмный старт без вспышки.** Webview не хранит localStorage между запусками, поэтому `main.py` пишет сохранённую тему
+  в `web/boot.js` (`backend/themeboot.py`), а `index.html` загружает её первым делом вместе с инлайновым цветом
+  фона. Webview теперь также сохраняет своё хранилище между запусками (`private_mode=False`, `%APPDATA%\NutriChek\webview`).
 
-## macOS version (Apple Silicon)
+## Версия для macOS (Apple Silicon)
 
-The app is the same code; only the packaging differs. User data lives in
-`~/Library/Application Support/NutriChek`. A Mac app can only be built on a Mac, so it is built in the
-cloud by GitHub Actions (`.github/workflows/build-mac.yml`, runner `macos-14`, arm64).
+Приложение — тот же код; отличается только упаковка. Пользовательские данные живут в
+`~/Library/Application Support/NutriChek`. Приложение для Mac можно собрать только на Mac, поэтому оно собирается в
+облаке через GitHub Actions (`.github/workflows/build-mac.yml`, раннер `macos-14`, arm64).
 
-**Get the installer**
+**Получить установщик**
 
-1. Put the project in a GitHub repository (private is fine).
-2. Open the **Actions** tab, choose **Build macOS app**, press **Run workflow**.
-3. When it is green (about 5 minutes), open the run and download the artifact **NutriChek-mac**
-   (a zip with `NutriChek.dmg`). Pushing a tag like `v1.0.0` also attaches the `.dmg` to a Release.
+1. Поместите проект в репозиторий GitHub (приватный тоже подойдёт).
+2. Откройте вкладку **Actions**, выберите **Build macOS app**, нажмите **Run workflow**.
+3. Когда станет зелёным (около 5 минут), откройте запуск и скачайте артефакт **NutriChek-mac**
+   (zip с `NutriChek.dmg`). Отправка тега вроде `v1.0.0` также прикрепит `.dmg` к Release.
 
-**Install (for the user)**
+**Установка (для пользователя)**
 
-1. Open `NutriChek.dmg`, drag **NutriChek** onto the **Applications** (Программы) folder in the same window.
-2. Open Launchpad (or Finder, Программы) and start NutriChek. To keep it in the Dock, right-click its icon,
-   Options, Keep in Dock.
-3. The first start: the app is not signed with a paid Apple developer certificate, so macOS may say it cannot
-   verify the developer. Right-click the app, choose **Открыть**, then **Открыть** again. If the message says
-   the app is "damaged", run once in Terminal: `xattr -cr /Applications/NutriChek.app`. Or:
-   System Settings, Privacy and Security, **Всё равно открыть**. This is needed only once.
+1. Откройте `NutriChek.dmg`, перетащите **NutriChek** на папку **Программы** (Applications) в том же окне.
+2. Откройте Launchpad (или Finder, Программы) и запустите NutriChek. Чтобы оставить его в Dock, щёлкните правой кнопкой по значку,
+   «Параметры», «Оставить в Dock».
+3. Первый запуск: приложение не подписано платным сертификатом разработчика Apple, поэтому macOS может сообщить, что не может
+   проверить разработчика. Щёлкните правой кнопкой по приложению, выберите **Открыть**, затем **Открыть** ещё раз. Если в сообщении сказано,
+   что приложение «повреждено», выполните один раз в Терминале: `xattr -cr /Applications/NutriChek.app`. Или:
+   Системные настройки, Конфиденциальность и безопасность, **Всё равно открыть**. Это нужно только один раз.
 
-**Build it yourself on a Mac**
+**Соберите сами на Mac**
 
 ```sh
 python3 -m venv .venv && source .venv/bin/activate
@@ -174,159 +174,159 @@ pip install -r requirements-build.txt
 pyinstaller --noconfirm --clean NutriChek.spec      # dist/NutriChek.app
 ```
 
-Updates are manual: build a new `.dmg`, drag the new app over the old one. Settings, sessions and documents
-survive.
+Обновления ручные: соберите новый `.dmg`, перетащите новое приложение поверх старого. Настройки, сессии и документы
+сохраняются.
 
-## Where to change model and API settings
+## Где менять настройки модели и API
 
-- **In the app** (normal way): gear icon. API key, model ID, base URL. Saved to `%APPDATA%\NutriChek\config.json`.
-- **Defaults for a fresh install:** `DEFAULTS` in `backend/settings.py`.
-- **Advanced values** (only in `config.json`, not shown in the UI):
+- **В приложении** (обычный способ): значок шестерёнки. Ключ API, ID модели, базовый URL. Сохраняется в `%APPDATA%\NutriChek\config.json`.
+- **Значения по умолчанию для чистой установки:** `DEFAULTS` в `backend/settings.py`.
+- **Дополнительные параметры** (только в `config.json`, не показываются в интерфейсе):
 
-| key | default | meaning |
+| ключ | по умолчанию | значение |
 |---|---|---|
-| `context_chars` | 100000 | documents up to this size are sent to the model in full |
-| `retrieval_chars` | 36000 | for larger documents: size of the locally selected excerpts |
-| `request_timeout` | 120 | seconds |
-| `explain` | true | short explanation under each answer (also a switch in Settings) |
-| `model_label` | DeepSeek V4.1 Flash | name shown in the top bar |
+| `context_chars` | 100000 | документы до этого размера отправляются модели целиком |
+| `retrieval_chars` | 36000 | для более крупных документов: размер локально отобранных фрагментов |
+| `request_timeout` | 120 | секунды |
+| `explain` | true | короткое пояснение под каждым ответом (также переключатель в Настройках) |
+| `model_label` | DeepSeek V4.1 Flash | имя, показываемое в верхней панели |
 
-- **Model instructions:** `backend/prompts.py`.
+- **Инструкции для модели:** `backend/prompts.py`.
 
-## Architecture
+## Архитектура
 
 ```
 UI (web/)  --window.pywebview.api-->  backend/api.py
-                                         |-- documents.py   parse -> chunks -> BM25 index
-                                         |-- engine.py      build context, call model, validate
+                                         |-- documents.py   разбор -> фрагменты -> индекс BM25
+                                         |-- engine.py      собрать контекст, вызвать модель, проверить
                                          |      |-- prompts.py
-                                         |      '-- ai_client.py  (OpenAI-compatible HTTP)
+                                         |      '-- ai_client.py  (HTTP, совместимый с OpenAI)
                                          |-- storage.py     SQLite
                                          '-- settings.py    config.json
 ```
 
-How a question is answered:
+Как отвечается на вопрос:
 
-1. The document was split into chunks at load time, labelled by page (`Стр. 12`) and/or section heading.
-2. If the document fits `context_chars`, the full text goes to the model. Otherwise the best chunks are chosen
-   locally (BM25 with Russian-friendly stemming plus neighbouring chunks) and the answer notes that the check
-   covered the most relevant fragments.
-3. The model must return the JSON contract (`status`, `verdict`, `quote`, `source_location`,
+1. При загрузке документ разбивается на фрагменты с метками по странице (`Стр. 12`) и/или заголовку раздела.
+2. Если документ укладывается в `context_chars`, модели уходит весь текст. Иначе лучшие фрагменты выбираются
+   локально (BM25 с русскоязычным стеммингом плюс соседние фрагменты), и в ответе отмечается, что проверка
+   охватила наиболее релевантные фрагменты.
+3. Модель должна вернуть JSON-контракт (`status`, `verdict`, `quote`, `source_location`,
    `clarification_options`, `clarification_question`).
-4. The app validates it. A `yes` is accepted only if the quote is found **verbatim** in the document
-   (case, spacing and quote style are ignored). The shown location is the real chunk label, not the model's claim.
-   Invalid JSON or an unverifiable quote triggers one stricter retry, then an error. An answer is never fabricated.
-5. `clarify` opens the keyboard picker (Up/Down, Enter, Esc, mouse, plus "Другое" with free text). The chosen
-   option is sent back and the model must then answer yes/no.
-6. Only a finished answer is saved to history. Each question is checked independently (no chat memory), which
-   keeps it strict and saves tokens.
+4. Приложение проверяет его. «Да» принимается, только если цитата найдена **дословно** в документе
+   (регистр, пробелы и вид кавычек игнорируются). Показанное местоположение — это реальная метка фрагмента, а не утверждение модели.
+   Неверный JSON или непроверяемая цитата запускают одну более строгую повторную попытку, затем ошибку. Ответ никогда не выдумывается.
+5. `clarify` открывает выбор с клавиатуры (Вверх/Вниз, Enter, Esc, мышь, плюс «Другое» со свободным текстом). Выбранный
+   вариант отправляется обратно, и модель должна затем ответить да/нет.
+6. В историю сохраняется только завершённый ответ. Каждый вопрос проверяется независимо (без памяти чата), что
+   сохраняет строгость и экономит токены.
 
-Reasoning is off by default (see "Thinking" below).
+Рассуждения по умолчанию выключены (см. «Размышление» ниже).
 
-### Explanation under each answer
+### Пояснение под каждым ответом
 
-Every Да/Нет can carry one short plain-language sentence (what the quote means, or what the document says
-instead). It is on by default and can be switched off in Settings ("Пояснение к ответу"), which also makes
-answers a little faster and cheaper (`explain` in `config.json`). The explanation is generated from the
-document only. Unlike the quote, it is not verified word for word, so the quote remains the proof.
+Каждый «Да»/«Нет» может нести одно короткое предложение простым языком (что означает цитата или что говорит документ
+вместо этого). Включено по умолчанию и может быть выключено в Настройках («Пояснение к ответу»), что также делает
+ответы немного быстрее и дешевле (`explain` в `config.json`). Пояснение генерируется только из документа. В отличие от
+цитаты, оно не проверяется слово в слово, поэтому цитата остаётся доказательством.
 
-### Batch check (list of claims)
+### Пакетная проверка (список утверждений)
 
-The list button in the input bar opens "Проверка списка": one claim per line (numbering and bullets are
-removed), up to 500 per run (a safety ceiling; the old limit of 30 is gone). Results appear in a table as they arrive: Да (with quote and location),
-Нет, Уточнить (the model asks what to specify) or Ошибка.
+Кнопка списка в панели ввода открывает «Проверка списка»: одно утверждение на строку (нумерация и маркеры
+удаляются), до 500 за запуск (потолок безопасности; старый лимит в 30 убран). Результаты появляются в таблице по мере поступления: Да (с цитатой и местоположением),
+Нет, Уточнить (модель спрашивает, что уточнить) или Ошибка.
 
-- Claims go to the model in groups of 5 (3 for a large document that needs local excerpt search), so the
-  document is sent once per group instead of once per claim.
-- Each result is validated on its own. Only the failed items are asked again, once. An item that still fails
-  is shown as "Ошибка", never as a made-up answer. A "Да" always has a quote found verbatim in the document.
-- It runs in a background thread; the page polls its status. "Остановить" keeps the finished results.
-- A fatal problem (wrong key, no internet, unknown model) stops the run and keeps what was already checked.
-  A rate limit waits 8 seconds and retries once.
-- The finished table is saved in the session history and can be exported as CSV (semicolons, UTF-8 with BOM,
-  opens correctly in Excel; cells that start with `=`, `+`, `-` or `@` are escaped).
-- One batch at a time across the whole app. While it runs you can switch to other sessions and keep asking there
-  (see "Background sessions"); coming back to the session shows the live table again.
-- Output budget for a model that thinks before answering: 3000 tokens for a single question, 6000 for a
-  group. If the model spends it all on thinking, the app says so instead of showing an empty answer.
+- Утверждения уходят в модель группами по 5 (по 3 для крупного документа, которому нужен локальный поиск фрагментов), так что
+  документ отправляется один раз на группу, а не один раз на утверждение.
+- Каждый результат проверяется отдельно. Повторно спрашиваются только неудачные пункты, один раз. Пункт, который всё ещё не проходит,
+  показывается как «Ошибка», никогда как выдуманный ответ. У «Да» всегда есть цитата, найденная дословно в документе.
+- Работает в фоновом потоке; страница опрашивает его статус. «Остановить» сохраняет готовые результаты.
+- Фатальная проблема (неверный ключ, нет интернета, неизвестная модель) останавливает запуск и сохраняет то, что уже было
+  проверено. Ограничение частоты ждёт 8 секунд и повторяет попытку один раз.
+- Готовая таблица сохраняется в истории сессии и может быть экспортирована в CSV (точки с запятой, UTF-8 с BOM,
+  корректно открывается в Excel; ячейки, начинающиеся с `=`, `+`, `-` или `@`, экранируются).
+- Одна пакетная проверка за раз во всём приложении. Пока она идёт, можно переключаться на другие сессии и продолжать спрашивать там
+  (см. «Фоновые сессии»); возврат в сессию снова показывает живую таблицу.
+- Бюджет вывода для модели, которая думает перед ответом: 3000 токенов на один вопрос, 6000 на
+  группу. Если модель тратит всё на размышления, приложение сообщает об этом вместо показа пустого ответа.
 
-- The finished table can also be saved as a Word file (.docx: table with verdicts, quotes and locations).
+- Готовую таблицу также можно сохранить как файл Word (.docx: таблица с вердиктами, цитатами и местоположениями).
 
-### Thinking (reasoning) and token usage
+### Размышление (reasoning) и расход токенов
 
-The spark button in the input bar turns on "Размышление": the request carries `reasoning_effort: "high"`
-(otherwise `"low"`) and the token budget is tripled. If the service rejects the parameter, the app falls back
-to a plain request and remembers that. Every answer shows the document name, whether thinking was on and the
-token count (including tokens spent on thinking). A single Да/Нет without thinking has a
-"Подумать ещё раз" button that repeats the same question with thinking on.
+Кнопка-искра в панели ввода включает «Размышление»: запрос несёт `reasoning_effort: "high"`
+(иначе `"low"`), а бюджет токенов утраивается. Если сервис отклоняет параметр, приложение откатывается
+к обычному запросу и запоминает это. Каждый ответ показывает имя документа, было ли включено размышление и
+количество токенов (включая токены, потраченные на размышление). У одиночного «Да»/«Нет» без размышления есть
+кнопка «Подумать ещё раз», которая повторяет тот же вопрос с включённым размышлением.
 
-### Mode "Объяснение"
+### Режим «Объяснение»
 
-The switch above the input bar changes "Проверка" (strict Да/Нет) to "Объяснение": a free-form question
-answered in a few sentences from the document, with up to 5 quotes. Quotes are verified word for word and
-unverifiable ones are dropped. When none survives, the card says it is a retelling without a literal quote.
-If the document does not cover the question, the answer says so. The batch button is disabled in this mode.
+Переключатель над панелью ввода меняет «Проверку» (строгое «Да»/«Нет») на «Объяснение»: свободный вопрос,
+отвечаемый в несколько предложений по документу, с цитатами до 5 штук. Цитаты проверяются слово в слово, и
+непроверяемые отбрасываются. Когда ни одна не выживает, карточка говорит, что это пересказ без дословной цитаты.
+Если документ не покрывает вопрос, ответ говорит об этом. Кнопка пакетной проверки в этом режиме отключена.
 
-### Knowledge base: folders and the eye (v1.2)
+### База знаний: папки и «глаз» (v1.2)
 
-Files live in named **folders**: create the folder first, then add files to it (the «+» on the folder, drag and
-drop onto the folder, or «С компьютера» to take every .txt/.docx/.pdf of a disk folder, subfolders included).
-A folder has an **eye**: open = the model may search its files in this session, closed = it may not. The eye is
-remembered per session; a new session inherits the eyes of the current one, and a new folder is open. The same
-content is stored once per folder. The first folder-less state of old databases is migrated into «Без папки».
+Файлы живут в именованных **папках**: сначала создайте папку, затем добавляйте в неё файлы («+» на папке, перетаскивание
+на папку или «С компьютера», чтобы взять все .txt/.docx/.pdf из папки на диске, включая подпапки).
+У папки есть **глаз**: открыт = модель может искать по её файлам в этой сессии, закрыт = не может. Глаз
+запоминается для каждой сессии; новая сессия наследует глаза текущей, а новая папка открыта. Один и тот же
+контент хранится один раз на папку. Первое состояние без папок в старых базах мигрирует в «Без папки».
 
-A question searches all files of all open folders at once (`LibraryIndex` in `backend/documents.py`). With several
-files every chunk label starts with the file name, so a quote always shows its file and «В документе» opens that
-exact file at the quote. With a single open file the labels stay as they were.
+Вопрос ищет по всем файлам всех открытых папок сразу (`LibraryIndex` в `backend/documents.py`). При нескольких
+файлах метка каждого фрагмента начинается с имени файла, поэтому цитата всегда показывает свой файл, а «В документе» открывает тот самый
+файл на цитате. При одном открытом файле метки остаются как были.
 
-Marks right of each file after a question (also saved with the answer, so they return when the session is
-reopened): ✓ green = the file's text reached the model with a strong match, ~ yellow = words match but weakly
-(best match below 35 % of the overall best, or not selected), ✗ orange = nothing. The file the answer quotes gets
-a ring. The marks are computed by the same keyword search that feeds the model (`LibraryIndex.scan`), sent to the
-page as the `scan` event before the model call, and the eye animation (`scanEye` in `web/app.js`) plays them
-over about two seconds. With reduced-motion the marks simply appear.
+Отметки справа от каждого файла после вопроса (также сохраняются с ответом, поэтому возвращаются при повторном открытии сессии):
+✓ зелёная = текст файла дошёл до модели с сильным совпадением, ~ жёлтая = слова совпадают, но слабо
+(лучшее совпадение ниже 35 % от общего лучшего или файл не выбран), ✗ оранжевая = ничего. Файл, который цитирует ответ, получает
+кольцо. Отметки вычисляются тем же поиском по ключевым словам, что кормит модель (`LibraryIndex.scan`), отправляются на
+страницу как событие `scan` до вызова модели, и анимация глаза (`scanEye` в `web/app.js`) проигрывает их
+примерно за две секунды. При уменьшенной анимации отметки просто появляются.
 
-Each file can carry a short description and keywords (menu of the folder → «Описать файлы (ИИ)», see
-`backend/describe.py`): written only for files without one, never over a description edited by hand. Until then
-the first words of the file are shown. Importing runs in the background (`import_status`), failed files are listed
-with a reason and do not stop the rest.
+Каждый файл может нести короткое описание и ключевые слова (меню папки → «Описать файлы (ИИ)», см.
+`backend/describe.py`): пишутся только для файлов без него, никогда поверх описания, отредактированного вручную. До этого
+показываются первые слова файла. Импорт идёт в фоне (`import_status`), неудачные файлы перечисляются
+с причиной и не останавливают остальные.
 
-### Background sessions
+### Фоновые сессии
 
-A question or batch keeps running when you switch to another session. A pulsing dot marks a running session,
-a green dot a session with a finished result you have not seen. Each session keeps its own unsent draft. At most
-`MAX_PARALLEL_CALLS` (3) model calls run at once; `INDEX_CACHE` (3) file sets are kept ready for search
-(both in `backend/api.py`). Deleting a session cancels its work.
+Вопрос или пакет продолжают выполняться при переключении на другую сессию. Пульсирующая точка отмечает работающую сессию,
+зелёная точка — сессию с готовым результатом, который вы ещё не видели. Каждая сессия хранит свой неотправленный черновик. Одновременно выполняется не более
+`MAX_PARALLEL_CALLS` (3) вызовов модели; `INDEX_CACHE` (3) набора файлов держатся готовыми для поиска
+(оба в `backend/api.py`). Удаление сессии отменяет её работу.
 
-## Decisions on details the brief left open
+## Решения по деталям, которые ТЗ оставило открытыми
 
-- **Default model ID** is `deepseek/deepseek-v4.1-flash` (the full ID from the ZvenoAI catalog, in the form
-  `vendor/model`). The label "DeepSeek V4.1 Flash" is only a display name.
-- **Gold** appears in exactly six places: active-session bar, "Да" badge outline, section-divider dots,
-  gear hover glint, title underline, line under the session name in the top bar.
-- **Partly scanned PDFs:** if fewer than half the pages have text, the scanned-PDF warning is shown. If a few
-  pages are empty, the document loads and the card lists the skipped pages, so a missing page is never silent.
-- **Cross-language:** retrieval for a large document matches words, so a question in another language than the
-  document may miss fragments. Small documents (sent in full) are not affected.
-- **Deleting the last session** creates a fresh empty one. Deleting asks for confirmation inline.
-- **Passwords/encrypted PDFs** are refused with a clear message.
-- **API key** is encrypted with the Windows account (DPAPI) in `config.json` under `api_key_enc`, shown only masked, never logged. Elsewhere (macOS, development) it stays in plain text as before. An older plain key is encrypted on first start.
-- The UI has no emoji and only inline SVG icons.
+- **ID модели по умолчанию** — `deepseek/deepseek-v4.1-flash` (полный ID из каталога ZvenoAI, в виде
+  `vendor/model`). Метка «DeepSeek V4.1 Flash» — лишь отображаемое имя.
+- **Золото** появляется ровно в шести местах: панель активной сессии, контур бейджа «Да», точки-разделители секций,
+  блик при наведении на шестерёнку, подчёркивание заголовка, линия под именем сессии в верхней панели.
+- **Частично сканированные PDF:** если текста меньше чем на половине страниц, показывается предупреждение о скане PDF. Если пусто
+  несколько страниц, документ загружается, и карточка перечисляет пропущенные страницы, поэтому пропавшая страница никогда не молчит.
+- **Разные языки:** поиск для крупного документа сопоставляет слова, поэтому вопрос на другом языке, чем
+  документ, может пропустить фрагменты. Небольшие документы (отправляемые целиком) не затронуты.
+- **Удаление последней сессии** создаёт свежую пустую. Удаление запрашивает подтверждение инлайн.
+- **Пароли/зашифрованные PDF** отклоняются с понятным сообщением.
+- **Ключ API** зашифрован учётной записью Windows (DPAPI) в `config.json` под `api_key_enc`, показывается только замаскированным, никогда не логируется. В остальных местах (macOS, разработка) он остаётся открытым текстом, как раньше. Старый открытый ключ шифруется при первом запуске.
+- В интерфейсе нет эмодзи и только инлайновые SVG-иконки.
 
-## Fonts
+## Шрифты
 
-The UI loads Inter Tight (fallback Manrope) from Google Fonts, which needs internet (the app needs it anyway
-for the API). For fully offline fonts: put the variable `.woff2` files into `web/fonts/` and swap the Google
-Fonts `<link>` in `web/index.html` for `fonts/fonts.css` (see the comment in that file).
+Интерфейс загружает Inter Tight (запасной Manrope) из Google Fonts, для чего нужен интернет (приложению он всё равно нужен
+для API). Для полностью офлайн-шрифтов: положите вариативные `.woff2` в `web/fonts/` и замените `<link>` на Google
+Fonts в `web/index.html` на `fonts/fonts.css` (см. комментарий в этом файле).
 
-## Troubleshooting
+## Устранение неполадок
 
-- Log file: `%APPDATA%\NutriChek\nutrichek.log` (the API key is redacted).
-- "Модель с таким идентификатором не найдена": check the model ID in Settings.
-- "Документ слишком большой": the app already retries with fewer excerpts once; choose a model with a larger
-  context or lower `retrieval_chars`.
+- Файл журнала: `%APPDATA%\NutriChek\nutrichek.log` (ключ API маскируется).
+- «Модель с таким идентификатором не найдена»: проверьте ID модели в Настройках.
+- «Документ слишком большой»: приложение уже один раз повторяет попытку с меньшим числом фрагментов; выберите модель с большим
+  контекстом или уменьшите `retrieval_chars`.
 
-## Auto-update
+## Автообновление
 
-Done in 1.1 as a manual button (Settings → Обновления), see "Windows installer and releases". The app never
-updates by itself in the background.
+Сделано в 1.1 как ручная кнопка (Настройки → Обновления), см. «Установщик для Windows и релизы». Приложение никогда не
+обновляется само в фоне.
