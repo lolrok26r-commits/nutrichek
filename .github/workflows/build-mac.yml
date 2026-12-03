@@ -1,0 +1,51 @@
+name: Build macOS app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write      # to attach the .dmg to a release
+
+jobs:
+  build:
+    runs-on: macos-latest      # Apple Silicon (arm64)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Run tests
+        run: python -m unittest discover -s tests
+
+      - name: Build NutriChek.app
+        run: pyinstaller --noconfirm --clean NutriChek.spec
+
+      - name: Ad-hoc sign (Apple Silicon refuses unsigned code)
+        run: codesign --force --deep --sign - dist/NutriChek.app
+
+      - name: Make the .dmg (app + shortcut to Applications)
+        run: |
+          mkdir -p dmg
+          cp -R dist/NutriChek.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "NutriChek" -srcfolder dmg -ov -format UDZO NutriChek.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NutriChek-mac
+          path: NutriChek.dmg
+
+      - name: Attach to the release (tag builds only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: NutriChek.dmg

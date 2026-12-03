@@ -1,0 +1,894 @@
+"""Python API exposed to JavaScript through pywebview (window.pywebview.api.*).
+
+Every public method returns {"ok": True, "data": ...} or {"ok": False, "code": ..., "error": "<Russian text>"}.
+Names starting with an underscore are not exposed to JS.
+"""
+from __future__ import annotations
+
+import base64
+import functools
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+import re
+import sys
+import threading
+import uuid
+import webbrowser
+from typing import Any, Callable
+
+from . import __version__, describe, exporters, ocr, updater
+from .history import build_history
+from .ai_client import AiClient, Usage
+from .batch import MAX_CLAIMS, answer_many, items_to_csv, items_to_docx, parse_claims, summarize
+from .claims_file import read_claims_file
+from .documents import DocumentIndex, LibraryIndex, build_chunks, locate_quote, parse_document
+from .engine import retrieval_query, answer_open, answer_question
+from .errors import AppError, err
+from .log import setup_logging
+from .paths import app_data_dir
+from .settings import Settings
+from .storage import DEFAULT_TITLE, Storage
+
+MAX_QUESTION = 2000
+MAX_PARALLEL_CALLS = 3     # simultaneous model calls across all sessions
+INDEX_CACHE = 3            # file sets kept ready for search
+DOC_EXT = (".txt", ".docx", ".pdf")
+MAX_FOLDER_FILES = 2000    # files taken from one folder of the disk
+
+
+def _safe(fn: Callable) -> Callable:
+    @functools.wraps(fn)
+    def wrapper(self: "Api", *args: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            return {"ok": True, "data": fn(self, *args, **kwargs)}
+        except AppError as exc:
+            return {"ok": False, "code": exc.code, "error": exc.message}
+        except Exception:
+            self._log.exception("Unhandled error in %s", fn.__name__)
+            err_ = err("internal")
+            return {"ok": False, "code": err_.code, "error": err_.message}
+
+    return wrapper
+
+
+class _Job:
+    """A running or finished batch check (kept in memory; the result is saved to history when it ends)."""
+
+    def __init__(self, session_id: str, claims: list[str], document: str, reasoning: bool):
+        self.id = uuid.uuid4().hex
+        self.session_id = session_id
+        self.claims = claims
+        self.document = document
+        self.reasoning = reasoning
+        self.usage = Usage()
+        self.items: list[dict[str, Any]] = [{"n": i + 1, "claim": c, "verdict": "pending"} for i, c in enumerate(claims)]
+        self.state = "running"          # running | done | cancelled | failed
+        self.error: str | None = None
+        self.cancel = threading.Event()
+        self.session: dict[str, Any] | None = None
+        self.summary: dict[str, int] | None = None
+        self.message_id: int | None = None
+        self.document_id: int | None = None
+
+
+class _ImportJob:
+    """Files being added to a folder in the background."""
+
+    def __init__(self, paths: list[str], folder_id: int | None):
+        self.id = uuid.uuid4().hex
+        self.paths = paths
+        self.folder_id = folder_id
+        self.state = "running"      # running | done
+        self.done = 0
+        self.added = 0
+        self.current = ""
+        self.failed: list[dict[str, str]] = []
+
+
+class _DescribeJob:
+    """The model writing short descriptions of files in the background."""
+
+    def __init__(self, ids: list[int]):
+        self.id = uuid.uuid4().hex
+        self.ids = ids
+        self.state = "running"      # running | done | cancelled
+        self.done = 0
+        self.added = 0
+        self.failed: list[str] = []
+        self.stopped: str | None = None
+        self.cancel = threading.Event()
+
+
+class Api:
+    def __init__(self, data_dir: str | None = None):
+        base = data_dir or str(app_data_dir())
+        self._settings = Settings(os.path.join(base, "config.json"))
+        self._log = setup_logging(lambda: self._settings.api_key)
+        self._storage = Storage(os.path.join(base, "nutrichek.db"))
+        self._ai = AiClient(self._settings)
+        self._window: Any = None
+        self._gate = threading.BoundedSemaphore(MAX_PARALLEL_CALLS)
+        self._indexes: dict[tuple, LibraryIndex] = {}
+        self._imports: dict[str, _ImportJob] = {}
+        self._describes: dict[str, _DescribeJob] = {}
+        self._index_lock = threading.Lock()
+        self._jobs: dict[str, _Job] = {}
+        self._jobs_lock = threading.Lock()
+
+    # ------------------------------------------------------------ plumbing
+    def attach_window(self, window: Any) -> None:
+        self._window = window
+
+    def _emit(self, event: str, **payload: Any) -> None:
+        """Push a progress event to the page (best effort)."""
+        if self._window is None:
+            return
+        try:
+            body = json.dumps({"event": event, **payload}, ensure_ascii=False)
+            self._window.evaluate_js(f"window.NutriChek && window.NutriChek.onEvent({body})")
+        except Exception:
+            pass
+
+    def _index_for_session(self, session_id: str) -> LibraryIndex:
+        """One index over the files of every folder that is open (the «eye») in this session."""
+        docs = self._storage.visible_documents(session_id)
+        if not docs:
+            raise err("no_open_folder" if self._storage.list_documents() else "no_document")
+        key = tuple((d["id"], d["loaded_at"]) for d in docs)
+        with self._index_lock:
+            cached = self._indexes.get(key)
+            if cached:
+                return cached
+            lists, used = [], []
+            for d in docs:
+                loaded = self._storage.load_chunks(d["id"])
+                if loaded:
+                    lists.append(loaded[0])
+                    used.append({"id": d["id"], "name": d["name"]})
+            if not used:
+                raise err("no_document")
+            index = LibraryIndex(used, lists)
+            self._indexes[key] = index
+            while len(self._indexes) > INDEX_CACHE:
+                self._indexes.pop(next(iter(self._indexes)))
+            return index
+
+    @staticmethod
+    def _doc_ref(index: LibraryIndex, quote: str | None = None) -> tuple[str, int | None]:
+        """Name and id to show for an answer: the file the quote comes from, else the only open file."""
+        if quote:
+            did = index.doc_for_quote(quote)
+            for d in index.docs:
+                if d["id"] == did:
+                    return d["name"], did
+        if len(index.docs) == 1:
+            return index.docs[0]["name"], index.docs[0]["id"]
+        return f"{len(index.docs)} файлов", None
+
+    def _history(self, session_id: str) -> list[dict[str, Any]]:
+        """The last few exchanges of this session, so «сложи» or «а для детей?» is understood."""
+        turns = int(self._settings.get("memory_turns") or 0)
+        if turns <= 0:
+            return []
+        return build_history(self._storage.get_messages(session_id), turns)
+
+    def _scan(self, index: LibraryIndex, query: str, session_id: str) -> dict[str, Any]:
+        """Which files the question touched. Sent to the page at once so the «eye» can run over them."""
+        marks = index.scan(query, int(self._settings.get("context_chars")), int(self._settings.get("retrieval_chars")))
+        scan = {"hit": [i for i, m in marks.items() if m == "hit"],
+                "weak": [i for i, m in marks.items() if m == "weak"],
+                "seen": [d["id"] for d in index.docs]}
+        self._emit("scan", session_id=session_id, **scan)
+        return scan
+
+    def _chat(self, options: dict[str, Any] | None, usage: Usage) -> Callable[..., str]:
+        reasoning = bool((options or {}).get("reasoning"))
+        return self._ai.bound(reasoning=reasoning, usage=usage, gate=self._gate)
+
+    def _new_session(self, inherit_from: str | None = None) -> dict[str, Any]:
+        session = self._storage.create_session()
+        if inherit_from:
+            self._storage.copy_closed_folders(inherit_from, session["id"])    # same eyes open and closed
+        return session
+
+    # ------------------------------------------------------------- startup
+    @_safe
+    def bootstrap(self) -> dict[str, Any]:
+        sessions = self._storage.list_sessions()
+        if not sessions:
+            sessions = [self._new_session()]
+        return {
+            "version": __version__,
+            "settings": self._settings.public(),
+            "sessions": sessions,
+            "documents": self._storage.list_documents(),
+            "folders": self._storage.list_library(None),
+            "features": {"ocr": ocr.available(), "windows": sys.platform == "win32"},
+        }
+
+    # ------------------------------------------------------------ settings
+    @_safe
+    def get_settings(self) -> dict[str, Any]:
+        return self._settings.public()
+
+    @_safe
+    def save_settings(self, values: dict[str, Any]) -> dict[str, Any]:
+        self._settings.update(values or {})
+        return self._settings.public()
+
+    @_safe
+    def set_theme(self, theme: str) -> bool:
+        self._settings.update({"theme": theme})
+        return True
+
+    @_safe
+    def set_scale(self, scale: float) -> float:
+        self._settings.update({"scale": scale})
+        return self._settings.public()["scale"]
+
+    @_safe
+    def test_connection(self, values: dict[str, Any] | None = None) -> str:
+        values = values or {}
+        base_url = str(values.get("base_url") or "").strip().rstrip("/") or None
+        if base_url and not base_url.lower().startswith(("http://", "https://")):
+            raise err("bad_settings")
+        return self._ai.test_connection(
+            str(values.get("api_key") or "").strip() or None,
+            base_url,
+            str(values.get("model_id") or "").strip() or None,
+        )
+
+    # ------------------------------------------------------------ sessions
+    @_safe
+    def create_session(self, inherit_from: str | None = None) -> dict[str, Any]:
+        """A new session; it starts with the same document as `inherit_from` (or the latest one)."""
+        return self._new_session(inherit_from)
+
+    @_safe
+    def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
+        return self._storage.rename_session(session_id, title)
+
+    @_safe
+    def pin_session(self, session_id: str, pinned: bool) -> list[dict[str, Any]]:
+        self._storage.set_pinned(session_id, bool(pinned))
+        return self._storage.list_sessions()
+
+    @_safe
+    def delete_session(self, session_id: str) -> list[dict[str, Any]]:
+        with self._jobs_lock:
+            for job in self._jobs.values():
+                if job.session_id == session_id:
+                    job.cancel.set()
+        self._storage.delete_session(session_id)
+        sessions = self._storage.list_sessions()
+        if not sessions:
+            sessions = [self._new_session()]
+        return sessions
+
+    @_safe
+    def get_messages(self, session_id: str) -> list[dict[str, Any]]:
+        return self._storage.get_messages(session_id)
+
+    # ------------------------------------------- bookmarks, notes, search, stats
+    @_safe
+    def set_mark(self, message_id: int, bookmarked: bool | None = None, note: str | None = None) -> dict[str, Any]:
+        try:
+            return self._storage.set_mark(int(message_id), bookmarked, note)
+        except (KeyError, ValueError, TypeError):
+            raise err("internal")
+
+    @_safe
+    def list_bookmarks(self) -> list[dict[str, Any]]:
+        return self._storage.list_bookmarks()
+
+    @_safe
+    def search_history(self, query: str) -> list[dict[str, Any]]:
+        return self._storage.search(str(query or "")[:200])
+
+    @_safe
+    def get_stats(self) -> dict[str, Any]:
+        return self._storage.stats()
+
+    # ------------------------------------------------------ document library
+    @_safe
+    def list_documents(self) -> list[dict[str, Any]]:
+        return self._storage.list_documents()
+
+    def _library(self, session_id: str | None) -> dict[str, Any]:
+        return {"folders": self._storage.list_library(session_id), "documents": self._storage.list_documents()}
+
+    @_safe
+    def get_library(self, session_id: str | None = None) -> dict[str, Any]:
+        return self._library(session_id)
+
+    @_safe
+    def create_folder(self, name: str, session_id: str | None = None) -> dict[str, Any]:
+        try:
+            folder = self._storage.create_folder(name)
+        except ValueError:
+            raise err("folder_name")
+        return {"folder": folder, **self._library(session_id)}
+
+    @_safe
+    def rename_folder(self, folder_id: int, name: str, session_id: str | None = None) -> dict[str, Any]:
+        try:
+            ok = self._storage.rename_folder(int(folder_id), name)
+        except ValueError:
+            raise err("folder_name")
+        if not ok:
+            raise err("no_folder")
+        return self._library(session_id)
+
+    @_safe
+    def delete_folder(self, folder_id: int, session_id: str | None = None) -> dict[str, Any]:
+        self._storage.delete_folder(int(folder_id))
+        with self._index_lock:
+            self._indexes.clear()
+        return self._library(session_id)
+
+    @_safe
+    def set_folder_visible(self, session_id: str, folder_id: int, visible: bool) -> dict[str, Any]:
+        """The eye on a folder: open = the model sees its files in this session."""
+        if not self._storage.get_session(session_id):
+            raise err("session_gone")
+        if not self._storage.folder_exists(int(folder_id)):
+            raise err("no_folder")
+        self._storage.set_folder_visible(session_id, int(folder_id), bool(visible))
+        return self._library(session_id)
+
+    @_safe
+    def set_document_meta(self, document_id: int, description: str, keywords: str, session_id: str | None = None) -> dict[str, Any]:
+        """The user edits a file's description by hand; the model never overwrites it afterwards."""
+        if not self._storage.document_info(int(document_id)):
+            raise err("no_document")
+        self._storage.set_document_meta(int(document_id), description or "", keywords or "", 2)
+        return self._library(session_id)
+
+    @_safe
+    def document_view(self, document_id: int, quote: str | None = None, start: int | None = None,
+                      count: int = 12) -> dict[str, Any]:
+        """A window of the document for the in-app viewer, with the quote located for highlighting."""
+        info = self._storage.document_info(document_id)
+        loaded = self._storage.load_chunks(document_id) if info else None
+        if not info or not loaded:
+            raise err("no_document")
+        chunks, _ = loaded
+        hit = locate_quote(chunks, quote) if quote else None
+        count = max(4, min(int(count or 12), 40))
+        if start is None:
+            start = max(0, (hit["chunk"] - count // 3) if hit else 0)
+        start = max(0, min(int(start), max(0, len(chunks) - 1)))
+        end = min(len(chunks), start + count)
+        return {
+            "name": info["name"], "total": len(chunks), "start": start, "end": end,
+            "chunks": [{"i": i, "label": chunks[i]["label"], "text": chunks[i]["text"]} for i in range(start, end)],
+            "highlight": hit,
+        }
+
+    @_safe
+    def remove_document(self, document_id: int) -> dict[str, Any]:
+        self._storage.delete_document(document_id)
+        with self._index_lock:
+            self._indexes.pop(document_id, None)
+        return {"documents": self._storage.list_documents(), "sessions": self._storage.list_sessions(),
+                "folders": self._storage.list_library(None)}
+
+    # ------------------------------------------------------------ importing
+    def _target_folder(self, folder_id: int | None) -> int | None:
+        if folder_id is None:
+            return None            # the storage then uses the folder «Без папки»
+        if not self._storage.folder_exists(int(folder_id)):
+            raise err("no_folder")
+        return int(folder_id)
+
+    def _dialog(self, kind: str, **kwargs: Any) -> Any:
+        if self._window is None:
+            raise err("internal")
+        import webview  # imported lazily so the backend can be tested without pywebview
+
+        if kind == "open":
+            kind_value = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
+        else:
+            kind_value = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
+        return self._window.create_file_dialog(kind_value, **kwargs)
+
+    @_safe
+    def pick_files(self, folder_id: int | None = None, session_id: str | None = None) -> dict[str, Any]:
+        """Choose one or many files in the native dialog and put them into a folder."""
+        folder = self._target_folder(folder_id)
+        chosen = self._dialog("open", allow_multiple=True, file_types=("Документы (*.txt;*.docx;*.pdf)",))
+        if not chosen:
+            return {"cancelled": True}
+        paths = [str(p) for p in (chosen if isinstance(chosen, (list, tuple)) else [chosen])]
+        return {"cancelled": False, "job_id": self._start_import(paths, folder, session_id)}
+
+    @_safe
+    def pick_disk_folder(self, folder_id: int | None = None, session_id: str | None = None) -> dict[str, Any]:
+        """Choose a folder on the computer: its files (also in subfolders) go into one library folder.
+        Without folder_id a new library folder with the same name is created."""
+        chosen = self._dialog("folder")
+        if not chosen:
+            return {"cancelled": True}
+        root = str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+        if not os.path.isdir(root):
+            raise err("parse_failed")
+        paths: list[str] = []
+        for base, dirs, files in os.walk(root):
+            dirs.sort()
+            for f in sorted(files):
+                if f.lower().endswith(DOC_EXT) and not f.startswith("~$"):
+                    paths.append(os.path.join(base, f))
+                    if len(paths) >= MAX_FOLDER_FILES:
+                        break
+            if len(paths) >= MAX_FOLDER_FILES:
+                break
+        if not paths:
+            raise err("parse_failed", "В этой папке нет файлов .txt, .docx или .pdf.")
+        if folder_id is None:
+            folder = self._storage.create_folder(os.path.basename(root.rstrip("\\/")) or "Папка")["id"]
+        else:
+            folder = self._target_folder(folder_id)
+        return {"cancelled": False, "folder_id": folder, "job_id": self._start_import(paths, folder, session_id)}
+
+    def _start_import(self, paths: list[str], folder_id: int | None, session_id: str | None) -> str:
+        with self._jobs_lock:
+            if any(isinstance(j, _ImportJob) and j.state == "running" for j in self._imports.values()):
+                raise err("import_busy")
+            job = _ImportJob(paths, folder_id)
+            self._imports[job.id] = job
+            for old in [k for k, j in self._imports.items() if j.state != "running"][:-3]:
+                del self._imports[old]
+        threading.Thread(target=self._run_import, args=(job, session_id), daemon=True).start()
+        return job.id
+
+    def _run_import(self, job: "_ImportJob", session_id: str | None) -> None:
+        for path in job.paths:
+            name = os.path.basename(path)
+            job.current = name
+            try:
+                with open(path, "rb") as fh:
+                    data = fh.read()
+                self._load(name, data, session_id, job.folder_id)
+                job.added += 1
+            except AppError as exc:
+                job.failed.append({"name": name, "error": exc.message})
+            except Exception:
+                self._log.exception("Import of %r failed", name)
+                job.failed.append({"name": name, "error": err("parse_failed").message})
+            job.done += 1
+        job.current = ""
+        job.state = "done"
+
+    @_safe
+    def import_status(self, job_id: str, session_id: str | None = None) -> dict[str, Any]:
+        job = self._imports.get(job_id)
+        if not job:
+            raise err("internal")
+        out = {"state": job.state, "total": len(job.paths), "done": job.done, "added": job.added,
+               "current": job.current, "failed": job.failed, "folder_id": job.folder_id}
+        if job.state != "running":
+            out.update(self._library(session_id))
+        return out
+
+    @_safe
+    def load_document_path(self, path: str, folder_id: int | None = None, session_id: str | None = None) -> dict[str, Any]:
+        """Used for drag-and-drop when the webview reports the real file path."""
+        if not path or not os.path.isfile(path):
+            raise err("parse_failed")
+        name = os.path.basename(path)
+        with open(path, "rb") as fh:
+            data = fh.read()
+        return {"cancelled": False, **self._load(name, data, session_id, self._target_folder(folder_id))}
+
+    @_safe
+    def load_document_bytes(self, name: str, b64: str, folder_id: int | None = None,
+                            session_id: str | None = None) -> dict[str, Any]:
+        """Used for drag-and-drop: the page sends the file content as base64."""
+        try:
+            data = base64.b64decode(b64.split(",", 1)[-1])
+        except Exception:
+            raise err("parse_failed")
+        self._emit("doc_start", name=name)
+        return {"cancelled": False, **self._load(name, data, session_id, self._target_folder(folder_id))}
+
+    def _load(self, name: str, data: bytes, session_id: str | None, folder_id: int | None = None) -> dict[str, Any]:
+        self._log.info("Loading document %r (%d bytes)", name, len(data))
+        last = [0.0]
+
+        def progress(value: float) -> None:
+            if value - last[0] >= 0.04:
+                last[0] = value
+                self._emit("doc_progress", value=round(value, 3))
+
+        try:
+            parsed = parse_document(name, data, progress)
+        except AppError as exc:
+            self._log.warning("Document %r rejected: %s (%s)", name, exc.code, exc.message)
+            raise
+        chunks = build_chunks(parsed.segments)
+        if not chunks:
+            self._log.warning("Document %r produced no chunks", name)
+            raise err("empty_document")
+        self._log.info(
+            "Document %r parsed: kind=%s chars=%d chunks=%d warnings=%d",
+            name, parsed.kind, sum(len(s.text) for s in parsed.segments), len(chunks), len(parsed.warnings),
+        )
+        doc_id = self._storage.save_document(name, parsed.kind, chunks, parsed.warnings, folder_id)
+        session = self._storage.set_session_document(session_id, doc_id) if session_id else None
+        self._emit("doc_progress", value=1.0)
+        return {
+            "document": self._storage.document_info(doc_id),
+            "documents": self._storage.list_documents(),
+            "session": session,
+            **self._library(session_id),
+        }
+
+    # ---------------------------------------------------- file descriptions
+    @_safe
+    def describe_folder(self, folder_id: int, session_id: str | None = None, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Ask the model for a short description and keywords of every file that has none yet."""
+        folder = next((f for f in self._storage.list_library(None) if f["id"] == int(folder_id)), None)
+        if not folder:
+            raise err("no_folder")
+        todo = [d["id"] for d in folder["documents"] if d["described"] == 0]
+        if not self._settings.api_key:
+            raise err("no_key")
+        with self._jobs_lock:
+            if any(isinstance(j, _DescribeJob) and j.state == "running" for j in self._describes.values()):
+                raise err("describe_busy")
+            job = _DescribeJob(todo)
+            self._describes[job.id] = job
+            for old in [k for k, j in self._describes.items() if j.state != "running"][:-3]:
+                del self._describes[old]
+        threading.Thread(target=self._run_describe, args=(job, options), daemon=True).start()
+        return {"job_id": job.id, "total": len(todo)}
+
+    def _run_describe(self, job: "_DescribeJob", options: dict[str, Any] | None) -> None:
+        usage = Usage()
+        chat = self._chat(options, usage)
+
+        def one(doc_id: int) -> None:
+            if job.cancel.is_set():
+                return
+            try:
+                loaded = self._storage.load_chunks(doc_id)
+                info = self._storage.document_info(doc_id)
+                if not loaded or not info or info["described"] == 2:
+                    return
+                description, keywords = describe.describe_document(info["name"], loaded[0], chat)
+                self._storage.set_document_meta(doc_id, description, keywords, 1)
+                job.added += 1
+            except AppError as exc:
+                job.failed.append(exc.message)
+                if exc.code in ("invalid_key", "no_key", "rate_limit", "network"):
+                    job.cancel.set()      # no point in trying the rest
+                    job.stopped = exc.message
+            except Exception:
+                self._log.exception("Describing %s failed", doc_id)
+                job.failed.append(err("internal").message)
+            finally:
+                job.done += 1
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            list(pool.map(one, job.ids))
+        job.state = "cancelled" if job.cancel.is_set() else "done"
+
+    @_safe
+    def describe_status(self, job_id: str, session_id: str | None = None) -> dict[str, Any]:
+        job = self._describes.get(job_id)
+        if not job:
+            raise err("internal")
+        out = {"state": job.state, "total": len(job.ids), "done": job.done, "added": job.added,
+               "failed": len(job.failed), "stopped": job.stopped}
+        if job.state != "running":
+            out.update(self._library(session_id))
+        return out
+
+    @_safe
+    def cancel_describe(self, job_id: str) -> bool:
+        job = self._describes.get(job_id)
+        if job:
+            job.cancel.set()
+        return True
+
+    # -------------------------------------------------------- shared checks
+    def _prepare(self, session_id: str) -> tuple[dict[str, Any], LibraryIndex, dict[str, Any]]:
+        session = self._storage.get_session(session_id)
+        if not session:
+            raise err("session_gone")
+        index = self._index_for_session(session_id)  # a missing file is reported before a missing key
+        if not self._settings.api_key:
+            raise err("no_key")
+        name, did = self._doc_ref(index)
+        return session, index, {"name": name, "id": did}
+
+    @staticmethod
+    def _clean_question(question: str) -> str:
+        question = " ".join((question or "").split())[:MAX_QUESTION]
+        if not question:
+            raise err("empty_question")
+        return question
+
+    def _store(self, session_id: str, question: dict[str, Any], answer: dict[str, Any], title_hint: str) -> tuple[dict[str, Any] | None, int]:
+        try:
+            message_id = self._storage.add_exchange(session_id, question, answer)
+        except KeyError:
+            raise err("session_gone")
+        session = self._storage.get_session(session_id)
+        if session and session["title"] == DEFAULT_TITLE and session["count"] <= 1:
+            session = self._storage.rename_session(session_id, title_hint[:48])
+        return session, message_id
+
+    # ----------------------------------------------------------------- Q&A
+    @_safe
+    def ask(self, session_id: str, question: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        return self._ask(session_id, question, None, options)
+
+    @_safe
+    def ask_clarified(self, session_id: str, question: str, choice: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        choice = " ".join((choice or "").split())
+        if not choice:
+            raise err("empty_question")
+        return self._ask(session_id, question, choice[:500], options)
+
+    def _ask(self, session_id: str, question: str, clarification: str | None, options: dict[str, Any] | None) -> dict[str, Any]:
+        question = self._clean_question(question)
+        _, index, doc = self._prepare(session_id)
+        history = self._history(session_id)
+        scan = self._scan(index, retrieval_query(question, history, clarification), session_id)
+        usage = Usage()
+        result = answer_question(question, clarification, index, self._settings, self._chat(options, usage), history)
+        if result["status"] == "clarify":
+            return result  # nothing is stored until the question is actually answered
+        doc_name, doc_id = self._doc_ref(index, result.get("quote"))
+
+        answer = {
+            "status": "answer",
+            "verdict": result["verdict"],
+            "quote": result["quote"],
+            "source_location": result["source_location"],
+            "explanation": result.get("explanation"),
+            "partial": bool(result.get("partial")),
+            "clarified_as": clarification,
+            "document": doc_name,
+            "document_id": doc_id,
+            "scan": scan,
+            "reasoning": bool((options or {}).get("reasoning")),
+            "usage": usage.as_dict(),
+        }
+        session, message_id = self._store(session_id, {"text": question}, answer, question)
+        return {**answer, "session": session, "id": message_id}
+
+    @_safe
+    def explain_question(self, session_id: str, question: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Free-form question about the document: an explanation with verified quotes."""
+        question = self._clean_question(question)
+        _, index, doc = self._prepare(session_id)
+        history = self._history(session_id)
+        scan = self._scan(index, retrieval_query(question, history), session_id)
+        usage = Usage()
+        result = answer_open(question, index, self._settings, self._chat(options, usage), history)
+        first = next((c["quote"] for c in result["citations"] if c.get("quote")), None)
+        doc_name, doc_id = self._doc_ref(index, first)
+        answer = {
+            "kind": "explain",
+            "status": result["status"],
+            "text": result["text"],
+            "citations": result["citations"],
+            "cited": result["cited"],
+            "partial": bool(result.get("partial")),
+            "document": doc_name,
+            "document_id": doc_id,
+            "scan": scan,
+            "reasoning": bool((options or {}).get("reasoning")),
+            "usage": usage.as_dict(),
+        }
+        session, message_id = self._store(session_id, {"text": question, "kind": "explain"}, answer, question)
+        return {**answer, "session": session, "id": message_id}
+
+    # ------------------------------------------------------- batch check
+    @_safe
+    def start_batch(self, session_id: str, text: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Start checking a list of claims (one per line) in a background thread."""
+        claims = parse_claims(text)
+        if not claims:
+            raise err("batch_empty")
+        if len(claims) > MAX_CLAIMS:
+            raise err("batch_too_many")
+        _, index, doc = self._prepare(session_id)
+        with self._jobs_lock:
+            if any(j.state == "running" for j in self._jobs.values()):
+                raise err("batch_busy")
+            for old in [k for k, j in self._jobs.items() if j.state != "running"][:-3]:
+                del self._jobs[old]  # keep only the last few finished jobs
+            job = _Job(session_id, claims, doc.get("name") or "", bool((options or {}).get("reasoning")))
+            job.document_id = doc.get("id")
+            self._jobs[job.id] = job
+        self._log.info("Batch %s started: %d claims, reasoning=%s", job.id[:8], len(claims), job.reasoning)
+        threading.Thread(target=self._run_job, args=(job, index, options), daemon=True).start()
+        return {"job_id": job.id, "total": len(claims)}
+
+    def _run_job(self, job: _Job, index: DocumentIndex, options: dict[str, Any] | None) -> None:
+        def on_items(updates: list[tuple[int, dict[str, Any]]]) -> None:
+            with self._jobs_lock:
+                for i, item in updates:
+                    job.items[i] = item
+
+        try:
+            answer_many(job.claims, index, self._settings, self._chat(options, job.usage), on_items, job.cancel.is_set)
+        except AppError as exc:
+            job.error = exc.message
+            self._log.warning("Batch %s stopped: %s", job.id[:8], exc.code)
+        except Exception:
+            self._log.exception("Batch %s crashed", job.id[:8])
+            job.error = err("internal").message
+        try:
+            self._finish_job(job)
+        except Exception:
+            self._log.exception("Batch %s could not be saved", job.id[:8])
+            job.error = job.error or err("internal").message
+            job.state = "failed"
+
+    def _finish_job(self, job: _Job) -> None:
+        with self._jobs_lock:
+            for i, item in enumerate(job.items):
+                if item.get("verdict") == "pending":
+                    job.items[i] = {"n": i + 1, "claim": item["claim"], "verdict": "skipped", "quote": None,
+                                    "source_location": None, "explanation": None, "error": None}
+            items = [dict(it) for it in job.items]
+        job.summary = summarize(items)
+        worked = job.summary["total"] - job.summary["skipped"]
+        if worked > 0:
+            question = {"text": f"Проверка списка: {len(items)}", "kind": "batch", "claims": job.claims}
+            answer = {"kind": "batch", "items": items, "summary": job.summary,
+                      "cancelled": job.cancel.is_set(), "note": job.error, "document": job.document,
+                      "document_id": job.document_id, "reasoning": job.reasoning, "usage": job.usage.as_dict()}
+            try:
+                job.session, job.message_id = self._store(job.session_id, question, answer, "Список: " + job.claims[0][:40])
+            except AppError:
+                job.error = job.error or err("session_gone").message  # the session was deleted meanwhile
+        job.state = "cancelled" if job.cancel.is_set() else ("failed" if job.error else "done")
+        self._log.info("Batch %s finished: %s %s", job.id[:8], job.state, job.summary)
+
+    @_safe
+    def batch_status(self, job_id: str) -> dict[str, Any]:
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+            if not job:
+                raise err("internal")
+            items = [dict(it) for it in job.items]
+            state, error, session, summary = job.state, job.error, job.session, job.summary
+            message_id = job.message_id
+        done = sum(1 for it in items if it.get("verdict") != "pending")
+        return {"state": state, "items": items, "done": done, "total": len(items), "error": error,
+                "session": session, "summary": summary, "usage": job.usage.as_dict(),
+                "document": job.document, "document_id": job.document_id, "message_id": message_id,
+                "reasoning": job.reasoning}
+
+    @_safe
+    def running_batch(self, session_id: str) -> dict[str, Any] | None:
+        """The running batch of a session (to resume the live view after switching sessions)."""
+        with self._jobs_lock:
+            for job in self._jobs.values():
+                if job.session_id == session_id and job.state == "running":
+                    return {"job_id": job.id, "claims": job.claims}
+        return None
+
+    @_safe
+    def cancel_batch(self, job_id: str) -> bool:
+        with self._jobs_lock:
+            job = self._jobs.get(job_id)
+        if job:
+            job.cancel.set()
+        return True
+
+    # ------------------------------------------------------------- export
+    def _save_path(self, default_name: str, label: str, ext: str) -> str | None:
+        if self._window is None:
+            raise err("internal")
+        import webview
+
+        dialog_type = webview.FileDialog.SAVE if hasattr(webview, "FileDialog") else webview.SAVE_DIALOG
+        chosen = self._window.create_file_dialog(
+            dialog_type, save_filename=default_name, file_types=(f"{label} (*.{ext})",)
+        )
+        if not chosen:
+            return None
+        path = str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+        return path if path.lower().endswith(f".{ext}") else f"{path}.{ext}"
+
+    @staticmethod
+    def _write(path: str, data: bytes) -> None:
+        try:
+            with open(path, "wb") as fh:
+                fh.write(data)
+        except OSError:
+            raise err("internal", "Не удалось сохранить файл. Выберите другую папку.")
+
+    @_safe
+    def export_csv(self, items: list[dict[str, Any]]) -> dict[str, Any]:
+        """CSV with a UTF-8 BOM and semicolons: opens correctly in Excel."""
+        if not isinstance(items, list) or not items:
+            raise err("internal")
+        path = self._save_path("NutriChek-проверка.csv", "Таблица CSV", "csv")
+        if not path:
+            return {"cancelled": True}
+        self._write(path, items_to_csv(items).encode("utf-8-sig"))
+        return {"cancelled": False, "path": path}
+
+    @_safe
+    def export_docx(self, items: list[dict[str, Any]], document_name: str | None = None) -> dict[str, Any]:
+        if not isinstance(items, list) or not items:
+            raise err("internal")
+        path = self._save_path("NutriChek-проверка.docx", "Документ Word", "docx")
+        if not path:
+            return {"cancelled": True}
+        self._write(path, items_to_docx(items, document_name))
+        return {"cancelled": False, "path": path}
+
+    @_safe
+    def pick_claims_file(self) -> dict[str, Any]:
+        """Choose a .txt/.csv/.docx/.xlsx file; returns its claims as text (one per line)."""
+        if self._window is None:
+            raise err("internal")
+        import webview
+
+        dialog_type = webview.FileDialog.OPEN if hasattr(webview, "FileDialog") else webview.OPEN_DIALOG
+        chosen = self._window.create_file_dialog(
+            dialog_type, allow_multiple=False,
+            file_types=("Списки (*.txt;*.csv;*.docx;*.xlsx)",),
+        )
+        if not chosen:
+            return {"cancelled": True}
+        path = str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            raise err("parse_failed")
+        text = read_claims_file(os.path.basename(path), data)
+        return {"cancelled": False, "name": os.path.basename(path), "text": text, "count": len(text.splitlines())}
+
+    @_safe
+    def export_session(self, session_id: str, fmt: str, message_id: int | None = None) -> dict[str, Any]:
+        """Save a whole session (or one answer, when message_id is given) as Word or PDF."""
+        if fmt not in ("docx", "pdf"):
+            raise err("export_failed")
+        session = self._storage.get_session(session_id)
+        if not session:
+            raise err("session_gone")
+        entries = exporters.entries_from_messages(self._storage.get_messages(session_id), message_id)
+        doc = self._storage.document_info(session["document_id"]) if session["document_id"] else None
+        title = session["title"] if message_id is None else "Ответ NutriChek"
+        safe = re.sub(r'[\\/:*?"<>|]+', " ", title).strip()[:60] or "NutriChek"
+        label = "Документ Word" if fmt == "docx" else "Документ PDF"
+        path = self._save_path(f"{safe}.{fmt}", label, fmt)
+        if not path:
+            return {"cancelled": True}
+        name = doc["name"] if doc else None
+        data = exporters.to_docx(entries, title, name) if fmt == "docx" else exporters.to_pdf(entries, title, name)
+        self._write(path, data)
+        return {"cancelled": False, "path": path}
+
+    # ------------------------------------------------------------- updates
+    @_safe
+    def check_update(self) -> dict[str, Any]:
+        return updater.check()
+
+    @_safe
+    def install_update(self) -> dict[str, Any]:
+        """Download the new installer and start it (Windows); elsewhere open the release page."""
+        info = updater.check()
+        if not info["available"]:
+            return {"started": False, **info}
+        if sys.platform == "win32" and info["asset_url"]:
+            path = updater.download(info["asset_url"], lambda v: self._emit("update_progress", value=round(v, 3)))
+            self._log.info("Starting the installer %s", path)
+            os.startfile(path)  # type: ignore[attr-defined]
+            if self._window is not None:        # let the installer replace the running app
+                threading.Timer(1.5, self._window.destroy).start()
+            return {"started": True, **info}
+        if info["page"]:
+            webbrowser.open(info["page"])
+        return {"started": False, "opened_page": True, **info}

@@ -1,0 +1,2591 @@
+/* NutriChek — front-end logic. Talks to Python through window.pywebview.api.* */
+(() => {
+  'use strict';
+
+  /* ------------------------------------------------------------ helpers */
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+
+  function el(tag, cls, html) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (html != null) n.innerHTML = html;
+    return n;
+  }
+  function plural(n, forms) {
+    const a = Math.abs(n) % 100, b = a % 10;
+    if (a > 10 && a < 20) return forms[2];
+    if (b > 1 && b < 5) return forms[1];
+    if (b === 1) return forms[0];
+    return forms[2];
+  }
+
+  /* -------------------------------------------------------------- icons */
+  const svg = (inner) =>
+    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="butt" stroke-linejoin="miter" aria-hidden="true">${inner}</svg>`;
+
+  function gearPath() {            // 8-tooth gear, generated so the geometry is exact
+    const cx = 12, cy = 12, rOut = 10, rIn = 7.6, teeth = 8;
+    const pt = (r, deg) => {
+      const a = (deg * Math.PI) / 180;
+      return `${(cx + r * Math.cos(a)).toFixed(2)} ${(cy + r * Math.sin(a)).toFixed(2)}`;
+    };
+    let d = '';
+    for (let i = 0; i < teeth; i++) {
+      const c = (360 / teeth) * i;
+      const pts = [pt(rIn, c - 17), pt(rOut, c - 9), pt(rOut, c + 9), pt(rIn, c + 17)];
+      d += (i === 0 ? 'M' : 'L') + pts.join(' L');
+    }
+    return `<path d="${d}Z"/><circle cx="12" cy="12" r="3.2"/>`;
+  }
+
+  const ICONS = {
+    plus: svg('<path d="M12 5v14M5 12h14"/>'),
+    pencil: svg('<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>'),
+    trash: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'),
+    check: svg('<path d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"/>'),
+    x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    file: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>'),
+    send: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
+    warning: svg('<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>'),
+    swap: svg('<path d="M4 8h13l-3-3M20 16H7l3 3"/>'),
+    list: svg('<path d="M9 6h11M9 12h11M9 18h11M4 6h1M4 12h1M4 18h1"/>'),
+    spark: svg('<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/>'),
+    chevron: svg('<path d="M6 9l6 6 6-6"/>'),
+    word: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11l1.2 6 1.8-5 1.8 5 1.2-6"/>'),
+    search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
+    star: svg('<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z"/>'),
+    chart: svg('<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>'),
+    download: svg('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>'),
+    copy: svg('<rect x="8" y="8" width="11" height="12"/><path d="M5 16V4h10"/>'),
+    note: svg('<path d="M5 4h14v13l-4 4H5z"/><path d="M15 21v-4h4M8 9h8M8 13h5"/>'),
+    book: svg('<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/>'),
+    pin: svg('<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6"/>'),
+    upload: svg('<path d="M12 16V5M7 9l5-5 5 5M5 20h14"/>'),
+    eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+    eyeOff: svg('<path d="M3 11c2 3.4 5.2 5.4 9 5.4s7-2 9-5.4M6.2 14.9l-1.8 2.4M12 16.6V20M17.8 14.9l1.8 2.4"/>'),
+    folder: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+    dots: svg('<circle cx="5.5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="18.5" cy="12" r="1.2"/>'),
+    edit: svg('<path d="M4 20l1-4 11-11 3 3L8 19zM14 7l3 3"/>'),
+    mkHit: svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
+    mkWeak: svg('<path d="M3.5 12c2.2-4 4.4-4 8.5 0s6.3 4 8.5 0"/>'),
+    mkNone: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    gear: svg(gearPath()),
+  };
+  function fillIcons(root = document) {
+    root.querySelectorAll('[data-icon]').forEach((n) => {
+      if (!n.firstElementChild) n.innerHTML = ICONS[n.dataset.icon] || '';
+    });
+  }
+
+  /* -------------------------------------------------------------- state */
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage may be unavailable */ } },
+  };
+  const S = {
+    sessions: [],
+    documents: [],       // every file of the library (flat)
+    folders: [],         // folders with their files; `visible` is the eye of the active session
+    marks: {},           // file id -> 'hit' | 'weak' | 'none' for the last answer
+    cited: null,         // the file the last answer quotes
+    scanShown: null,
+    activeId: null,
+    settings: null,
+    runs: {},            // sessionId -> running work: {kind:'ask'|'batch', ...}; sessions work in the background
+    drafts: {},          // sessionId -> unsent text
+    unread: new Set(),   // sessions that finished something while not in view
+    notices: {},         // sessionId -> error to show when the session is opened
+    picker: null,
+    switching: 0,
+    upload: null,
+    batchOpen: false,
+    side: null,          // open side panel: 'search' | 'marks' | 'stats' | 'export'
+    features: {},
+    version: '',
+    mode: store.get('nc-mode', 'check') === 'explain' ? 'explain' : 'check',
+    think: store.get('nc-think', '0') === '1',
+    scale: 1,
+  };
+  const activeRun = () => S.runs[S.activeId] || null;
+  const askOptions = (force) => ({ reasoning: !!(force || S.think) });
+
+  /* ---------------------------------------------------------------- API */
+  async function call(name, ...args) {
+    const api = window.pywebview && window.pywebview.api;
+    if (!api || typeof api[name] !== 'function') {
+      return { ok: false, code: 'internal', error: 'Нет связи с приложением. Перезапустите NutriChek.' };
+    }
+    try {
+      return await api[name](...args);
+    } catch (e) {
+      return { ok: false, code: 'internal', error: 'Что-то пошло не так. Попробуйте ещё раз.' };
+    }
+  }
+  function whenReady() {
+    return new Promise((resolve) => {
+      if (window.pywebview && window.pywebview.api) return resolve();
+      window.addEventListener('pywebviewready', () => resolve(), { once: true });
+      setTimeout(resolve, 4000);
+    });
+  }
+
+  /* ------------------------------------------------------ soft removal */
+  function softRemove(node, cls = 'removing', ms = 300) {
+    if (!node || !node.parentNode) return Promise.resolve();
+    node.classList.add(cls);
+    return sleep(reduced ? 0 : ms).then(() => node.remove());
+  }
+
+  /* ----------------------------------------------------------- scrollers */
+  function bindScrollers() {
+    document.querySelectorAll('.scroller').forEach((sc) => {
+      let t;
+      sc.addEventListener('scroll', () => {
+        sc.classList.add('is-scrolling');
+        clearTimeout(t);
+        t = setTimeout(() => sc.classList.remove('is-scrolling'), 2000);
+      }, { passive: true });
+    });
+  }
+
+  /* -------------------------------------------------------------- scale */
+  function applyScale(v) {
+    const n = Math.min(1.5, Math.max(0.85, Number(v) || 1));
+    const stage = $('#stage');
+    stage.style.setProperty('--s', String(n));
+    if (Math.abs(n - 1) < 0.005) stage.removeAttribute('data-scaled'); else stage.setAttribute('data-scaled', '');
+    S.scale = n;
+    store.set('nc-scale', String(n));
+    const inp = $('#scale-input');
+    if (inp) inp.value = String(Math.round(n * 100));
+    const lab = $('#scale-value');
+    if (lab) lab.textContent = Math.round(n * 100) + '%';
+  }
+  let scaleTimer = null;
+  function nudgeScale(delta, reset) {
+    applyScale(reset ? 1 : Math.round(((S.scale || 1) + delta) * 100) / 100);
+    clearTimeout(scaleTimer);
+    scaleTimer = setTimeout(() => call('set_scale', S.scale), 400);
+  }
+
+  /* --------------------------------------------------------------- toast */
+  let toastTimer = null;
+  function toast(text) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (e) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0';
+      document.body.append(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+      ta.remove();
+      return ok;
+    }
+  }
+
+  /* -------------------------------------------------------------- theme */
+  function applyTheme(theme, animate) {
+    const root = document.documentElement;
+    if (animate) {
+      const bg = $('#bg');
+      bg.classList.remove('sigh');
+      void bg.offsetWidth;
+      bg.classList.add('sigh');
+      setTimeout(() => bg.classList.remove('sigh'), 700);
+    }
+    root.dataset.theme = theme;
+    try { localStorage.setItem('nc-theme', theme); } catch (e) { /* storage may be unavailable */ }
+  }
+  function toggleTheme() {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(next, true);
+    call('set_theme', next);
+  }
+
+  /* ----------------------------------------------------------- sessions */
+  function sessionEl(s) {
+    const li = el('li', 'session');
+    li.dataset.id = s.id;
+    li.tabIndex = 0;
+    li.innerHTML = `
+      <i class="s-glow"></i><i class="bar"></i><i class="s-state" aria-hidden="true"></i>
+      <div class="s-main">
+        <div class="s-title"></div><div class="s-meta"></div>
+        <div class="s-rename"><div class="field"><input type="text" maxlength="80" aria-label="Название сессии"></div>
+          <button class="s-ok" type="button" data-act="rename-save" aria-label="Сохранить">${ICONS.check}</button></div>
+      </div>
+      <div class="s-actions">
+        <button class="icon-btn sm" type="button" data-act="pin" aria-label="Закрепить" title="Закрепить вверху">${ICONS.pin}</button>
+        <button class="icon-btn sm" type="button" data-act="rename" aria-label="Переименовать" title="Переименовать">${ICONS.pencil}</button>
+        <button class="icon-btn sm" type="button" data-act="delete" aria-label="Удалить" title="Удалить">${ICONS.trash}</button>
+      </div>
+      <div class="s-confirm"><span>Удалить?</span>
+        <button class="btn btn-del" type="button" data-act="delete-yes">Да</button>
+        <button class="btn btn-soft" type="button" data-act="delete-no">Нет</button></div>`;
+    return li;
+  }
+  function updateSessionEl(li, s) {
+    if (!li.classList.contains('renaming')) $('.s-title', li).textContent = s.title;
+    $('.s-meta', li).textContent = `${s.count} ${plural(s.count, ['вопрос', 'вопроса', 'вопросов'])}`;
+    li.classList.toggle('active', s.id === S.activeId);
+    li.classList.toggle('pinned', !!s.pinned);
+    const pinBtn = $('[data-act="pin"]', li);
+    if (pinBtn) {
+      pinBtn.classList.toggle('on', !!s.pinned);
+      pinBtn.title = s.pinned ? 'Открепить' : 'Закрепить вверху';
+      pinBtn.setAttribute('aria-label', pinBtn.title);
+    }
+    li.classList.toggle('running', !!S.runs[s.id]);
+    li.classList.toggle('unread', S.unread.has(s.id) && s.id !== S.activeId);
+  }
+  function renderSessions() {
+    const list = $('#session-list');
+    const existing = new Map();
+    [...list.children].forEach((li) => { if (!li.classList.contains('removing')) existing.set(li.dataset.id, li); });
+    let prev = null;
+    S.sessions.forEach((s) => {
+      let li = existing.get(s.id);
+      if (!li) {
+        li = sessionEl(s);
+        li.classList.add('entering');
+        li.addEventListener('animationend', () => li.classList.remove('entering'), { once: true });
+      }
+      existing.delete(s.id);
+      updateSessionEl(li, s);
+      const ref = prev ? prev.nextElementSibling : list.firstElementChild;
+      if (ref !== li) list.insertBefore(li, ref);
+      prev = li;
+    });
+    existing.forEach((li) => removeSessionEl(li));
+  }
+  function removeSessionEl(li) {
+    li.style.height = li.offsetHeight + 'px';
+    void li.offsetHeight;
+    softRemove(li, 'removing', 450);
+  }
+  function setTopbarTitle(text) {
+    const box = $('.session-name');
+    const span = $('#topbar-title');
+    if (span.textContent === text) return;
+    box.classList.add('swap');
+    setTimeout(() => {
+      span.textContent = text;
+      box.classList.remove('swap');
+    }, reduced ? 0 : 280);
+  }
+  function activeSession() { return S.sessions.find((s) => s.id === S.activeId); }
+  function patchSession(updated) {
+    if (!updated) return;
+    const i = S.sessions.findIndex((s) => s.id === updated.id);
+    if (i >= 0) S.sessions[i] = updated;
+    renderSessions();
+    if (updated.id === S.activeId) setTopbarTitle(updated.title);
+  }
+
+  async function selectSession(id, { force = false } = {}) {
+    if (!force && id === S.activeId) return;
+    if (S.picker && !force) return;               // the picker is answered or cancelled first
+    saveDraft();
+    const token = ++S.switching;
+    S.activeId = id;
+    S.unread.delete(id);
+    closeKbMenu();
+    renderSessions();
+    const sess = activeSession();
+    if (sess) setTopbarTitle(sess.title);
+    loadLibrary();
+    const thread = $('#thread');
+    thread.classList.remove('entering');
+    thread.classList.add('leaving');
+    const [res] = await Promise.all([call('get_messages', id), sleep(reduced ? 0 : 250)]);
+    if (token !== S.switching) return;
+    renderThread(res.ok ? res.data : []);
+    setMarksFromMessages(res.ok ? res.data : []);
+    restoreRunView(id);
+    resumeBatch(id);
+    thread.classList.remove('leaving');
+    thread.classList.add('entering');
+    $('#thread-wrap').scrollTop = $('#thread-wrap').scrollHeight;
+    setTimeout(() => thread.classList.remove('entering'), 900);
+    qInput.value = S.drafts[id] || '';
+    autosize();
+    updateHasText();
+    const note = S.notices[id];
+    if (note) { delete S.notices[id]; showError(note); }
+    syncDock();
+    if (!activeRun()) setTimeout(() => qInput.focus(), 200);
+  }
+  function saveDraft() {
+    if (S.activeId && !S.picker) S.drafts[S.activeId] = qInput.value;
+  }
+
+  async function newSession() {
+    if (S.picker) return;
+    const r = await call('create_session', S.activeId);
+    if (!r.ok) return showToastError(r.error);
+    S.sessions.splice(S.sessions.filter((x) => x.pinned).length, 0, r.data);   // below the pinned ones
+    await selectSession(r.data.id, { force: true });
+    $('#q').focus();
+  }
+
+  function startRename(li) {
+    const s = S.sessions.find((x) => x.id === li.dataset.id);
+    const input = $('.s-rename input', li);
+    input.value = s.title;
+    li.classList.add('renaming');
+    setTimeout(() => { input.focus(); input.select(); }, 120);
+  }
+  async function finishRename(li, save) {
+    const id = li.dataset.id;
+    const input = $('.s-rename input', li);
+    if (!li.classList.contains('renaming')) return;
+    if (!save) { li.classList.remove('renaming'); return; }
+    const title = input.value.trim();
+    const box = $('.s-rename', li);
+    box.classList.remove('saved'); void box.offsetWidth; box.classList.add('saved');   // checkmark stroke
+    const r = await call('rename_session', id, title || 'Новая сессия');
+    await sleep(reduced ? 0 : 420);
+    li.classList.remove('renaming');
+    box.classList.remove('saved');
+    if (r.ok) patchSession(r.data);
+  }
+  async function pinSession(li) {
+    const s = S.sessions.find((x) => x.id === li.dataset.id);
+    if (!s) return;
+    const r = await call('pin_session', s.id, !s.pinned);
+    if (!r.ok) return showToastError(r.error);
+    S.sessions = r.data;
+    renderSessions();
+  }
+  async function deleteSession(li) {
+    const id = li.dataset.id;
+    if (S.picker && id === S.activeId) await cancelPicker();
+    const r = await call('delete_session', id);
+    if (!r.ok) return showToastError(r.error);
+    const wasActive = id === S.activeId;
+    const run = S.runs[id];
+    if (run && run.timer) clearTimeout(run.timer);
+    delete S.runs[id]; delete S.drafts[id]; delete S.notices[id];
+    S.unread.delete(id);
+    S.sessions = r.data;
+    if (wasActive) {
+      S.activeId = S.sessions[0].id;
+      renderSessions();
+      await selectSession(S.activeId, { force: true });
+    } else {
+      renderSessions();
+    }
+  }
+
+  /* -------------------------------------------------------------- thread */
+  function ringSvg() {
+    return `<svg class="ring" viewBox="0 0 74 74" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+      <circle cx="37" cy="37" r="12"/><circle cx="37" cy="37" r="22"/><circle cx="37" cy="37" r="33"/></svg>`;
+  }
+  function emptyState() {
+    const hasDoc = hasVisibleFiles();
+    const box = el('div', 'empty-state');
+    box.innerHTML = `${ringSvg()}<h3>Что проверим сегодня?</h3><p>${
+      hasDoc
+        ? 'Задайте вопрос или напишите свою догадку — ответ будет строго по файлам в открытых папках.'
+        : S.folders.length
+          ? 'Откройте глаз у нужной папки слева, чтобы я мог искать в её файлах.'
+          : 'Сначала создайте папку слева и добавьте в неё файлы. Затем задайте вопрос.'
+    }</p>`;
+    return box;
+  }
+  function questionEl(text) {
+    const n = el('div', 'msg q');
+    n.textContent = text;
+    return n;
+  }
+  function checkIcon() {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+  }
+  function crossIcon() {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  }
+  /* ------------------------------------------- formatted answers (v1.3) */
+  /* The model may use: **bold** *italic* {green:..} {red:..} {orange:..} {blue:..} {gray:..}, "- " and "1. " lists,
+     "## " headings and | tables |. Everything is built from elements, never from raw HTML. */
+  const RT_SRC = '\\{(green|red|orange|blue|gray):([^{}]*)\\}|\\*\\*(.+?)\\*\\*|\\*([^*\\s][^*\\n]*?)\\*';
+  function richInline(parent, text) {
+    const re = new RegExp(RT_SRC, 'g');         // a fresh one: the function calls itself for nested marks
+    let pos = 0;
+    let m;
+    while ((m = re.exec(text))) {
+      if (m.index > pos) parent.append(document.createTextNode(text.slice(pos, m.index)));
+      if (m[1]) {
+        const span = el('span', 'rt-c rt-' + m[1]);
+        richInline(span, m[2]);
+        parent.append(span);
+      } else if (m[3] !== undefined) {
+        const b = document.createElement('strong');
+        richInline(b, m[3]);
+        parent.append(b);
+      } else {
+        const i = document.createElement('em');
+        i.textContent = m[4];
+        parent.append(i);
+      }
+      pos = re.lastIndex;
+    }
+    if (pos < text.length) parent.append(document.createTextNode(text.slice(pos)));
+  }
+  const RT_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+  const RT_ROW = /^\s*\|.*\|\s*$/;
+  function richTable(rows) {
+    const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    const wrap = el('div', 'rt-table');
+    const table = document.createElement('table');
+    const header = rows.length > 1 && RT_SEP.test(rows[1]);
+    rows.forEach((r, idx) => {
+      if (RT_SEP.test(r) && r.includes('-')) return;
+      const tr = document.createElement('tr');
+      cells(r).forEach((c) => {
+        const cell = document.createElement(header && idx === 0 ? 'th' : 'td');
+        richInline(cell, c);
+        tr.append(cell);
+      });
+      table.append(tr);
+    });
+    wrap.append(table);
+    return wrap;
+  }
+  function richBlocks(host, text) {
+    const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
+    const bullet = /^\s*[-•]\s+/;
+    const number = /^\s*\d+[.)]\s+/;
+    let para = null;
+    let i = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { para = null; i++; continue; }
+      const h = line.match(/^\s*#{1,3}\s+(.*)$/);
+      if (h) { para = null; const e = el('h4', 'rt-h'); richInline(e, h[1]); host.append(e); i++; continue; }
+      if (RT_ROW.test(line)) {
+        para = null;
+        const rows = [];
+        while (i < lines.length && RT_ROW.test(lines[i])) { rows.push(lines[i]); i++; }
+        host.append(richTable(rows));
+        continue;
+      }
+      if (bullet.test(line) || number.test(line)) {
+        para = null;
+        const re = bullet.test(line) ? bullet : number;
+        const list = el(re === bullet ? 'ul' : 'ol', 'rt-list');
+        while (i < lines.length && re.test(lines[i])) {
+          const li = el('li');
+          richInline(li, lines[i].replace(re, ''));
+          list.append(li);
+          i++;
+        }
+        host.append(list);
+        continue;
+      }
+      if (!para) { para = el('p'); host.append(para); } else para.append(document.createElement('br'));
+      richInline(para, line.trim());
+      i++;
+    }
+  }
+  /* the same words without the marks: for copying, bookmarks and the like */
+  function stripMarkup(text) {
+    let t = String(text || '').replace(/\r\n/g, '\n').split('\n').map((line) => {
+      if (RT_SEP.test(line) && line.includes('-')) return null;
+      const st = line.trim();
+      if (st.length > 1 && st.startsWith('|') && st.endsWith('|')) return st.slice(1, -1).split('|').map((c) => c.trim()).join(' | ');
+      return line.replace(/^\s*#{1,3}\s+/, '').replace(/^\s*[-•]\s+/, '• ');
+    }).filter((l) => l !== null).join('\n');
+    for (let k = 0; k < 3; k++) {
+      const n = t.replace(/\{(?:green|red|orange|blue|gray):([^{}]*)\}/g, '$1').replace(/\*\*(.+?)\*\*/g, '$1');
+      if (n === t) break;
+      t = n;
+    }
+    return t.replace(/\*([^*\s][^*\n]*?)\*/g, '$1').trim();
+  }
+
+  /* ----------------------------------------------- answer tools (v1.1) */
+  const VERDICT_WORD = { yes: 'Да', no: 'Нет', unclear: 'Нужно уточнить', error: 'Ошибка', skipped: 'Не проверено', pending: '' };
+  function answerText(m, qText) {
+    const out = [];
+    if (m.kind === 'batch') {
+      out.push('Проверка списка' + (m.document ? ` (${m.document})` : ''));
+      (m.items || []).forEach((it) => {
+        let line = `${it.n}. ${it.claim} — ${VERDICT_WORD[it.verdict] || ''}`;
+        if (it.quote) line += `\n   «${it.quote}»` + (it.source_location ? ` (${it.source_location})` : '');
+        out.push(line);
+      });
+      return out.join('\n');
+    }
+    if (qText) out.push('Вопрос: ' + qText);
+    if (m.kind === 'explain') {
+      out.push(stripMarkup(m.text));
+      (m.citations || []).forEach((c) => out.push(`«${c.quote}»` + (c.source_location ? ` (${c.source_location})` : '')));
+    } else {
+      out.push('Ответ: ' + (VERDICT_WORD[m.verdict] || ''));
+      if (m.explanation) out.push(stripMarkup(m.explanation));
+      if (m.quote) out.push(`Цитата: «${m.quote}»` + (m.source_location ? ` (${m.source_location})` : ''));
+    }
+    if (m.note) out.push('Заметка: ' + m.note);
+    return out.join('\n');
+  }
+  function firstQuote(m) {
+    if (m.kind === 'batch') { const it = (m.items || []).find((i) => i.verdict === 'yes' && i.quote); return it ? it.quote : null; }
+    if (m.kind === 'explain') { const c = (m.citations || []).find((x) => x.quote); return c ? c.quote : null; }
+    return m.verdict === 'yes' && m.quote ? m.quote : null;
+  }
+  function docIdFor(m) {
+    if (m && m.document_id && S.documents.some((d) => d.id === m.document_id)) return m.document_id;
+    if (m && m.document) { const d = S.documents.find((x) => x.name === m.document); if (d) return d.id; }
+    return null;
+  }
+  function openInDocBtn(cls, m, quote, label = 'В документе') {
+    const b = el('button', cls, label);
+    b.type = 'button';
+    b.title = 'Открыть документ на этом месте';
+    b.addEventListener('click', (e) => { e.stopPropagation(); openViewer(docIdFor(m), quote); });
+    return b;
+  }
+  function toolBtn(icon, label, title) {
+    const b = el('button', 'a-tool', `${ICONS[icon] || ''}<span></span>`);
+    b.type = 'button';
+    $('span', b).textContent = label;
+    if (title) b.title = title;
+    return b;
+  }
+  /* Copy / bookmark / note / document / export row under an answer. */
+  function toolsEl(m, qText, node) {
+    if (!m || !m.id) return null;
+    const wrap = el('div', 'a-extra');
+    const row = el('div', 'a-tools');
+    const text = () => answerText(m, qText);
+    node._copy = text;
+
+    const copy = toolBtn('copy', 'Копировать', 'Скопировать ответ вместе с цитатой и местом');
+    copy.addEventListener('click', async () => {
+      const ok = await copyText(text());
+      copy.classList.toggle('done', ok);
+      $('span', copy).textContent = ok ? 'Скопировано' : 'Не удалось';
+      setTimeout(() => { copy.classList.remove('done'); $('span', copy).textContent = 'Копировать'; }, 1800);
+    });
+    row.append(copy);
+
+    const mark = toolBtn('star', 'В закладки', 'Добавить в закладки');
+    const showMark = () => {
+      mark.classList.toggle('on', !!m.bookmarked);
+      $('span', mark).textContent = m.bookmarked ? 'В закладках' : 'В закладки';
+    };
+    showMark();
+    mark.addEventListener('click', async () => {
+      const r = await call('set_mark', m.id, !m.bookmarked, null);
+      if (!r.ok) return toast(r.error);
+      m.bookmarked = r.data.bookmarked;
+      showMark();
+      toast(m.bookmarked ? 'Добавлено в закладки' : 'Убрано из закладок');
+    });
+    row.append(mark);
+
+    const noteBtn = toolBtn('note', 'Заметка', 'Своя заметка к ответу');
+    const box = el('div', 'note-box', '<div><div class="field"><textarea rows="2" maxlength="2000" placeholder="Ваша заметка к этому ответу" aria-label="Заметка"></textarea></div><p class="hint">Сохраняется автоматически.</p></div>');
+    const area = $('textarea', box);
+    area.value = m.note || '';
+    const showNote = () => { noteBtn.classList.toggle('on', !!(m.note && m.note.trim())); };
+    showNote();
+    if (m.note) box.classList.add('open');
+    noteBtn.addEventListener('click', () => {
+      box.classList.toggle('open');
+      if (box.classList.contains('open')) setTimeout(() => area.focus(), 250);
+    });
+    let saveTimer = null;
+    const saveNote = async () => {
+      clearTimeout(saveTimer);
+      const r = await call('set_mark', m.id, null, area.value);
+      if (r.ok) { m.note = r.data.note; showNote(); } else toast(r.error);
+    };
+    area.addEventListener('input', () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNote, 700); });
+    area.addEventListener('blur', saveNote);
+    row.append(noteBtn);
+
+    const quote = firstQuote(m);
+    if (quote) row.append((() => {
+      const b = toolBtn('book', 'В документе', 'Открыть документ на месте цитаты');
+      b.addEventListener('click', () => openViewer(docIdFor(m), quote));
+      return b;
+    })());
+
+    ['docx', 'pdf'].forEach((fmt) => {
+      const b = toolBtn('download', fmt === 'docx' ? 'Word' : 'PDF', 'Сохранить этот ответ в ' + (fmt === 'docx' ? 'Word' : 'PDF'));
+      b.addEventListener('click', async () => {
+        const r = await call('export_session', S.activeId, fmt, m.id);
+        if (!r.ok) return toast(r.error);
+        if (!r.data.cancelled) toast('Сохранено: ' + r.data.path);
+      });
+      row.append(b);
+    });
+    wrap.append(row, box);
+    return wrap;
+  }
+
+  const fmtNum = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+  function footEl(a, q, { rethink = false } = {}) {
+    const parts = [];
+    if (a.document) parts.push(a.document);
+    if (a.reasoning) parts.push('с размышлением');
+    const u = a.usage;
+    if (u && u.total) {
+      let t = `${fmtNum(u.total)} ${plural(u.total, ['токен', 'токена', 'токенов'])}`;
+      if (a.reasoning && u.reasoning) t += `, из них на размышление ${fmtNum(u.reasoning)}`;
+      parts.push(t);
+    }
+    const foot = el('div', 'a-foot');
+    const meta = el('span', 'a-meta');
+    meta.textContent = parts.join(' · ');
+    foot.append(meta);
+    if (rethink && q && !a.reasoning) {
+      const b = el('button', 'a-rethink', 'Подумать ещё раз');
+      b.type = 'button';
+      b.title = 'Повторить вопрос с размышлением: дольше, но обычно точнее';
+      b.addEventListener('click', () => {
+        if (activeRun()) return;
+        b.disabled = true;
+        rethinkQuestion(q.text, a.clarified_as);
+      });
+      foot.append(b);
+    }
+    if (!meta.textContent && foot.childElementCount === 1) return null;
+    return foot;
+  }
+  function explainEl(a, delay = 350) {
+    const n = el('article', 'msg a explain');
+    const head = el('div', 'a-head');
+    head.innerHTML = '<span class="badge info"><span>Объяснение</span></span>';
+    n.append(head);
+    const txt = el('div', 'x-text rt');
+    richBlocks(txt, a.text);
+    n.append(txt);
+    if (a.status === 'answer' && !a.cited) {
+      const note = el('p', 'a-note');
+      note.textContent = 'Это пересказ без дословной цитаты: проверьте по документу.';
+      n.append(note);
+    }
+    (a.citations || []).forEach((c, i) => {
+      const cite = el('div', 'cite');
+      cite.innerHTML = '<div class="cite-clip"><div class="cite-body"><div class="cite-label"><span></span></div><div class="cite-quote"></div></div></div>';
+      $('.cite-label span', cite).textContent = 'Цитата' + (c.source_location ? ' · ' + c.source_location : '');
+      $('.cite-label', cite).append(openInDocBtn('cite-open', { ...a, document_id: c.document_id || a.document_id }, c.quote));
+      $('.cite-quote', cite).textContent = c.quote;
+      n.append(cite);
+      setTimeout(() => cite.classList.add('open'), reduced ? 0 : delay + i * 120);
+    });
+    if (a.partial) {
+      const note = el('p', 'a-note');
+      note.textContent = 'Документ большой, поэтому ответ строился по наиболее подходящим фрагментам.';
+      n.append(note);
+    }
+    const foot = footEl(a, null);
+    if (foot) n.append(foot);
+    if (a.id) n.dataset.mid = a.id;
+    const tools = toolsEl(a, a.question_text || null, n);
+    if (tools) n.append(tools);
+    return n;
+  }
+  function answerEl(a, delay = 350, q = null) {
+    const yes = a.verdict === 'yes';
+    const n = el('article', 'msg a');
+    const head = el('div', 'a-head');
+    head.innerHTML = `<span class="badge ${yes ? 'yes' : 'no'}">${yes ? checkIcon() : crossIcon()}<span>${yes ? 'Да' : 'Нет'}</span></span>`;
+    const txt = el('p', 'a-text');
+    txt.textContent = yes ? 'Подтверждается документом.' : 'В загруженном документе этого нет.';
+    head.append(txt);
+    n.append(head);
+
+    if (a.explanation) {
+      const ex = el('p', 'a-expl');
+      ex.textContent = a.explanation;
+      n.append(ex);
+    }
+
+    if (a.clarified_as) {
+      const note = el('p', 'a-note');
+      note.textContent = 'Уточнение: ' + a.clarified_as;
+      n.append(note);
+    }
+    if (yes && a.quote) {
+      const cite = el('div', 'cite');
+      cite.innerHTML = '<div class="cite-clip"><div class="cite-body"><div class="cite-label"><span></span></div><div class="cite-quote"></div></div></div>';
+      $('.cite-label span', cite).textContent = 'Цитата' + (a.source_location ? ' · ' + a.source_location : '');
+      $('.cite-label', cite).append(openInDocBtn('cite-open', a, a.quote));
+      $('.cite-quote', cite).textContent = a.quote;
+      n.append(cite);
+      setTimeout(() => cite.classList.add('open'), reduced ? 0 : delay);
+    }
+    if (!yes && a.partial) {
+      const note = el('p', 'a-note');
+      note.textContent = 'Документ большой, поэтому проверка шла по наиболее подходящим фрагментам.';
+      n.append(note);
+    }
+    const foot = footEl(a, q, { rethink: true });
+    if (foot) n.append(foot);
+    if (a.id) n.dataset.mid = a.id;
+    const tools = toolsEl(a, q ? q.text : null, n);
+    if (tools) n.append(tools);
+    return n;
+  }
+  function renderThread(messages) {
+    const th = $('#thread');
+    th.innerHTML = '';
+    if (!messages.length) { th.append(emptyState()); return; }
+    let lastQ = null;
+    messages.forEach((m, i) => {
+      if (m.role === 'user') lastQ = { text: m.text, kind: m.kind };
+      else if (lastQ) m.question_text = lastQ.text;
+      const node = m.role === 'user'
+        ? questionEl(m.kind === 'batch' ? batchTitle(m.claims ? m.claims.length : 0) : m.text)
+        : (m.kind === 'batch' ? batchCardEl(m.items, m).node
+          : m.kind === 'explain' ? explainEl(m, 250 + i * 20)
+          : answerEl(m, 250 + i * 20, lastQ && !lastQ.kind ? lastQ : null));
+      node.style.animationDelay = Math.min(i * 35, 350) + 'ms';
+      if (m.id) node.dataset.mid = m.id;
+      th.append(node);
+    });
+  }
+  function clearEmptyState() {
+    const e = $('#thread .empty-state');
+    if (e) { e.style.animation = 'vanish .25s var(--ease) forwards'; setTimeout(() => e.remove(), 260); }
+  }
+  function scrollDown(smooth = true) {
+    const w = $('#thread-wrap');
+    w.scrollTo({ top: w.scrollHeight, behavior: smooth && !reduced ? 'smooth' : 'auto' });
+  }
+  function appendLive(node) {
+    $('#thread').append(node);
+    scrollDown();
+    return node;
+  }
+  function waitingEl() {
+    return el('div', 'waiting', '<i></i><i></i><i></i>');
+  }
+  function clearErrors() {
+    document.querySelectorAll('#thread .msg.err').forEach((n) => softRemove(n, 'removing', 300));
+  }
+  function showError(res) {
+    clearErrors();
+    const n = el('div', 'msg err', `<span data-icon="warning"></span><div><p></p></div>`);
+    $('p', n).textContent = res.error || 'Что-то пошло не так. Попробуйте ещё раз.';
+    fillIcons(n);
+    if (res.code === 'no_key' || res.code === 'invalid_key' || res.code === 'bad_settings') {
+      const b = el('button', 'btn btn-soft sm', 'Открыть настройки');
+      b.type = 'button';
+      b.addEventListener('click', openSettings);
+      $('div', n).append(b);
+    } else if (res.code === 'no_document') {
+      attractDocument();
+    }
+    appendLive(n);
+  }
+  function showToastError(text) { showError({ error: text }); }
+  function attractDocument() {
+    const dz = $('#dropzone');
+    dz.style.transition = 'box-shadow .5s, transform .5s';
+    dz.style.boxShadow = '0 0 34px 4px var(--glow)';
+    dz.style.transform = 'scale(1.03)';
+    setTimeout(() => { dz.style.boxShadow = ''; dz.style.transform = ''; }, 1600);
+  }
+
+  /* ------------------------------------------------------------ composer */
+  const qInput = $('#q');
+  function autosize() {
+    qInput.style.height = 'auto';
+    qInput.style.height = Math.min(qInput.scrollHeight, 160) + 'px';
+  }
+  function updateHasText() {
+    $('#composer').classList.toggle('has-text', qInput.value.trim().length > 0);
+  }
+  function collapseComposer(flag) {
+    $('#composer-collapse').classList.toggle('collapsed', flag);
+  }
+  function setGear(on) { $('#gear').classList.toggle('busy', on); }
+
+  const PLACEHOLDERS = {
+    check: 'Задайте вопрос или напишите утверждение для проверки',
+    explain: 'Спросите о чём угодно по документу',
+  };
+  /* One place decides what the bottom panel shows, from the state of the active session. */
+  function syncDock() {
+    const run = activeRun();
+    const asking = !!run && run.kind === 'ask';
+    const batching = !!run && run.kind === 'batch';
+    if (asking && run.phase === 'picker' && !S.picker) openPicker(S.activeId, run.clarify);
+    $('#composer-collapse').classList.toggle('collapsed', asking || batching || S.batchOpen);
+    $('#picker-collapse').classList.toggle('collapsed', !S.picker);
+    $('#batch-collapse').classList.toggle('collapsed', !(batching || S.batchOpen));
+    $('#batch').dataset.mode = batching ? 'run' : 'edit';
+    if (batching) updateBatchProgress(run);
+    $('#modes').dataset.mode = S.mode;
+    document.querySelectorAll('#modes .mode').forEach((b) => {
+      const on = b.dataset.mode === S.mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    qInput.placeholder = PLACEHOLDERS[S.mode];
+    $('#batch-toggle').disabled = S.mode === 'explain';
+    const tt = $('#think-toggle');
+    tt.classList.toggle('on', S.think);
+    tt.setAttribute('aria-pressed', S.think ? 'true' : 'false');
+    $('#batch-think-note').classList.toggle('show', S.think);
+    setGear(Object.keys(S.runs).length > 0);
+  }
+  function setMode(mode) {
+    if (S.mode === mode) return;
+    S.mode = mode;
+    store.set('nc-mode', mode);
+    if (mode === 'explain' && S.batchOpen) S.batchOpen = false;
+    syncDock();
+  }
+  function toggleThink() {
+    S.think = !S.think;
+    store.set('nc-think', S.think ? '1' : '0');
+    syncDock();
+  }
+
+  /* The live part of a running question (the question itself and the waiting dots) in the thread. */
+  function attachRunView(sid) {
+    const run = S.runs[sid];
+    if (!run || sid !== S.activeId) return;
+    clearEmptyState();
+    if (!run.qNode || !run.qNode.isConnected) {
+      run.qNode = appendLive(questionEl(run.kind === 'batch' ? batchTitle(run.total) : run.text));
+    }
+    if (run.kind === 'batch') {
+      if (!run.card || !run.card.node.isConnected) {
+        run.card = batchCardEl(run.items);
+        appendLive(run.card.node);
+      }
+    } else if (run.phase === 'wait' && (!run.waitNode || !run.waitNode.isConnected)) {
+      run.waitNode = appendLive(waitingEl());
+    }
+  }
+  function restoreRunView(sid) {
+    if (!S.runs[sid]) return;
+    attachRunView(sid);
+  }
+
+  async function submit() {
+    const sid = S.activeId;
+    if (!sid || S.runs[sid]) return;
+    const text = qInput.value.trim();
+    if (!text) return;
+    if (!needFiles()) return;
+    clearErrors();
+    launchAsk(sid, { kind: 'ask', text, mode: S.mode, reasoning: S.think, phase: 'wait' });
+  }
+  function rethinkQuestion(text, clarified) {
+    const sid = S.activeId;
+    if (!sid || S.runs[sid]) return;
+    clearErrors();
+    launchAsk(sid, { kind: 'ask', text, mode: 'check', reasoning: true, phase: 'wait', preset: clarified || null }, true);
+  }
+  async function launchAsk(sid, run, keepInput = false) {
+    S.runs[sid] = run;
+    if (!keepInput) {
+      qInput.value = '';
+      S.drafts[sid] = '';
+      autosize();
+      updateHasText();
+    }
+    attachRunView(sid);
+    renderSessions();
+    syncDock();
+    await execAsk(sid, run, run.preset || null);
+  }
+  async function execAsk(sid, run, clarification) {
+    const opts = { reasoning: run.reasoning };
+    const send = () => {
+      if (run.mode === 'explain') return call('explain_question', sid, run.text, opts);
+      if (clarification) return call('ask_clarified', sid, run.text, clarification, opts);
+      return call('ask', sid, run.text, opts);
+    };
+    const [res] = await Promise.all([send(), sleep(reduced ? 0 : 450)]);
+    if (S.runs[sid] !== run) return;         // the session was deleted meanwhile
+    finishAsk(sid, run, res);
+  }
+  async function finishAsk(sid, run, res) {
+    const active = sid === S.activeId;
+    const wait = run.waitNode;
+    run.waitNode = null;
+    if (wait && wait.isConnected) {
+      wait.classList.add('leaving');
+      await sleep(reduced ? 0 : 250);
+      wait.remove();
+    }
+    if (S.runs[sid] !== run) return;
+    if (!res.ok) {
+      if (sid === S.activeId) { showError(res); retractQuestion(sid, run); }
+      else { S.notices[sid] = res; S.unread.add(sid); retractQuestion(sid, run); }
+      return;
+    }
+    const d = res.data;
+    if (d.status === 'clarify') {
+      run.phase = 'picker';
+      run.clarify = d;
+      if (!active) S.unread.add(sid);
+      renderSessions();
+      syncDock();
+      return;
+    }
+    delete S.runs[sid];
+    patchSession(d.session);
+    if (sid === S.activeId) {
+      afterAnswer(d);
+      if (d.kind === 'explain') d.question_text = run.text;
+      appendLive(d.kind === 'explain' ? explainEl(d) : answerEl(d, 350, { text: run.text }));
+      setTimeout(() => scrollDown(), 900);   // after the citation has expanded
+      qInput.focus();
+    } else {
+      S.unread.add(sid);
+    }
+    renderSessions();
+    syncDock();
+  }
+
+  function retractQuestion(sid, run) {
+    if (run && S.runs[sid] === run) delete S.runs[sid];
+    if (run) {
+      if (run.qNode) softRemove(run.qNode, 'removing', 300);
+      if (sid === S.activeId) {
+        qInput.value = run.text;
+        autosize();
+        updateHasText();
+        setTimeout(() => qInput.focus(), 200);
+      } else {
+        S.drafts[sid] = run.text;
+      }
+    }
+    renderSessions();
+    syncDock();
+  }
+
+  /* ------------------------------------------------------------- picker */
+  function openPicker(sid, data) {
+    const options = data.clarification_options.slice(0, 5);
+    const P = (S.picker = { sid, data, options, i: 0, mode: 'list', closing: false });
+    const root = el('div', 'picker');
+    root.tabIndex = -1;
+    root.setAttribute('role', 'listbox');
+    const q = el('p', 'picker-q');
+    q.textContent = data.clarification_question;
+    const ul = el('ul', 'opts');
+    options.forEach((text, i) => {
+      const li = el('li', 'opt');
+      li.setAttribute('role', 'option');
+      li.dataset.i = i;
+      li.textContent = text;
+      ul.append(li);
+    });
+    const other = el('li', 'opt other');
+    other.dataset.i = options.length;
+    other.setAttribute('role', 'option');
+    other.textContent = 'Другое…';
+    ul.append(other);
+    const otherField = el('div', 'other-field', '<div><div class="field"><input type="text" maxlength="300" placeholder="Напишите своими словами" aria-label="Свой вариант"></div></div>');
+    const hint = el('p', 'picker-hint', 'Стрелки вверх и вниз — выбор, Enter — подтвердить, Esc — отмена');
+    root.append(q, ul, otherField, hint);
+    $('#picker-mount').replaceChildren(root);
+    P.root = root; P.ul = ul; P.otherField = otherField; P.input = $('input', otherField);
+
+    ul.addEventListener('mousemove', (e) => {
+      const li = e.target.closest('.opt');
+      if (li && P.mode === 'list' && !P.closing) setPickerActive(+li.dataset.i);
+    });
+    ul.addEventListener('click', (e) => {
+      const li = e.target.closest('.opt');
+      if (!li || P.closing) return;
+      setPickerActive(+li.dataset.i);
+      confirmPicker();
+    });
+    P.input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); submitOther(); }
+    });
+
+    setPickerActive(0);
+    $('#picker-collapse').classList.remove('collapsed');
+    $('#composer-collapse').classList.add('collapsed');
+    setTimeout(() => root.focus({ preventScroll: true }), 60);
+  }
+  function setPickerActive(i) {
+    const P = S.picker;
+    if (!P) return;
+    P.i = i;
+    [...P.ul.children].forEach((li, k) => li.classList.toggle('active', k === i));
+  }
+  function movePicker(delta) {
+    const P = S.picker;
+    const n = P.options.length + 1;
+    setPickerActive((P.i + delta + n) % n);
+  }
+  function confirmPicker() {
+    const P = S.picker;
+    if (!P || P.closing) return;
+    if (P.i === P.options.length) {       // "Другое"
+      P.mode = 'other';
+      P.otherField.classList.add('open');
+      setTimeout(() => P.input.focus(), 220);
+      return;
+    }
+    chooseClarification(P.options[P.i], P.ul.children[P.i]);
+  }
+  function submitOther() {
+    const P = S.picker;
+    const text = P.input.value.trim();
+    if (!text) { P.input.focus(); return; }
+    chooseClarification(text, P.ul.lastElementChild);
+  }
+  async function chooseClarification(text, node) {
+    const P = S.picker;
+    P.closing = true;
+    node.classList.add('chosen');                    // chosen option breathes brighter
+    [...P.ul.children].forEach((li) => { if (li !== node) li.classList.add('dismissed'); });   // others dissipate
+    await sleep(reduced ? 0 : 450);
+    const sid = P.sid;
+    const run = S.runs[sid];
+    if (run) { run.phase = 'wait'; run.clarify = null; }   // before closing, so the dock does not reopen the picker
+    await closePicker();
+    if (!run || S.runs[sid] !== run) return;
+    attachRunView(sid);
+    syncDock();
+    await execAsk(sid, run, text);
+  }
+  async function closePicker() {
+    const P = S.picker;
+    S.picker = null;
+    if (!P) return;
+    P.root.classList.add('leaving');
+    await sleep(reduced ? 0 : 260);
+    $('#picker-collapse').classList.add('collapsed');
+    await sleep(reduced ? 0 : 460);
+    $('#picker-mount').replaceChildren();
+  }
+  async function cancelPicker() {
+    if (!S.picker || S.picker.closing) return;
+    const sid = S.picker.sid;
+    S.picker.closing = true;
+    if (S.runs[sid]) S.runs[sid].phase = 'closing';
+    await closePicker();
+    retractQuestion(sid, S.runs[sid]);
+  }
+
+  /* -------------------------------------------------------- batch check */
+  const MAX_CLAIMS = 500;
+  const VERDICT_TEXT = { pending: 'Ждёт', yes: 'Да', no: 'Нет', unclear: 'Уточнить', error: 'Ошибка', skipped: 'Не проверено' };
+
+  function parseClaims(text) {   // same rules as backend/batch.py
+    return text.split(/\r?\n/)
+      .map((l) => l.replace(/^\s*(?:[-•*–]|\d+[.)])\s+/, '').replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .map((l) => l.slice(0, 500));
+  }
+  function batchTitle(n) {
+    return `Проверка списка: ${n} ${plural(n, ['утверждение', 'утверждения', 'утверждений'])}`;
+  }
+
+  function fillBatchRow(row, it) {
+    const status = it.verdict || 'pending';
+    row.className = row.className.replace(/\bs-\w+\b/g, '').trim() + ' s-' + status;
+    $('.b-label', row).textContent = VERDICT_TEXT[status] || '';
+    const body = $('.b-detail-body', row);
+    body.replaceChildren();
+    if (status === 'yes' && it.quote) {
+      const q = el('div', 'b-quote');
+      const s = el('span');
+      s.textContent = it.quote;
+      q.append(s);
+      body.append(q);
+      const loc = el('div', 'b-loc');
+      const where = el('span');
+      where.textContent = it.source_location || '';
+      loc.append(where);
+      const open = el('button', 'b-open', 'В документе');
+      open.type = 'button';
+      open.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const card = row.closest('.msg.batch');
+        const id = it.document_id || (card && card.dataset.docid ? +card.dataset.docid : null);
+        openViewer(id, it.quote);
+      });
+      loc.append(open);
+      body.append(loc);
+    }
+    const extra = it.explanation || it.error;
+    if (extra) {
+      const ex = el('p', 'b-expl');
+      ex.textContent = extra;
+      body.append(ex);
+    }
+    if (status === 'no' && it.partial) {
+      const n = el('div', 'b-loc');
+      n.textContent = 'Проверка шла по наиболее подходящим фрагментам большого документа.';
+      body.append(n);
+    }
+    row.classList.toggle('has-detail', body.childElementCount > 0);
+  }
+  function batchRowEl(it, delay) {
+    const row = el('div', 'b-row s-pending');
+    row.style.animationDelay = Math.min(delay, 400) + 'ms';
+    row.innerHTML = '<span class="b-n"></span><span class="b-claim"></span>' +
+      '<span class="b-chip"><i class="b-dot"></i><span class="b-label"></span></span>' +
+      '<div class="b-detail"><div class="b-detail-clip"><div class="b-detail-body"></div></div></div>';
+    $('.b-n', row).textContent = it.n;
+    $('.b-claim', row).textContent = it.claim;
+    fillBatchRow(row, it);
+    return row;
+  }
+  function summaryText(items) {
+    const c = { yes: 0, no: 0, unclear: 0, error: 0, skipped: 0, pending: 0 };
+    items.forEach((i) => { c[i.verdict || 'pending'] = (c[i.verdict || 'pending'] || 0) + 1; });
+    const parts = [`Проверено ${items.length - c.pending - c.skipped} из ${items.length}`];
+    if (c.yes) parts.push(`Да ${c.yes}`);
+    if (c.no) parts.push(`Нет ${c.no}`);
+    if (c.unclear) parts.push(`Уточнить ${c.unclear}`);
+    if (c.error) parts.push(`Ошибок ${c.error}`);
+    if (c.skipped) parts.push(`Не проверено ${c.skipped}`);
+    return parts.join(' · ');
+  }
+  /* Builds the result card. Used live (rows fill in as results arrive) and for history. */
+  function batchCardEl(items, meta = {}) {
+    const node = el('article', 'msg a batch');
+    if (meta.document_id) node.dataset.docid = meta.document_id;
+    if (meta.id) node.dataset.mid = meta.id;
+    node.innerHTML = '<div class="b-head"><p class="b-title">Проверка списка</p><p class="b-summary"></p></div>' +
+      '<div class="b-rows"></div><p class="b-note" hidden></p>' +
+      '<div class="b-foot"><button class="btn btn-soft sm b-export" type="button" data-fmt="docx" disabled>Сохранить в Word</button>' +
+      '<button class="btn btn-soft sm b-export" type="button" data-fmt="csv" disabled>Сохранить таблицу (CSV)</button><span class="b-saved"></span></div>' +
+      '<div class="b-usage-slot"></div>';
+    const rows = $('.b-rows', node);
+    const rowEls = items.map((it, i) => {
+      const r = batchRowEl(it, i * 30);
+      rows.append(r);
+      return r;
+    });
+    const api = {
+      node,
+      items: items.slice(),
+      update(list) {
+        list.forEach((it, i) => {
+          const prev = api.items[i];
+          if (!prev || prev.verdict !== it.verdict) fillBatchRow(rowEls[i], it);
+          api.items[i] = it;
+        });
+        $('.b-summary', node).textContent = summaryText(api.items);
+      },
+      finish(note, m = {}) {
+        const saved = $('.b-saved', node);
+        node.querySelectorAll('.b-export').forEach((btn) => {
+          btn.disabled = false;
+          btn.classList.add('show');
+          btn.onclick = async () => {
+            const docx = btn.dataset.fmt === 'docx';
+            const r = docx ? await call('export_docx', api.items, m.document || null) : await call('export_csv', api.items);
+            if (r.ok && r.data && !r.data.cancelled) saved.textContent = 'Сохранено: ' + r.data.path;
+            else if (!r.ok) saved.textContent = r.error;
+            else return;
+            saved.classList.add('show');
+          };
+        });
+        if (note) {
+          const n = $('.b-note', node);
+          n.textContent = note;
+          n.hidden = false;
+        }
+        if (m.document_id) node.dataset.docid = m.document_id;
+        if (m.id) node.dataset.mid = m.id;
+        const foot = footEl(m, null);
+        const slot = $('.b-usage-slot', node);
+        slot.replaceChildren();
+        if (foot) slot.append(foot);
+        const tools = toolsEl({ ...m, kind: 'batch', items: api.items }, null, node);
+        if (tools) { tools.style.padding = '0 16px'; slot.append(tools); }
+      },
+    };
+    api.update(items);
+    if (meta.kind === 'batch' || meta.items) api.finish(meta.cancelled ? 'Проверка была остановлена.' : meta.note, meta);
+    return api;
+  }
+
+  function updateBatchCount() {
+    const n = parseClaims($('#batch-text').value).length;
+    const cnt = $('#batch-count');
+    cnt.textContent = n
+      ? `${n} ${plural(n, ['утверждение', 'утверждения', 'утверждений'])}` + (n > 30 ? ' · проверка займёт несколько минут' : '')
+      : 'Впишите утверждения или загрузите файл';
+    cnt.classList.toggle('bad', n > MAX_CLAIMS);
+    $('#batch-run').disabled = n === 0 || n > MAX_CLAIMS;
+  }
+  function updateBatchProgress(run) {
+    const done = run.done || 0;
+    $('#batch-progress-text').textContent = `Проверено ${done} из ${run.total}`;
+    $('#batch-bar').style.transform = `scaleX(${run.total ? done / run.total : 0})`;
+    const stop = $('#batch-stop');
+    stop.disabled = !!run.stopping;
+    stop.textContent = run.stopping ? 'Останавливаю…' : 'Остановить';
+  }
+  function openBatch() {
+    if (activeRun() || S.mode === 'explain') return;
+    clearErrors();
+    updateBatchCount();
+    S.batchOpen = true;
+    syncDock();
+    setTimeout(() => $('#batch-text').focus(), 300);
+  }
+  function closeBatch() {
+    if (!S.batchOpen) return;
+    S.batchOpen = false;
+    syncDock();
+  }
+
+  function trackBatch(sid, jobId, claims, items) {
+    const run = (S.runs[sid] = { kind: 'batch', jobId, total: claims.length, claims, items, done: 0, timer: null, card: null });
+    attachRunView(sid);
+    renderSessions();
+    syncDock();
+    pollBatch(sid, run);
+    return run;
+  }
+  /* A question needs at least one file in an open folder. */
+  function needFiles() {
+    if (hasVisibleFiles()) return true;
+    showBanner(S.folders.some((f) => f.documents.length)
+      ? 'Все папки закрыты. Откройте глаз у нужной папки, чтобы можно было искать в её файлах.'
+      : S.folders.length ? 'В папках пока нет файлов. Добавьте файлы кнопкой «+» у папки.'
+        : 'Сначала создайте папку и добавьте в неё файлы.');
+    kbList.querySelectorAll('.kb-eye').forEach((b) => { b.classList.remove('nudge'); void b.offsetWidth; b.classList.add('nudge'); });
+    return false;
+  }
+  async function runBatch() {
+    const sid = S.activeId;
+    if (!sid || activeRun()) return;
+    const text = $('#batch-text').value;
+    const claims = parseClaims(text);
+    if (!claims.length || claims.length > MAX_CLAIMS) return;
+    if (!needFiles()) return;
+    const r = await call('start_batch', sid, text, askOptions());
+    if (!r.ok) {                                  // e.g. no document or no key: show it like any other error
+      closeBatch();
+      if (sid === S.activeId) showError(r);
+      return;
+    }
+    S.batchOpen = false;
+    if (sid === S.activeId) clearEmptyState();
+    const items = claims.map((c, i) => ({ n: i + 1, claim: c, verdict: 'pending' }));
+    trackBatch(sid, r.data.job_id, claims, items);
+  }
+  /* After a restart of the view: pick up a batch that is still running for this session. */
+  async function resumeBatch(sid) {
+    if (S.runs[sid]) return;
+    const r = await call('running_batch', sid);
+    if (!r.ok || !r.data || S.runs[sid]) return;
+    const st = await call('batch_status', r.data.job_id);
+    if (!st.ok || st.data.state !== 'running' || S.runs[sid]) return;
+    trackBatch(sid, r.data.job_id, r.data.claims, st.data.items);
+  }
+  async function pollBatch(sid, run) {
+    if (S.runs[sid] !== run) return;
+    const r = await call('batch_status', run.jobId);
+    if (S.runs[sid] !== run) return;
+    if (!r.ok) { await endBatch(sid, run, { state: 'failed', items: run.items, error: r.error }); return; }
+    const d = r.data;
+    run.items = d.items;
+    run.done = d.done;
+    const live = sid === S.activeId && run.card && run.card.node.isConnected;
+    if (live) {
+      run.card.update(d.items);
+      updateBatchProgress(run);
+      scrollDown();
+    }
+    if (d.state === 'running') run.timer = setTimeout(() => pollBatch(sid, run), 700);
+    else await endBatch(sid, run, d);
+  }
+  async function endBatch(sid, run, d) {
+    clearTimeout(run.timer);
+    if (S.runs[sid] === run) delete S.runs[sid];
+    const live = sid === S.activeId && run.card && run.card.node.isConnected;
+    const worked = d.items.some((i) => i.verdict !== 'pending' && i.verdict !== 'skipped');
+    const failedText = d.error || 'Что-то пошло не так. Попробуйте ещё раз.';
+    const meta = { document: d.document, document_id: d.document_id, id: d.message_id, reasoning: d.reasoning, usage: d.usage };
+    if (live) {
+      if (d.state === 'cancelled') run.card.finish('Проверка была остановлена. Готовые результаты сохранены.', meta);
+      else if (d.state === 'failed' && worked) run.card.finish(d.error, meta);
+      else if (d.state === 'failed') {                // nothing was checked: remove the empty card, show the reason
+        softRemove(run.card.node, 'removing', 300);
+        if (run.qNode) softRemove(run.qNode, 'removing', 300);
+        showError({ error: failedText, code: /Ключ API/.test(failedText) ? 'invalid_key' : '' });
+      } else run.card.finish(null, meta);
+    } else if (d.state === 'failed' && !worked) {
+      S.notices[sid] = { error: failedText };
+    }
+    if (!live) S.unread.add(sid);
+    if (d.session) patchSession(d.session);
+    if (d.state === 'done') $('#batch-text').value = '';
+    renderSessions();
+    syncDock();
+    setTimeout(() => scrollDown(), 700);
+  }
+  async function stopBatch() {
+    const run = activeRun();
+    if (!run || run.kind !== 'batch') return;
+    run.stopping = true;
+    updateBatchProgress(run);
+    await call('cancel_batch', run.jobId);
+  }
+
+  /* ------------------------------------------- knowledge base: folders */
+  const kbEl = $('#kb');
+  const kbList = $('#kb-list');
+  const fmtChars = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' млн' : n >= 1e3 ? Math.round(n / 1e3) + ' тыс.' : String(n));
+  const MARK_TITLE = {
+    hit: 'Из этого файла взяты отрывки для ответа',
+    weak: 'Слабое совпадение: слова есть, но отрывки не вошли в ответ',
+    none: 'По этому вопросу в файле ничего нет',
+  };
+  const MARK_ICON = { hit: 'mkHit', weak: 'mkWeak', none: 'mkNone' };
+  const kbOpenMap = (() => { try { return JSON.parse(store.get('nc-kb-open', '{}')) || {}; } catch (e) { return {}; } })();
+  const folderExpanded = (f) => (String(f.id) in kbOpenMap ? !!kbOpenMap[f.id] : f.documents.length <= 12);
+  function setExpanded(fid, on) { kbOpenMap[fid] = on; store.set('nc-kb-open', JSON.stringify(kbOpenMap)); }
+  const hasVisibleFiles = () => S.folders.some((f) => f.visible && f.documents.length);
+  const findFolder = (id) => S.folders.find((f) => f.id === id) || null;
+
+  function showBanner(text) {
+    const b = $('#doc-banner');
+    b.classList.remove('show');
+    void b.offsetWidth;
+    $('#doc-banner-text').textContent = text;
+    b.classList.add('show');
+  }
+  function hideBanner() { $('#doc-banner').classList.remove('show'); }
+
+  function setLibrary(d) {
+    if (!d) return;
+    if (d.folders) S.folders = d.folders;
+    if (d.documents) S.documents = d.documents;
+    renderKb();
+  }
+  async function loadLibrary() {
+    const r = await call('get_library', S.activeId);
+    if (r.ok) setLibrary(r.data);
+  }
+  function markEl(kind) {
+    const m = el('span', 'mk mk-' + kind, ICONS[MARK_ICON[kind]]);
+    m.title = MARK_TITLE[kind];
+    m.setAttribute('role', 'img');
+    m.setAttribute('aria-label', MARK_TITLE[kind]);
+    return m;
+  }
+
+  function fileEl(d) {
+    const row = el('div', 'kb-file');
+    row.dataset.doc = d.id;
+    row.setAttribute('role', 'listitem');
+    row.tabIndex = 0;
+    row.innerHTML = '<div class="kb-fmain"><div class="kb-fn"></div><div class="kb-fd"></div></div><span class="kb-mk"></span>' +
+      `<div class="kb-facts"><button class="icon-btn sm" type="button" data-act="file-edit" aria-label="Описание файла" title="Описание и ключевые слова">${ICONS.edit}</button>` +
+      `<button class="icon-btn sm" type="button" data-act="file-del" aria-label="Удалить файл" title="Удалить файл">${ICONS.trash}</button></div>` +
+      '<div class="lib-confirm"><span>Удалить?</span><button class="btn btn-del" type="button" data-act="file-del-yes">Да</button><button class="btn btn-soft" type="button" data-act="file-del-no">Нет</button></div>';
+    $('.kb-fn', row).textContent = d.name;
+    $('.kb-fn', row).title = d.name + (d.warnings && d.warnings.length ? '\n' + d.warnings.join(' ') : '');
+    const desc = d.description || d.lead || '';
+    const fd = $('.kb-fd', row);
+    fd.textContent = desc;
+    fd.classList.toggle('ai', d.described === 1);
+    if (d.keywords) row.title = 'Ключевые слова: ' + d.keywords;
+    return row;
+  }
+
+  function folderEl(f) {
+    const open = folderExpanded(f);
+    const box = el('div', 'kb-folder' + (open ? ' open' : '') + (f.visible ? '' : ' closed'));
+    box.dataset.fid = f.id;
+    box.setAttribute('role', 'listitem');
+    const head = el('div', 'kb-fhead');
+    head.tabIndex = 0;
+    head.innerHTML = `<span class="kb-fold">${ICONS.chevron}</span><span class="kb-fname"></span><span class="kb-fcount"></span><span class="kb-fmk"></span>` +
+      `<button class="kb-eye" type="button" data-act="eye" aria-pressed="${f.visible}" aria-label="${f.visible ? 'Модель видит эту папку' : 'Модель не видит эту папку'}" title="${f.visible ? 'Открыт: модель видит эту папку. Нажмите, чтобы скрыть.' : 'Закрыт: модель не видит эту папку. Нажмите, чтобы открыть.'}">${f.visible ? ICONS.eye : ICONS.eyeOff}</button>` +
+      `<button class="icon-btn sm" type="button" data-act="add" aria-label="Добавить файлы" title="Добавить файлы в папку">${ICONS.plus}</button>` +
+      `<button class="icon-btn sm" type="button" data-act="more" aria-label="Ещё" title="Ещё">${ICONS.dots}</button>` +
+      '<div class="lib-confirm"><span>Удалить папку и файлы?</span><button class="btn btn-del" type="button" data-act="folder-del-yes">Да</button><button class="btn btn-soft" type="button" data-act="folder-del-no">Нет</button></div>';
+    $('.kb-fname', head).textContent = f.name;
+    $('.kb-fname', head).title = f.name;
+    $('.kb-fcount', head).textContent = f.documents.length ? String(f.documents.length) : '';
+    box.append(head);
+    const files = el('div', 'kb-files');
+    if (!f.documents.length) {
+      files.append(el('p', 'kb-hint', 'Пусто. Перетащите сюда файлы или нажмите «+».'));
+    } else {
+      f.documents.forEach((d) => files.append(fileEl(d)));
+    }
+    box.append(files);
+    return box;
+  }
+
+  function renderKb() {
+    kbEl.dataset.state = S.folders.length ? 'list' : 'empty';
+    const keep = scanEye.node;
+    kbList.replaceChildren();
+    S.folders.forEach((f) => kbList.append(folderEl(f)));
+    kbList.append(keep);
+    paintMarks();
+    const empty = $('#thread .empty-state');
+    if (empty) empty.replaceWith(emptyState());
+  }
+
+  /* marks ✓ ~ ✗ next to the files that the last answer looked at */
+  const RANK = { hit: 3, weak: 2, none: 1 };
+  function folderMark(f) {
+    let best = null;
+    f.documents.forEach((d) => { const k = S.marks[d.id]; if (k && (!best || RANK[k] > RANK[best])) best = k; });
+    return best;
+  }
+  function paintRowMark(row) {
+    if (row.classList.contains('kb-file')) {
+      const slot = $('.kb-mk', row);
+      const k = S.marks[+row.dataset.doc] || null;
+      row.dataset.mark = k || '';
+      row.classList.toggle('cited', S.cited === +row.dataset.doc);
+      slot.replaceChildren();
+      if (k) slot.append(markEl(k));
+    } else {                                   // a folder header: summary of its files, shown while it is folded
+      const f = findFolder(+row.closest('.kb-folder').dataset.fid);
+      const slot = $('.kb-fmk', row);
+      const k = f ? folderMark(f) : null;
+      row.dataset.mark = k || '';
+      slot.replaceChildren();
+      if (k) {
+        slot.append(markEl(k));
+        const n = f.documents.filter((d) => S.marks[d.id] === k).length;
+        if (n > 1) slot.append(el('i', null, String(n)));
+      }
+    }
+  }
+  function paintMarks() {
+    kbList.querySelectorAll('.kb-file').forEach(paintRowMark);
+    kbList.querySelectorAll('.kb-fhead').forEach((h) => {
+      const folded = !h.parentElement.classList.contains('open');
+      if (folded) paintRowMark(h); else { $('.kb-fmk', h).replaceChildren(); h.dataset.mark = ''; }
+    });
+  }
+  function marksFromScan(scan) {
+    const out = {};
+    if (!scan) return out;
+    (scan.seen || []).forEach((id) => { out[id] = 'none'; });
+    (scan.weak || []).forEach((id) => { out[id] = 'weak'; });
+    (scan.hit || []).forEach((id) => { out[id] = 'hit'; });
+    return out;
+  }
+  function citedOf(m) {
+    if (!m || !m.document_id) return null;
+    if (m.kind === 'explain') return m.cited ? m.document_id : null;
+    if (m.kind === 'batch') return null;
+    return m.verdict === 'yes' ? m.document_id : null;
+  }
+  function setMarksFromMessages(messages) {
+    scanEye.cancel();
+    const last = [...messages].reverse().find((m) => m.role === 'assistant' && m.scan);
+    S.marks = last ? marksFromScan(last.scan) : {};
+    S.cited = last ? citedOf(last) : null;
+    paintMarks();
+  }
+
+  /* the eye that runs over the files: the very same eye as the toggle on the folders, only it moves and squints */
+  const scanEye = (() => {
+    const node = document.createElement('div');
+    node.className = 'scan-eye';
+    node.setAttribute('aria-hidden', 'true');
+    node.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path class="se-line"/><circle class="se-pupil" cy="12" r="3"/></svg><span class="scan-bang">!</span>';
+    const line = node.querySelector('.se-line');
+    const pupil = node.querySelector('.se-pupil');
+    const st = { o: 0.4, look: -3.4 };
+    let tweenId = 0;
+    let token = 0;
+    const SQUINT = { o: 0.4, look: -3.4 };      // narrowed, looking to the left
+    const WIDE = { o: 1.2, look: -0.8 };        // wide open at a find
+    const OPEN_H = 7;                           // half-height of the toggle icon's eye
+
+    function render() {
+      const h = Math.max(0.15, OPEN_H * st.o);
+      const t = (12 - h).toFixed(2);
+      const b = (12 + h).toFixed(2);
+      // the same almond as the eye icon (M2 12 ... 22 12), only its height changes
+      line.setAttribute('d', `M2 12C2 12 5.6 ${t} 12 ${t}S22 12 22 12S18.4 ${b} 12 ${b}S2 12 2 12Z`);
+      pupil.setAttribute('cx', (12 + st.look).toFixed(2));
+      const r = Math.min(3, h - 1.7);              // the ring of the pupil shrinks with the lids and vanishes when they close
+      pupil.setAttribute('r', Math.max(0, r).toFixed(2));
+      pupil.style.opacity = r < 0.9 ? '0' : '1';
+    }
+    function tween(to, ms) {
+      const from = { ...st };
+      const t0 = performance.now();
+      const my = ++tweenId;
+      return new Promise((res) => {
+        (function step(now) {
+          if (my !== tweenId) { res(); return; }
+          const k = Math.min(1, (now - t0) / Math.max(1, ms));
+          const e = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+          Object.keys(to).forEach((key) => { st[key] = from[key] + (to[key] - from[key]) * e; });
+          render();
+          if (k < 1) requestAnimationFrame(step); else res();
+        })(t0);
+      });
+    }
+    function placeAt(row) {
+      const lr = kbList.getBoundingClientRect();
+      const rr = row.getBoundingClientRect();
+      // keep the row in view, then centre the eye on it
+      if (rr.top < lr.top + 4) kbList.scrollTop -= lr.top + 4 - rr.top;
+      else if (rr.bottom > lr.bottom - 4) kbList.scrollTop += rr.bottom - lr.bottom + 4;
+      const r2 = row.getBoundingClientRect();
+      const scale = S.scale || 1;
+      node.style.top = ((r2.top - lr.top) / scale + kbList.scrollTop + r2.height / 2 / scale - 10) + 'px';
+    }
+    async function bang() {
+      node.classList.remove('bang'); void node.offsetWidth; node.classList.add('bang');
+      await tween(WIDE, 150);
+      await sleep(430);
+      node.classList.remove('bang');
+      await tween(SQUINT, 190);
+    }
+    async function blink() {
+      await tween({ o: 0.03 }, 70);
+      await tween({ o: SQUINT.o }, 90);
+    }
+    function cancel() {
+      token++;
+      tweenId++;
+      node.classList.remove('on', 'bang');
+    }
+    /* rows: [{ row, paint(), kind() }] in reading order */
+    async function run(rows) {
+      cancel();
+      const my = token;
+      if (!rows.length) return;
+      if (reduced) { rows.forEach((r) => r.paint()); return; }
+      Object.assign(st, { o: 0.03, look: -3.4 });
+      render();
+      placeAt(rows[0].row);
+      node.classList.add('on');
+      await tween(SQUINT, 200);
+      const stride = Math.max(1, Math.ceil(rows.length / 36));
+      const groups = Math.ceil(rows.length / stride);
+      const dwell = Math.min(260, Math.max(55, 2000 / groups));
+      let first = true;
+      for (let i = 0; i < rows.length; i += stride) {
+        if (my !== token) return;
+        const group = rows.slice(i, i + stride);
+        placeAt(group[Math.floor(group.length / 2)].row);
+        await sleep(dwell * 0.55);
+        if (my !== token) return;
+        group.forEach((r) => r.paint());
+        if (group.some((r) => r.kind() === 'hit')) {
+          if (first) { first = false; await bang(); } else await blink();
+        }
+        await sleep(dwell * 0.45);
+      }
+      if (my !== token) return;
+      await tween({ o: 0.03 }, 160);
+      node.classList.remove('on');
+    }
+    render();
+    return { node, run, cancel };
+  })();
+
+  function scanRows() {
+    const rows = [];
+    kbList.querySelectorAll('.kb-folder:not(.closed)').forEach((box) => {
+      if (box.classList.contains('open')) {
+        box.querySelectorAll('.kb-file').forEach((row) => rows.push({
+          row, paint: () => paintRowMark(row), kind: () => S.marks[+row.dataset.doc] || null,
+        }));
+      } else {
+        const head = $('.kb-fhead', box);
+        const f = findFolder(+box.dataset.fid);
+        rows.push({ row: head, paint: () => paintRowMark(head), kind: () => (f ? folderMark(f) : null) });
+      }
+    });
+    return rows;
+  }
+  function onScan(e) {
+    if (e.session_id !== S.activeId) return;
+    S.marks = marksFromScan(e);
+    S.cited = null;
+    S.scanShown = S.activeId;
+    // marks stay hidden until the eye reaches each file
+    kbList.querySelectorAll('.kb-file .kb-mk, .kb-fhead .kb-fmk').forEach((n) => n.replaceChildren());
+    kbList.querySelectorAll('.kb-file').forEach((r) => { r.dataset.mark = ''; r.classList.remove('cited'); });
+    scanEye.run(scanRows());
+  }
+  function afterAnswer(d) {
+    if (!d || !d.scan) return;
+    const had = S.scanShown === S.activeId;
+    S.scanShown = null;
+    S.marks = marksFromScan(d.scan);
+    S.cited = citedOf(d);
+    if (!had) { paintMarks(); return; }
+    kbList.querySelectorAll('.kb-file').forEach((r) => {
+      r.classList.toggle('cited', S.cited === +r.dataset.doc);
+    });
+    paintMarks();
+  }
+
+  /* ---------------------------------------------------- folder actions */
+  let kbMenu = null;
+  function closeKbMenu() {
+    if (kbMenu) { kbMenu.remove(); kbMenu = null; }
+  }
+  function openKbMenu(btn, fid) {
+    closeKbMenu();
+    const f = findFolder(fid);
+    if (!f) return;
+    const menu = el('div', 'kb-menu');
+    menu.setAttribute('role', 'menu');
+    const items = [
+      ['add', 'Добавить файлы…'],
+      ['disk', 'Папка с компьютера…'],
+      ['describe', 'Описать файлы (ИИ)'],
+      ['rename', 'Переименовать'],
+      ['delete', 'Удалить папку'],
+    ];
+    items.forEach(([act, label]) => {
+      const b = el('button', 'kb-menu-item' + (act === 'delete' ? ' danger' : ''), label);
+      b.type = 'button';
+      b.setAttribute('role', 'menuitem');
+      b.addEventListener('click', () => { closeKbMenu(); folderAction(act, fid); });
+      menu.append(b);
+    });
+    const r = btn.getBoundingClientRect();
+    const scale = S.scale || 1;
+    menu.style.top = (r.bottom / scale + 4) + 'px';
+    menu.style.left = Math.max(8, r.right / scale - 190) + 'px';
+    $('#stage').append(menu);
+    kbMenu = menu;
+    const first = menu.querySelector('button');
+    if (first) first.focus();
+  }
+  function folderAction(act, fid) {
+    const box = kbList.querySelector(`.kb-folder[data-fid="${fid}"]`);
+    if (act === 'add') pickFiles(fid);
+    else if (act === 'disk') pickDisk(fid);
+    else if (act === 'describe') describeFolder(fid);
+    else if (act === 'rename') startRename(box, fid);
+    else if (act === 'delete' && box) $('.kb-fhead', box).classList.add('confirming');
+  }
+  function startRename(box, fid) {
+    const f = findFolder(fid);
+    if (!box || !f) return;
+    const name = $('.kb-fname', box);
+    const input = el('input', 'kb-name-input');
+    input.type = 'text';
+    input.value = f.name;
+    input.maxLength = 60;
+    input.setAttribute('aria-label', 'Название папки');
+    name.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const v = input.value.trim();
+      if (save && v && v !== f.name) {
+        const r = await call('rename_folder', fid, v, S.activeId);
+        if (!r.ok) showBanner(r.error); else setLibrary(r.data);
+      } else renderKb();
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
+  function startNewFolder() {
+    if (kbList.querySelector('.kb-new-folder')) return;
+    kbEl.dataset.state = 'list';
+    const row = el('div', 'kb-folder kb-new-folder open');
+    row.innerHTML = `<div class="kb-fhead"><span class="kb-fold">${ICONS.folder}</span></div>`;
+    const input = el('input', 'kb-name-input');
+    input.type = 'text';
+    input.placeholder = 'Название папки';
+    input.maxLength = 60;
+    input.setAttribute('aria-label', 'Название новой папки');
+    $('.kb-fhead', row).append(input);
+    kbList.prepend(row);
+    input.focus();
+    let done = false;
+    const finish = async (save) => {
+      if (done) return;
+      done = true;
+      const v = input.value.trim();
+      row.remove();
+      if (!save || !v) { renderKb(); return; }
+      const r = await call('create_folder', v, S.activeId);
+      if (!r.ok) { showBanner(r.error); renderKb(); return; }
+      setExpanded(r.data.folder.id, true);
+      setLibrary(r.data);
+      hideBanner();
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    });
+    input.addEventListener('blur', () => finish(true));
+  }
+  async function toggleEye(fid) {
+    const f = findFolder(fid);
+    if (!f) return;
+    const r = await call('set_folder_visible', S.activeId, fid, !f.visible);
+    if (!r.ok) return showBanner(r.error);
+    S.marks = {}; S.cited = null;
+    setLibrary(r.data);
+    hideBanner();
+  }
+  async function deleteFolder(fid) {
+    const r = await call('delete_folder', fid, S.activeId);
+    if (!r.ok) return showBanner(r.error);
+    setLibrary(r.data);
+  }
+  async function deleteFile(id) {
+    const r = await call('remove_document', id);
+    if (!r.ok) return showBanner(r.error);
+    S.sessions = r.data.sessions;
+    S.documents = r.data.documents;
+    renderSessions();
+    await loadLibrary();
+  }
+  function openFileEditor(row) {
+    const id = +row.dataset.doc;
+    const d = S.documents.find((x) => x.id === id);
+    if (!d) return;
+    const old = row.nextElementSibling;
+    if (old && old.classList.contains('kb-editor')) { old.remove(); return; }
+    const ed = el('div', 'kb-editor', '<label>Описание<input class="kb-ed-desc" type="text" maxlength="400" aria-label="Описание файла"></label>' +
+      '<label>Ключевые слова<input class="kb-ed-kw" type="text" maxlength="300" aria-label="Ключевые слова"></label>' +
+      '<div class="kb-ed-actions"><button class="btn btn-primary sm" type="button" data-act="ed-save">Сохранить</button><button class="btn btn-soft sm" type="button" data-act="ed-cancel">Отмена</button></div>');
+    $('.kb-ed-desc', ed).value = d.description || '';
+    $('.kb-ed-kw', ed).value = d.keywords || '';
+    row.after(ed);
+    $('.kb-ed-desc', ed).focus();
+    ed.addEventListener('click', async (e) => {
+      const act = e.target.closest('[data-act]');
+      if (!act) return;
+      if (act.dataset.act === 'ed-cancel') { ed.remove(); return; }
+      const r = await call('set_document_meta', id, $('.kb-ed-desc', ed).value, $('.kb-ed-kw', ed).value, S.activeId);
+      if (!r.ok) return showBanner(r.error);
+      setLibrary(r.data);
+    });
+    ed.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); ed.remove(); } });
+  }
+
+  /* ------------------------------------------------ importing files */
+  const progress = $('#kb-progress');
+  let busy = false;
+  function showProgress(text, value, cancel) {
+    progress.hidden = false;
+    $('#kb-progress-text').textContent = text;
+    const bar = $('#progress-bar');
+    bar.dataset.v = String(value);
+    bar.style.transform = `scaleX(${Math.max(0.02, Math.min(1, value))})`;
+    const c = $('#kb-progress-cancel');
+    c.hidden = !cancel;
+    c.onclick = cancel || null;
+    if (cancel) c.textContent = 'Остановить';
+  }
+  function hideProgress() { progress.hidden = true; }
+  function failureText(failed) {
+    if (!failed || !failed.length) return '';
+    const shown = failed.slice(0, 3).map((f) => `${f.name}: ${f.error}`).join(' ');
+    return `Не удалось добавить ${failed.length} ${plural(failed.length, ['файл', 'файла', 'файлов'])}. ${shown}` + (failed.length > 3 ? ' …' : '');
+  }
+  async function pollImport(jobId) {
+    for (;;) {
+      const r = await call('import_status', jobId, S.activeId);
+      if (!r.ok) { showBanner(r.error); break; }
+      const d = r.data;
+      if (d.state === 'running') {
+        showProgress(`Добавляю ${Math.min(d.done + 1, d.total)} из ${d.total}${d.current ? ': ' + d.current : ''}`, d.total ? d.done / d.total : 0);
+        await sleep(350);
+        continue;
+      }
+      showProgress(`Добавлено файлов: ${d.added} из ${d.total}`, 1);
+      setLibrary(d);
+      if (d.folder_id) setExpanded(d.folder_id, d.added <= 12);
+      renderKb();
+      const msg = failureText(d.failed);
+      if (msg) showBanner(msg); else hideBanner();
+      await sleep(900);
+      break;
+    }
+    hideProgress();
+  }
+  async function guardBusy(fn) {
+    if (busy) return showBanner('Файлы ещё добавляются. Дождитесь окончания.');
+    busy = true;
+    hideBanner();
+    try { await fn(); } finally { busy = false; }
+  }
+  function pickFiles(fid) {
+    return guardBusy(async () => {
+      const r = await call('pick_files', fid, S.activeId);
+      if (!r.ok) return showBanner(r.error);
+      if (r.data.cancelled) return;
+      await pollImport(r.data.job_id);
+    });
+  }
+  function pickDisk(fid) {
+    return guardBusy(async () => {
+      const r = await call('pick_disk_folder', fid || null, S.activeId);
+      if (!r.ok) return showBanner(r.error);
+      if (r.data.cancelled) return;
+      await pollImport(r.data.job_id);
+    });
+  }
+  function toBase64(buf) {
+    let bin = '';
+    const bytes = new Uint8Array(buf);
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  }
+  function dropFiles(files, fid) {
+    return guardBusy(async () => {
+      const list = [...files];
+      const ok = list.filter((f) => /\.(txt|docx|pdf)$/i.test(f.name));
+      const failed = list.filter((f) => !ok.includes(f)).map((f) => ({ name: f.name, error: 'Поддерживаются только .txt, .docx и .pdf.' }));
+      let added = 0;
+      for (let i = 0; i < ok.length; i++) {
+        const file = ok[i];
+        showProgress(`Добавляю ${i + 1} из ${ok.length}: ${file.name}`, i / ok.length);
+        let res;
+        try {
+          res = file.pywebviewFullPath
+            ? await call('load_document_path', file.pywebviewFullPath, fid, S.activeId)
+            : await call('load_document_bytes', file.name, toBase64(await file.arrayBuffer()), fid, S.activeId);
+        } catch (e) {
+          res = { ok: false, error: 'Не удалось прочитать файл.' };
+        }
+        if (res.ok) { added++; setLibrary(res.data); } else failed.push({ name: file.name, error: res.error });
+      }
+      showProgress(`Добавлено файлов: ${added} из ${list.length}`, 1);
+      setExpanded(fid, added <= 12);
+      renderKb();
+      const msg = failureText(failed);
+      if (msg) showBanner(msg);
+      await sleep(700);
+      hideProgress();
+    });
+  }
+  async function describeFolder(fid) {
+    const f = findFolder(fid);
+    if (!f) return;
+    const pending = f.documents.filter((d) => d.described === 0).length;
+    if (!f.documents.length) return showBanner('В папке нет файлов.');
+    if (!pending) return showBanner('У всех файлов в этой папке уже есть описание.');
+    await guardBusy(async () => {
+      const r = await call('describe_folder', fid, S.activeId, askOptions(false));
+      if (!r.ok) return showBanner(r.error);
+      const job = r.data.job_id;
+      const stop = () => call('cancel_describe', job);
+      for (;;) {
+        const s = await call('describe_status', job, S.activeId);
+        if (!s.ok) { showBanner(s.error); break; }
+        const d = s.data;
+        if (d.state === 'running') {
+          showProgress(`Описываю файлы: ${d.done} из ${d.total}`, d.total ? d.done / d.total : 0, stop);
+          await sleep(500);
+          continue;
+        }
+        setLibrary(d);
+        showProgress(`Описано файлов: ${d.added} из ${d.total}`, 1);
+        if (d.stopped) showBanner(d.stopped);
+        else if (d.failed) showBanner(`Не удалось описать ${d.failed} ${plural(d.failed, ['файл', 'файла', 'файлов'])}. Их можно описать вручную.`);
+        await sleep(900);
+        break;
+      }
+      hideProgress();
+    });
+  }
+
+  function bindKb() {
+    $('#kb-new').addEventListener('click', startNewFolder);
+    $('#kb-disk').addEventListener('click', () => pickDisk(null));
+    $('#kb-empty').addEventListener('click', startNewFolder);
+    kbList.addEventListener('click', (e) => {
+      const act = e.target.closest('[data-act]');
+      const box = e.target.closest('.kb-folder');
+      if (!box || box.classList.contains('kb-new-folder')) return;
+      const fid = +box.dataset.fid;
+      const row = e.target.closest('.kb-file');
+      if (act) {
+        e.stopPropagation();
+        switch (act.dataset.act) {
+          case 'eye': toggleEye(fid); break;
+          case 'add': pickFiles(fid); break;
+          case 'more': openKbMenu(act, fid); break;
+          case 'folder-del-yes': deleteFolder(fid); break;
+          case 'folder-del-no': $('.kb-fhead', box).classList.remove('confirming'); break;
+          case 'file-edit': openFileEditor(row); break;
+          case 'file-del': row.classList.add('confirming'); break;
+          case 'file-del-no': row.classList.remove('confirming'); break;
+          case 'file-del-yes': deleteFile(+row.dataset.doc); break;
+          default: break;
+        }
+        return;
+      }
+      if (e.target.closest('.kb-editor')) return;
+      if (row) { openViewer(+row.dataset.doc, null); return; }
+      if (e.target.closest('.kb-fhead')) {
+        const on = !box.classList.contains('open');
+        box.classList.toggle('open', on);
+        setExpanded(fid, on);
+        paintMarks();
+      }
+    });
+    kbList.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      if (e.target.closest('button, input')) return;
+      const row = e.target.closest('.kb-file');
+      const head = e.target.closest('.kb-fhead');
+      if (row && e.target === row) { e.preventDefault(); openViewer(+row.dataset.doc, null); }
+      else if (head && e.target === head) { e.preventDefault(); head.click(); }
+    });
+    document.addEventListener('click', (e) => { if (kbMenu && !kbMenu.contains(e.target) && !e.target.closest('[data-act="more"]')) closeKbMenu(); });
+    let depth = 0;
+    let over = null;
+    const clearOver = () => { if (over) over.classList.remove('drop-over'); over = null; };
+    window.addEventListener('dragenter', (e) => { e.preventDefault(); depth++; document.body.classList.add('dragging'); });
+    window.addEventListener('dragleave', () => { depth = Math.max(0, depth - 1); if (!depth) { document.body.classList.remove('dragging'); clearOver(); } });
+    window.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      const box = e.target.closest && e.target.closest('.kb-folder:not(.kb-new-folder)');
+      if (box !== over) { clearOver(); over = box; if (over) over.classList.add('drop-over'); }
+    });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      depth = 0;
+      document.body.classList.remove('dragging');
+      const box = e.target.closest && e.target.closest('.kb-folder:not(.kb-new-folder)');
+      clearOver();
+      const files = e.dataTransfer && e.dataTransfer.files;
+      if (!files || !files.length) return;
+      let fid = box ? +box.dataset.fid : null;
+      if (fid === null && S.folders.length === 1) fid = S.folders[0].id;
+      if (fid === null) {
+        showBanner(S.folders.length ? 'Перетащите файлы прямо на нужную папку в списке слева.' : 'Сначала создайте папку, потом перетащите файлы на неё.');
+        return;
+      }
+      dropFiles(files, fid);
+    });
+  }
+
+  /* ------------------------------------------------- document viewer */
+  const V = { docId: null, start: 0, end: 0, total: 0, opener: null };
+  function viewerOpen() { return $('#viewer').classList.contains('open'); }
+  function chunkEl(c, hl) {
+    const box = el('div', 'v-chunk' + (hl ? ' target' : ''));
+    box.dataset.i = c.i;
+    const label = el('div', 'v-label');
+    label.textContent = c.label;
+    const text = el('div', 'v-text');
+    if (hl && hl.ranges && hl.ranges.length) {
+      let pos = 0;
+      hl.ranges.forEach(([a, b]) => {
+        if (a > pos) text.append(document.createTextNode(c.text.slice(pos, a)));
+        const mk = document.createElement('mark');
+        mk.textContent = c.text.slice(a, b);
+        text.append(mk);
+        pos = b;
+      });
+      if (pos < c.text.length) text.append(document.createTextNode(c.text.slice(pos)));
+    } else {
+      text.textContent = c.text;
+    }
+    box.append(label, text);
+    return box;
+  }
+  function moreBtn(label, handler) {
+    const b = el('button', 'btn btn-soft sm v-more', label);
+    b.type = 'button';
+    b.addEventListener('click', handler);
+    return b;
+  }
+  function renderViewerEdges() {
+    const body = $('#viewer-body');
+    body.querySelectorAll('.v-more').forEach((n) => n.remove());
+    if (V.start > 0) body.prepend(moreBtn('Показать предыдущие фрагменты', () => viewerMore(-1)));
+    if (V.end < V.total) body.append(moreBtn('Показать следующие фрагменты', () => viewerMore(1)));
+    $('#viewer-info').textContent = `Фрагменты ${V.start + 1}–${V.end} из ${V.total}`;
+  }
+  async function viewerMore(dir) {
+    const body = $('#viewer-body');
+    const step = 10;
+    if (dir < 0) {
+      const from = Math.max(0, V.start - step);
+      const r = await call('document_view', V.docId, null, from, V.start - from);
+      if (!r.ok) return toast(r.error);
+      const prevH = body.scrollHeight;
+      const first = $('.v-chunk', body);
+      r.data.chunks.forEach((c) => body.insertBefore(chunkEl(c), first));
+      V.start = r.data.start;
+      renderViewerEdges();
+      body.scrollTop += body.scrollHeight - prevH;
+    } else {
+      const r = await call('document_view', V.docId, null, V.end, step);
+      if (!r.ok) return toast(r.error);
+      r.data.chunks.forEach((c) => body.append(chunkEl(c)));
+      V.end = r.data.end;
+      renderViewerEdges();
+    }
+  }
+  async function openViewer(docId, quote) {
+    if (!docId) return toast('Документ не найден в библиотеке.');
+    const r = await call('document_view', docId, quote || null);
+    if (!r.ok) return toast(r.error);
+    const d = r.data;
+    V.docId = docId; V.start = d.start; V.end = d.end; V.total = d.total;
+    V.opener = document.activeElement;
+    $('#viewer-name').textContent = d.name;
+    const body = $('#viewer-body');
+    body.replaceChildren();
+    d.chunks.forEach((c) => body.append(chunkEl(c, d.highlight && d.highlight.chunk === c.i ? d.highlight : null)));
+    renderViewerEdges();
+    const v = $('#viewer');
+    v.classList.add('open');
+    v.setAttribute('aria-hidden', 'false');
+    setTimeout(() => {
+      const target = $('.v-chunk.target', body);
+      if (target) {
+        const mk = $('mark', target);
+        (mk || target).scrollIntoView({ block: 'center', behavior: 'auto' });
+      } else if (quote) {
+        toast('Точное место не найдено: показано начало документа.');
+      }
+    }, 120);
+  }
+  function closeViewer() {
+    const v = $('#viewer');
+    v.classList.remove('open');
+    v.setAttribute('aria-hidden', 'true');
+    if (V.opener && V.opener.focus) { try { V.opener.focus(); } catch (e) { /* element is gone */ } }
+  }
+
+  /* ----------------------------------- side panel: search, bookmarks, stats */
+  const sidePanel = $('#side');
+  function sideOpen() { return sidePanel.classList.contains('open'); }
+  function closeSide() {
+    S.side = null;
+    sidePanel.classList.remove('open');
+    sidePanel.setAttribute('aria-hidden', 'true');
+    if (!settingsPanel.classList.contains('open')) $('#scrim').classList.remove('on');
+  }
+  function openSide(mode) {
+    if (S.picker) return;
+    if (settingsPanel.classList.contains('open')) closeSettings();
+    if (sideOpen() && S.side === mode) return;
+    S.side = mode;
+    const body = $('#side-body');
+    body.replaceChildren();
+    $('#side-title').textContent = { search: 'Поиск по истории', marks: 'Закладки', stats: 'Статистика', export: 'Сохранить сессию' }[mode];
+    $('#scrim').classList.add('on');
+    sidePanel.classList.add('open');
+    sidePanel.setAttribute('aria-hidden', 'false');
+    ({ search: buildSearch, marks: buildMarks, stats: buildStats, export: buildExport }[mode])(body);
+  }
+  function emptyNote(text) { return el('p', 'empty-note', text); }
+  function highlightIn(node, text, words) {
+    // marks every query word inside the snippet, without innerHTML
+    const low = text.toLowerCase();
+    const spots = [];
+    words.forEach((w) => { let at = low.indexOf(w); while (at >= 0 && w) { spots.push([at, at + w.length]); at = low.indexOf(w, at + w.length); } });
+    spots.sort((a, b) => a[0] - b[0]);
+    let pos = 0;
+    spots.forEach(([a, b]) => {
+      if (a < pos) return;
+      node.append(document.createTextNode(text.slice(pos, a)));
+      const mk = document.createElement('mark');
+      mk.textContent = text.slice(a, b);
+      node.append(mk);
+      pos = b;
+    });
+    node.append(document.createTextNode(text.slice(pos)));
+  }
+  async function goToMessage(sid, mid) {
+    closeSide();
+    if (sid !== S.activeId) await selectSession(sid, { force: true });
+    setTimeout(() => {
+      const node = document.querySelector(`#thread [data-mid="${mid}"]`);
+      if (!node) return;
+      node.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+      node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash');
+    }, sid === S.activeId ? 80 : 450);
+  }
+  function buildSearch(body) {
+    const field = el('div', 'field search-field', '<input type="text" placeholder="Слово или фраза из вопросов, ответов, цитат, заметок" aria-label="Поиск" autocomplete="off" spellcheck="false">');
+    const results = el('div', 'results');
+    body.append(field, results);
+    const input = $('input', field);
+    results.append(emptyNote('Введите слово. Ищем во всех сессиях сразу.'));
+    let timer = null, seq = 0;
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const q = input.value.trim();
+        const my = ++seq;
+        if (!q) { results.replaceChildren(emptyNote('Введите слово. Ищем во всех сессиях сразу.')); return; }
+        const r = await call('search_history', q);
+        if (my !== seq) return;
+        results.replaceChildren();
+        if (!r.ok) { results.append(emptyNote(r.error)); return; }
+        if (!r.data.length) { results.append(emptyNote('Ничего не найдено.')); return; }
+        const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+        r.data.forEach((h) => {
+          const b = el('button', 'hit', '<div class="hit-title"></div><div class="hit-snip"></div>');
+          b.type = 'button';
+          $('.hit-title', b).textContent = h.session_title + (h.role === 'user' ? ' · вопрос' : ' · ответ');
+          highlightIn($('.hit-snip', b), h.snippet, words);
+          b.addEventListener('click', () => goToMessage(h.session_id, h.message_id));
+          results.append(b);
+        });
+      }, 220);
+    });
+    setTimeout(() => input.focus(), 350);
+  }
+  async function buildMarks(body) {
+    body.append(emptyNote('Загружаю…'));
+    const r = await call('list_bookmarks');
+    body.replaceChildren();
+    if (!r.ok) { body.append(emptyNote(r.error)); return; }
+    if (!r.data.length) { body.append(emptyNote('Закладок пока нет. Под любым ответом есть кнопка «В закладки».')); return; }
+    r.data.forEach((m) => {
+      const b = el('button', 'mark-item', '<div class="hit-title"></div><div class="mark-q"></div><div class="mark-a"></div>');
+      b.type = 'button';
+      $('.hit-title', b).textContent = m.session_title;
+      $('.mark-q', b).textContent = m.question || 'Ответ';
+      const a = m.answer || {};
+      $('.mark-a', b).textContent = a.kind === 'batch' ? 'Проверка списка' : a.kind === 'explain' ? stripMarkup(a.text).slice(0, 160)
+        : (VERDICT_WORD[a.verdict] || '') + (a.quote ? ' · «' + a.quote.slice(0, 120) + (a.quote.length > 120 ? '…' : '') + '»' : '');
+      if (m.note) { const n = el('div', 'mark-note'); n.textContent = m.note; b.append(n); }
+      b.addEventListener('click', () => goToMessage(m.session_id, m.message_id));
+      body.append(b);
+    });
+  }
+  async function buildStats(body) {
+    body.append(emptyNote('Считаю…'));
+    const r = await call('get_stats');
+    body.replaceChildren();
+    if (!r.ok) { body.append(emptyNote(r.error)); return; }
+    const d = r.data;
+    if (!d.checks && !d.explain) { body.append(emptyNote('Пока нет данных. Задайте несколько вопросов, и здесь появится статистика.')); return; }
+    const grid = el('div', 'stat-grid');
+    [['Проверок', d.checks], ['Подтверждено', d.yes_share == null ? '—' : d.yes_share + '%'], ['Сессий', d.sessions]].forEach(([label, val]) => {
+      const c = el('div', 'stat-card', '<b></b><span></span>');
+      $('b', c).textContent = val;
+      $('span', c).textContent = label;
+      grid.append(c);
+    });
+    body.append(grid);
+    const total = Math.max(1, d.yes + d.no + d.unclear);
+    const bar = el('div', 'share', `<i class="y" style="width:${(100 * d.yes) / total}%"></i><i class="n" style="width:${(100 * d.no) / total}%"></i><i class="u" style="width:${(100 * d.unclear) / total}%"></i>`);
+    const legend = el('div', 'legend', `<span><i style="background:var(--yes)"></i>Да ${d.yes}</span><span><i style="background:var(--no)"></i>Нет ${d.no}</span><span><i style="background:var(--accent)"></i>Уточнить ${d.unclear}</span>`);
+    body.append(bar, legend);
+
+    body.append(el('div', 'divider', '<b class="dot"></b><span>Последние 14 дней</span>'));
+    const max = Math.max(1, ...d.timeline.map((t) => t.count));
+    const spark = el('div', 'spark');
+    d.timeline.forEach((t) => {
+      const col = el('div', t.count ? '' : 'zero');
+      col.style.height = (t.count ? Math.max(6, (100 * t.count) / max) : 4) + '%';
+      col.title = `${t.date}: ${t.count}`;
+      spark.append(col);
+    });
+    body.append(spark, el('div', 'spark-axis', `<span>${d.timeline[0].date.slice(5)}</span><span>${d.timeline[d.timeline.length - 1].date.slice(5)}</span>`));
+
+    body.append(el('div', 'divider', '<b class="dot"></b><span>Стоит повторить</span>'));
+    if (!d.review.length) body.append(emptyNote('Всё, что вы проверяли, подтвердилось или уже исправлено.'));
+    else {
+      const ul = el('ul', 'rank');
+      d.review.forEach((i) => {
+        const li = el('li', null, '<span><span class="rv-t"></span><small></small></span><span></span>');
+        $('.rv-t', li).textContent = i.text;
+        $('small', li).textContent = i.document || '';
+        li.lastElementChild.textContent = i.times > 1 ? `×${i.times}` : '';
+        ul.append(li);
+      });
+      body.append(ul);
+      body.append(el('p', 'hint', 'Утверждения, которые документ не подтвердил или которые пришлось уточнять. Как только вы получите по ним «Да», они исчезнут из списка.'));
+    }
+    if (d.places.length) {
+      body.append(el('div', 'divider', '<b class="dot"></b><span>Где чаще находили подтверждение</span>'));
+      const ul = el('ul', 'rank');
+      d.places.forEach((p) => {
+        const li = el('li', null, '<span></span><span></span>');
+        li.firstElementChild.textContent = p.place;
+        li.lastElementChild.textContent = p.count;
+        ul.append(li);
+      });
+      body.append(ul);
+    }
+  }
+  function buildExport(body) {
+    const sess = activeSession();
+    body.append(el('p', 'hint', 'Вся текущая сессия: вопросы, ответы, цитаты и ваши заметки.'));
+    const name = el('p', 'lbl');
+    name.textContent = sess ? sess.title : '';
+    body.append(name);
+    const saved = el('p', 'hint');
+    [['docx', 'Сохранить в Word'], ['pdf', 'Сохранить в PDF']].forEach(([fmt, label]) => {
+      const b = el('button', 'btn btn-soft', label);
+      b.type = 'button';
+      b.style.cssText = 'display:block;width:100%;margin-top:10px';
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        const r = await call('export_session', S.activeId, fmt, null);
+        b.disabled = false;
+        if (!r.ok) saved.textContent = r.error;
+        else if (!r.data.cancelled) saved.textContent = 'Сохранено: ' + r.data.path;
+      });
+      body.append(b);
+    });
+    body.append(saved);
+  }
+
+  /* ----------------------------------------------------- hotkeys, updates */
+  const HOTKEYS = [
+    ['Ctrl + N', 'Новая сессия'], ['Ctrl + F', 'Поиск по истории'], ['Ctrl + L', 'Поле вопроса'],
+    ['Ctrl + B', 'Проверка списка'], ['Ctrl + 1 / 2', 'Режим «Проверка» / «Объяснение»'],
+    ['Ctrl + Shift + C', 'Скопировать последний ответ'], ['Ctrl + E', 'Сохранить сессию'],
+    ['Alt + ↑ / ↓', 'Предыдущая / следующая сессия'], ['Ctrl + Shift + D', 'Сменить тему'],
+    ['Ctrl + + / − / 0', 'Размер интерфейса'], ['Ctrl + ,', 'Настройки'], ['Esc', 'Закрыть панель'],
+  ];
+  function fillHotkeys() {
+    const dl = $('#hotkeys');
+    if (dl.childElementCount) return;
+    HOTKEYS.forEach(([k, label]) => {
+      const dt = el('dt'); const kb = el('kbd'); kb.textContent = k; dt.append(kb);
+      const dd = el('dd'); dd.textContent = label;
+      dl.append(dt, dd);
+    });
+  }
+  function stepSession(delta) {
+    if (S.picker || !S.sessions.length) return;
+    const i = S.sessions.findIndex((x) => x.id === S.activeId);
+    const next = S.sessions[(i + delta + S.sessions.length) % S.sessions.length];
+    if (next) selectSession(next.id);
+  }
+  function copyLastAnswer() {
+    const nodes = [...document.querySelectorAll('#thread .msg.a')].filter((n) => typeof n._copy === 'function');
+    const last = nodes[nodes.length - 1];
+    if (!last) return toast('Пока нечего копировать.');
+    copyText(last._copy()).then((ok) => toast(ok ? 'Последний ответ скопирован' : 'Не удалось скопировать'));
+  }
+  function onHotkey(e) {
+    if (!(e.ctrlKey || e.metaKey) && !(e.altKey && (e.code === 'ArrowUp' || e.code === 'ArrowDown'))) return;
+    if (S.picker) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const done = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
+    if (e.altKey && !mod) { return done(() => stepSession(e.code === 'ArrowUp' ? -1 : 1)); }
+    switch (e.code) {
+      case 'KeyN': if (!e.shiftKey) return done(newSession); break;
+      case 'KeyF': if (!e.shiftKey) return done(() => openSide('search')); break;
+      case 'KeyE': if (!e.shiftKey) return done(() => openSide('export')); break;
+      case 'KeyL': if (!e.shiftKey) return done(() => { closeSide(); if (!activeRun()) qInput.focus(); }); break;
+      case 'KeyB': if (!e.shiftKey) return done(() => (S.batchOpen ? closeBatch() : openBatch())); break;
+      case 'KeyC': if (e.shiftKey) return done(copyLastAnswer); break;
+      case 'KeyD': if (e.shiftKey) return done(toggleTheme); break;
+      case 'Digit1': case 'Numpad1': return done(() => setMode('check'));
+      case 'Digit2': case 'Numpad2': return done(() => setMode('explain'));
+      case 'Comma': return done(openSettings);
+      case 'Equal': case 'NumpadAdd': return done(() => nudgeScale(0.05));
+      case 'Minus': case 'NumpadSubtract': return done(() => nudgeScale(-0.05));
+      case 'Digit0': case 'Numpad0': return done(() => nudgeScale(0, true));
+      default: break;
+    }
+  }
+  let updateInfo = null;
+  async function checkUpdate() {
+    const btn = $('#update-check');
+    const box = $('#update-box');
+    const text = $('#update-text');
+    const install = $('#update-install');
+    btn.disabled = true;
+    install.hidden = true;
+    box.hidden = false;
+    text.textContent = 'Проверяю…';
+    const r = await call('check_update');
+    btn.disabled = false;
+    if (!r.ok) { text.textContent = r.error; return; }
+    updateInfo = r.data;
+    if (r.data.available) {
+      text.textContent = `Доступна версия ${r.data.latest} (у вас ${r.data.current}).` + (r.data.notes ? '\n' + r.data.notes : '');
+      text.style.whiteSpace = 'pre-wrap';
+      install.hidden = false;
+      install.textContent = S.features.windows && r.data.asset_url ? 'Скачать и установить' : 'Открыть страницу загрузки';
+    } else {
+      text.textContent = `У вас последняя версия (${r.data.current}).`;
+    }
+  }
+  async function installUpdate() {
+    const install = $('#update-install');
+    install.disabled = true;
+    $('#update-text').textContent = 'Скачиваю обновление…';
+    const r = await call('install_update');
+    install.disabled = false;
+    if (!r.ok) { $('#update-text').textContent = r.error; return; }
+    $('#update-text').textContent = r.data.started
+      ? 'Запускаю установщик. NutriChek закроется и откроется уже новой версией. Ваши документы и история сохранятся.'
+      : 'Страница загрузки открыта в браузере.';
+  }
+
+  /* ----------------------------------------------------------- settings */
+  const settingsPanel = $('#settings');
+  function fillSettings() {
+    const s = S.settings;
+    $('#model-id').value = s.model_id;
+    $('#base-url').value = s.base_url;
+    $('#explain-toggle').checked = s.explain !== false;
+    $('#memory-select').value = String(s.memory_turns === undefined ? 3 : s.memory_turns);
+    if ($('#memory-select').value !== String(s.memory_turns)) $('#memory-select').value = '3';
+    $('#model-hint').textContent = 'ID из каталога сервиса, обычно вида vendor/model. В интерфейсе: ' + s.model_label;
+    $('#key-mask').textContent = s.key_mask;
+    $('#key-input').value = '';
+    $('#key-block').dataset.mode = s.has_key ? 'view' : 'edit';
+    $('#scale-input').value = String(Math.round((s.scale || 1) * 100));
+    $('#scale-value').textContent = Math.round((s.scale || 1) * 100) + '%';
+    $('#key-safe').textContent = s.key_protected
+      ? 'Ключ API хранится в зашифрованном виде (защита Windows) и работает только под вашей учётной записью.'
+      : 'Ключ API хранится в файле настроек на этом компьютере.';
+    $('#version-line').textContent = 'Версия ' + S.version;
+    fillHotkeys();
+    setResult('');
+  }
+  function setResult(text, kind) {
+    const r = $('#test-result');
+    r.classList.remove('show');
+    if (!text) return;
+    setTimeout(() => {
+      r.textContent = text;
+      r.className = 'result ' + (kind || '') + ' show';
+    }, 120);
+  }
+  function openSettings() {
+    if (sideOpen()) closeSide();
+    fillSettings();
+    const gear = $('#gear');
+    gear.classList.remove('spin-once');
+    void gear.offsetWidth;
+    gear.classList.add('spin-once');
+    gear.querySelector('svg').addEventListener('animationend', () => gear.classList.remove('spin-once'), { once: true });
+    $('#scrim').classList.add('on');
+    settingsPanel.classList.add('open');
+    settingsPanel.setAttribute('aria-hidden', 'false');
+    setTimeout(() => (S.settings.has_key ? $('#model-id') : $('#key-input')).focus(), 350);
+  }
+  function closeSettings() {
+    $('#scrim').classList.remove('on');
+    settingsPanel.classList.remove('open');
+    settingsPanel.setAttribute('aria-hidden', 'true');
+  }
+  function formValues() {
+    const v = {
+      model_id: $('#model-id').value.trim(),
+      base_url: $('#base-url').value.trim(),
+      explain: $('#explain-toggle').checked,
+      memory_turns: +$('#memory-select').value,
+    };
+    const key = $('#key-input').value.trim();
+    if (key) v.api_key = key;
+    return v;
+  }
+  async function testConnection() {
+    const btn = $('#test-conn');
+    btn.disabled = true;
+    setResult('');
+    const res = await call('test_connection', formValues());
+    btn.disabled = false;
+    setResult(res.ok ? res.data : res.error, res.ok ? 'ok' : 'bad');
+  }
+  async function saveSettings() {
+    const btn = $('#save-settings');
+    btn.disabled = true;
+    const res = await call('save_settings', formValues());
+    btn.disabled = false;
+    if (!res.ok) return setResult(res.error, 'bad');
+    S.settings = res.data;
+    $('#model-label').textContent = res.data.model_label;
+    fillSettings();
+    setResult('Настройки сохранены.', 'ok');
+  }
+
+  /* --------------------------------------------------------------- init */
+  window.NutriChek = {
+    onEvent(e) {
+      if (!e) return;
+      if (e.event === 'scan') onScan(e);
+      else if (e.event === 'update_progress') $('#update-text').textContent = `Скачиваю обновление… ${Math.round((e.value || 0) * 100)}%`;
+    },
+  };
+
+  function bindStatic() {
+    $('#theme-toggle').addEventListener('click', toggleTheme);
+    document.addEventListener('keydown', onHotkey, true);
+    $('#btn-search').addEventListener('click', () => openSide('search'));
+    $('#btn-marks').addEventListener('click', () => openSide('marks'));
+    $('#btn-stats').addEventListener('click', () => openSide('stats'));
+    $('#btn-export').addEventListener('click', () => openSide('export'));
+    $('#side-close').addEventListener('click', closeSide);
+    $('#viewer-close').addEventListener('click', closeViewer);
+    $('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closeViewer(); });
+    $('#scale-input').addEventListener('input', (e) => applyScale(e.target.value / 100));
+    $('#scale-input').addEventListener('change', (e) => call('set_scale', e.target.value / 100));
+    $('#update-check').addEventListener('click', checkUpdate);
+    $('#update-install').addEventListener('click', installUpdate);
+    $('#batch-file').addEventListener('click', async () => {
+      const r = await call('pick_claims_file');
+      if (!r.ok) return showToastError(r.error);
+      if (r.data.cancelled) return;
+      const area = $('#batch-text');
+      area.value = area.value.trim() ? area.value.replace(/\s+$/, '') + '\n' + r.data.text : r.data.text;
+      updateBatchCount();
+      toast(`Загружено из файла: ${r.data.count} ${plural(r.data.count, ['утверждение', 'утверждения', 'утверждений'])}`);
+    });
+    $('#new-session').addEventListener('click', newSession);
+    $('#gear').addEventListener('click', openSettings);
+    $('#settings-close').addEventListener('click', closeSettings);
+    $('#scrim').addEventListener('click', () => { closeSettings(); closeSide(); });
+    $('#key-replace').addEventListener('click', () => {
+      $('#key-block').dataset.mode = 'edit';
+      setTimeout(() => $('#key-input').focus(), 250);
+    });
+    $('#test-conn').addEventListener('click', testConnection);
+    $('#save-settings').addEventListener('click', saveSettings);
+
+    $('#think-toggle').addEventListener('click', toggleThink);
+    document.querySelectorAll('#modes .mode').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
+    bindKb();
+    qInput.addEventListener('input', saveDraft);
+    $('#batch-toggle').addEventListener('click', openBatch);
+    $('#batch-close').addEventListener('click', closeBatch);
+    $('#batch-run').addEventListener('click', runBatch);
+    $('#batch-stop').addEventListener('click', stopBatch);
+    $('#batch-text').addEventListener('input', updateBatchCount);
+    $('#batch-text').addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); runBatch(); }
+    });
+
+    $('#composer').addEventListener('submit', (e) => { e.preventDefault(); submit(); });
+    qInput.addEventListener('input', () => { autosize(); updateHasText(); });
+    qInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
+    });
+
+    const list = $('#session-list');
+    list.addEventListener('click', (e) => {
+      const li = e.target.closest('.session');
+      if (!li) return;
+      const act = e.target.closest('[data-act]');
+      if (!act) { if (!li.classList.contains('renaming')) selectSession(li.dataset.id); return; }
+      e.stopPropagation();
+      switch (act.dataset.act) {
+        case 'pin': pinSession(li); break;
+        case 'rename': startRename(li); break;
+        case 'rename-save': finishRename(li, true); break;
+        case 'delete': li.classList.add('confirming'); break;
+        case 'delete-no': li.classList.remove('confirming'); break;
+        case 'delete-yes': deleteSession(li); break;
+        default: break;
+      }
+    });
+    list.addEventListener('keydown', (e) => {
+      const input = e.target.closest('.s-rename input');
+      const li = e.target.closest('.session');
+      if (input) {
+        if (e.key === 'Enter') { e.preventDefault(); finishRename(li, true); }
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finishRename(li, false); }
+        return;
+      }
+      if (li && e.target === li && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); selectSession(li.dataset.id); }
+    });
+
+    // Global keys: picker has priority over the settings panel.
+    document.addEventListener('keydown', (e) => {
+      const P = S.picker;
+      if (P && !P.closing) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          if (P.mode === 'other') { P.mode = 'list'; P.otherField.classList.remove('open'); P.root.focus(); }
+          else cancelPicker();
+        } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (P.mode === 'other') { P.mode = 'list'; P.otherField.classList.remove('open'); P.root.focus(); }
+          movePicker(e.key === 'ArrowDown' ? 1 : -1);
+        } else if (e.key === 'Enter' && P.mode === 'list') {
+          e.preventDefault();
+          confirmPicker();
+        }
+        return;
+      }
+      if (e.key === 'Escape' && viewerOpen()) { closeViewer(); return; }
+      if (e.key === 'Escape' && sideOpen()) { closeSide(); return; }
+      if (e.key === 'Escape' && settingsPanel.classList.contains('open')) { closeSettings(); return; }
+      if (e.key === 'Escape' && kbMenu) { closeKbMenu(); return; }
+      if (e.key === 'Escape' && S.batchOpen && !activeRun()) closeBatch();
+    });
+  }
+
+  async function init() {
+    fillIcons();
+    applyScale(parseFloat(store.get('nc-scale', '1')) || 1);
+    bindScrollers();
+    bindStatic();
+    await whenReady();
+    const r = await call('bootstrap');
+    if (!r.ok) {
+      $('#thread').append(Object.assign(el('div', 'msg err', '<span data-icon="warning"></span><p></p>'), {}));
+      $('#thread .err p').textContent = r.error;
+      fillIcons();
+      return;
+    }
+    const d = r.data;
+    S.settings = d.settings;
+    S.version = d.version;
+    S.features = d.features || {};
+    applyScale(d.settings.scale || 1);
+    S.sessions = d.sessions;
+    S.documents = d.documents || [];
+    S.folders = d.folders || [];
+    applyTheme(d.settings.theme === 'dark' ? 'dark' : 'light', false);
+    $('#model-label').textContent = d.settings.model_label;
+    S.activeId = S.sessions[0].id;
+    renderKb();
+    loadLibrary();
+    renderSessions();
+    setTopbarTitle(S.sessions[0].title);
+    const msgs = await call('get_messages', S.activeId);
+    renderThread(msgs.ok ? msgs.data : []);
+    setMarksFromMessages(msgs.ok ? msgs.data : []);
+    syncDock();
+    resumeBatch(S.activeId);
+    updateHasText();
+    qInput.focus();
+  }
+
+  init();
+})();
