@@ -255,11 +255,11 @@ def answer_open(question: str, index: DocumentIndex, settings: Settings, chat: C
 
 
 def answer_chat(question: str, settings: Settings, chat: ChatFn,
-                history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                history: list[dict[str, Any]] | None = None, ask_title: bool = False) -> dict[str, Any]:
     """Free-form reply with no document: a normal assistant answer, no retrieval, no quotes."""
     messages = [
         {"role": "system", "content": prompts.chat_system_prompt()},
-        {"role": "user", "content": prompts.chat_user_message(question, history)},
+        {"role": "user", "content": prompts.chat_user_message(question, history, ask_title)},
     ]
     raw = chat(messages, max_tokens=OPEN_MAX_TOKENS)
     text = (raw or "").strip()

@@ -381,6 +381,7 @@
         function paint(pop) {
           var min = +r.min, max = +r.max, v = +vd.get.call(r);
           wrap.style.setProperty('--p', ((v - min) / (max - min) * 100).toFixed(2));
+          if (chip) chip.textContent = v + '%';
           ticks.forEach(function (t) {
             var tv = +t.dataset.v;
             t.classList.toggle('on', t.tagName === 'I' ? tv <= v : tv === v);
@@ -395,7 +396,7 @@
           get: function () { return vd.get.call(r); },
           set: function (v) { vd.set.call(r, v); paint(true); }
         });
-        r.addEventListener('input', function () { paint(true); });
+        r.addEventListener('input', function () { paint(false); });
         function down() { wrap.classList.add('drag'); }
         function up() { wrap.classList.remove('drag'); }
         r.addEventListener('pointerdown', down);

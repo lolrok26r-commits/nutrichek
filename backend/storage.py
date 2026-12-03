@@ -103,6 +103,7 @@ class Storage:
         self._lock = threading.RLock()
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
+        self._trash: dict[str, dict[str, Any]] = {}   # deleted sessions, restorable until the app closes
         with self._lock:
             self._db.executescript(SCHEMA)
             self._migrate()
@@ -196,9 +197,56 @@ class Storage:
         return self.get_session(session_id)
 
     def delete_session(self, session_id: str) -> None:
+        """Move the session to the in-memory trash (restorable until the app closes)."""
         with self._lock:
+            row = self._db.execute(_SESSION_SQL + " WHERE s.id = ?", (session_id,)).fetchone()
+            if row:
+                messages = [dict(m) for m in self._db.execute(
+                    "SELECT id, role, payload, created_at FROM messages WHERE session_id = ? ORDER BY id",
+                    (session_id,)).fetchall()]
+                marks = {m["message_id"]: dict(m) for m in self._db.execute(
+                    "SELECT mk.* FROM marks mk JOIN messages msg ON msg.id = mk.message_id WHERE msg.session_id = ?",
+                    (session_id,)).fetchall()}
+                closed = [r["folder_id"] for r in self._db.execute(
+                    "SELECT folder_id FROM session_closed WHERE session_id = ?", (session_id,)).fetchall()]
+                self._trash[session_id] = {"session": self._session_row(row), "messages": messages,
+                                           "marks": marks, "closed": closed}
             self._db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             self._db.commit()
+
+    def list_trash(self) -> list[dict[str, Any]]:
+        return [{"id": s["session"]["id"], "title": s["session"]["title"], "count": s["session"]["count"]}
+                for s in reversed(list(self._trash.values()))]
+
+    def restore_session(self, session_id: str) -> dict[str, Any] | None:
+        snap = self._trash.pop(session_id, None)
+        if not snap:
+            return None
+        s = snap["session"]
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO sessions (id, title, created_at, updated_at, document_id, pinned) VALUES (?,?,?,?,?,?)",
+                (s["id"], s["title"], s["created_at"], s["updated_at"], s["document_id"], 1 if s["pinned"] else 0),
+            )
+            idmap: dict[int, int] = {}
+            for m in snap["messages"]:
+                cur = self._db.execute(
+                    "INSERT INTO messages (session_id, role, payload, created_at) VALUES (?,?,?,?)",
+                    (s["id"], m["role"], m["payload"], m["created_at"]),
+                )
+                idmap[m["id"]] = cur.lastrowid
+            for old_id, mark in snap["marks"].items():
+                new_id = idmap.get(old_id)
+                if new_id:
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO marks (message_id, bookmarked, note, updated_at) VALUES (?,?,?,?)",
+                        (new_id, mark["bookmarked"], mark["note"], mark["updated_at"]),
+                    )
+            for fid in snap["closed"]:
+                self._db.execute("INSERT OR IGNORE INTO session_closed (session_id, folder_id) VALUES (?,?)",
+                                 (s["id"], fid))
+            self._db.commit()
+        return self.get_session(s["id"])
 
     def set_session_document(self, session_id: str, document_id: int | None) -> dict[str, Any] | None:
         with self._lock:

@@ -177,13 +177,21 @@ RULES
 1. Answer in the language of the user's question. Be concise, friendly and concrete.
 2. Never invent facts. If you are unsure, say so plainly.
 3. You may format the answer with **bold**, *italic*, "- " or "1. " lists and "## " headings. No code fences.
-4. The user may refer to earlier messages ("add them up", "and for children?"): use <history> to work out what is meant."""
+4. The user may refer to earlier messages ("add them up", "and for children?"): use <history> to work out what is meant.
+5. If the user asks to rename this conversation, put a first line exactly like [[TITLE: new short title]] (2-4 words, same language as the user) and then answer normally."""
 
 
 def chat_system_prompt() -> str:
     return _CHAT
 
 
-def chat_user_message(question: str, history: list | None = None) -> str:
+def chat_user_message(question: str, history: list | None = None, ask_title: bool = False) -> str:
+    parts = []
+    if ask_title:
+        parts.append("This is the first message of the conversation: start your reply with a line like "
+                     "[[TITLE: short 2-4 word title in the same language]] and then answer.")
     memory = history_block(history)
-    return (memory + "\n\n" if memory else "") + question.strip()
+    if memory:
+        parts.append(memory)
+    parts.append(question.strip())
+    return "\n\n".join(parts)

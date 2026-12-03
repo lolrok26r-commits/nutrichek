@@ -99,6 +99,7 @@
     drafts: {},          // sessionId -> unsent text
     unread: new Set(),   // sessions that finished something while not in view
     notices: {},         // sessionId -> error to show when the session is opened
+    trash: [],           // sessions deleted in this run, restorable until the app closes
     picker: null,
     switching: 0,
     upload: null,
@@ -209,7 +210,12 @@
       bg.classList.add('sigh');
       setTimeout(() => bg.classList.remove('sigh'), 700);
     }
+    // Repaint instantly: the per-element colour transitions are off for this moment (see .theming),
+    // otherwise switching the theme with hundreds of file rows visibly lags.
+    root.classList.add('theming');
     root.dataset.theme = theme;
+    void root.offsetWidth;
+    requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('theming')));
     try { localStorage.setItem('nc-theme', theme); } catch (e) { /* storage may be unavailable */ }
   }
   function toggleTheme() {
@@ -235,9 +241,9 @@
         <button class="icon-btn sm" type="button" data-act="rename" aria-label="Переименовать" title="Переименовать">${ICONS.pencil}</button>
         <button class="icon-btn sm" type="button" data-act="delete" aria-label="Удалить" title="Удалить">${ICONS.trash}</button>
       </div>
-      <div class="s-confirm"><span>Удалить?</span>
-        <button class="btn btn-del" type="button" data-act="delete-yes">Да</button>
-        <button class="btn btn-soft" type="button" data-act="delete-no">Нет</button></div>`;
+      <div class="s-confirm">
+        <button class="btn btn-del" type="button" data-act="delete-yes">Удалить</button></div>`;
+    li.addEventListener('mouseleave', () => li.classList.remove('confirming'));
     return li;
   }
   function updateSessionEl(li, s) {
@@ -391,6 +397,65 @@
     } else {
       renderSessions();
     }
+    refreshTrash();
+  }
+
+  /* ------------------------------------------------------- session trash */
+  function setupTrash() {
+    const brand = $('.brand');
+    if (!brand || $('#session-trash')) return;
+    const btn = el('button', 'icon-btn trash-btn', ICONS.trash);
+    btn.id = 'session-trash';
+    btn.type = 'button';
+    btn.title = 'Удалённые сессии';
+    btn.setAttribute('aria-label', 'Удалённые сессии');
+    btn.hidden = true;
+    brand.append(btn);
+    const menu = el('div', 'trash-menu');
+    menu.id = 'trash-menu';
+    menu.hidden = true;
+    document.body.append(menu);
+    btn.addEventListener('click', (e) => { e.stopPropagation(); if (menu.hidden) openTrash(); else closeTrash(); });
+    document.addEventListener('click', (e) => {
+      if (!menu.hidden && !menu.contains(e.target) && !btn.contains(e.target)) closeTrash();
+    });
+    window.addEventListener('resize', closeTrash);
+  }
+  function closeTrash() { const m = $('#trash-menu'); if (m) m.hidden = true; }
+  function openTrash() {
+    const menu = $('#trash-menu'), btn = $('#session-trash');
+    if (!menu || !btn) return;
+    menu.replaceChildren();
+    (S.trash || []).forEach((t) => {
+      const item = el('button', 'trash-item');
+      item.type = 'button';
+      item.title = 'Восстановить: ' + t.title;
+      const name = el('span', 'trash-name'); name.textContent = t.title;
+      const cnt = el('span', 'trash-count'); cnt.textContent = String(t.count);
+      item.append(name, cnt);
+      item.addEventListener('click', () => { closeTrash(); restoreSession(t.id); });
+      menu.append(item);
+    });
+    const r = btn.getBoundingClientRect();
+    menu.hidden = false;
+    menu.style.left = Math.max(8, r.left) + 'px';
+    menu.style.top = (r.bottom + 6) + 'px';
+  }
+  async function refreshTrash() {
+    const r = await call('list_trash');
+    if (!r.ok) return;
+    S.trash = r.data || [];
+    const btn = $('#session-trash');
+    if (btn) btn.hidden = S.trash.length === 0;
+    const menu = $('#trash-menu');
+    if (menu && !menu.hidden) { if (S.trash.length) openTrash(); else closeTrash(); }
+  }
+  async function restoreSession(id) {
+    const r = await call('restore_session', id);
+    if (!r.ok) return showToastError(r.error);
+    S.sessions = r.data;
+    renderSessions();
+    refreshTrash();
   }
 
   /* -------------------------------------------------------------- thread */
@@ -803,9 +868,18 @@
   function clearErrors() {
     document.querySelectorAll('#thread .msg.err').forEach((n) => softRemove(n, 'removing', 300));
   }
+  /* What is just a nudge (orange) and what really broke (red). */
+  const WARN_CODES = new Set([
+    'no_document', 'empty_document', 'empty_file', 'parse_failed', 'unsupported', 'scanned_pdf',
+    'no_open_folder', 'no_folder', 'folder_name', 'session_gone', 'batch_empty', 'batch_too_many',
+    'batch_busy', 'claims_file_unsupported', 'claims_file_empty', 'import_busy', 'describe_busy',
+    'empty_question', 'context_too_large', 'rate_limit', 'truncated', 'export_failed', 'no_pdf_font',
+  ]);
+  const severityOf = (code) => (WARN_CODES.has(code) ? 'warn' : 'error');
   function showError(res) {
     clearErrors();
-    const n = el('div', 'msg err', `<span data-icon="warning"></span><div><p></p></div>`);
+    const n = el('div', 'msg err' + (severityOf(res.code) === 'warn' ? ' warn' : ''),
+                 `<span data-icon="warning"></span><div><p></p></div>`);
     $('p', n).textContent = res.error || 'Что-то пошло не так. Попробуйте ещё раз.';
     fillIcons(n);
     if (res.code === 'no_key' || res.code === 'invalid_key' || res.code === 'bad_settings') {
@@ -816,6 +890,12 @@
     } else if (res.code === 'no_document') {
       attractDocument();
     }
+    const close = el('button', 'icon-btn sm err-close', ICONS.x);
+    close.type = 'button';
+    close.title = 'Закрыть';
+    close.setAttribute('aria-label', 'Закрыть');
+    close.addEventListener('click', () => softRemove(n, 'removing', 320));
+    n.append(close);
     appendLive(n);
   }
   function showToastError(text) { showError({ error: text }); }
@@ -1400,11 +1480,22 @@
   const hasVisibleFiles = () => S.folders.some((f) => f.visible && f.documents.length);
   const findFolder = (id) => S.folders.find((f) => f.id === id) || null;
 
-  function showBanner(text) {
+  function showBanner(text, severity = 'warn') {
     const b = $('#doc-banner');
     b.classList.remove('show');
+    b.classList.toggle('error', severity === 'error');
     void b.offsetWidth;
     $('#doc-banner-text').textContent = text;
+    const body = $('.doc-banner-body', b);
+    let x = $('.doc-banner-close', b);
+    if (!x) {
+      x = el('button', 'icon-btn sm doc-banner-close', ICONS.x);
+      x.type = 'button';
+      x.title = 'Закрыть';
+      x.setAttribute('aria-label', 'Закрыть');
+      x.addEventListener('click', hideBanner);
+      body.append(x);
+    }
     b.classList.add('show');
   }
   function hideBanner() { $('#doc-banner').classList.remove('show'); }
@@ -2810,6 +2901,10 @@
       else if (e.event === 'dl_done') { if (dlUI) dlUI.done(e); }
       else if (e.event === 'dl_logged') { if (dlUI) { dlUI.show(); dlUI.indeterminate(true); dlUI.busy(true, '…'); dlUI.status('Вход выполнен. Запускаю загрузку…'); } }
       else if (e.event === 'dl_error') { if (dlUI) { dlUI.indeterminate(false); dlUI.busy(false); } if (dlUI) dlUI.status('Ошибка: ' + (e.message || '')); }
+      else if (e.event === 'session_title') {
+        const s = S.sessions.find((x) => x.id === e.session_id);
+        if (s) { s.title = e.title; renderSessions(); if (s.id === S.activeId) setTopbarTitle(e.title); }
+      }
     },
   };
 
@@ -2962,6 +3057,8 @@
     updateHasText();
     qInput.focus();
     setupDownloads();
+    setupTrash();
+    refreshTrash();
     setTimeout(autoCheckUpdate, 1000);   // one silent check on open; a top button appears if an update is ready
   }
 

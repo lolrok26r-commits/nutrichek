@@ -276,6 +276,19 @@ class Api:
         return sessions
 
     @_safe
+    def list_trash(self) -> list[dict[str, Any]]:
+        """Sessions deleted in this run; they are gone for good once the app closes."""
+        return self._storage.list_trash()
+
+    @_safe
+    def restore_session(self, session_id: str) -> list[dict[str, Any]]:
+        self._storage.restore_session(session_id)
+        sessions = self._storage.list_sessions()
+        if not sessions:
+            sessions = [self._new_session()]
+        return sessions
+
+    @_safe
     def get_messages(self, session_id: str) -> list[dict[str, Any]]:
         return self._storage.get_messages(session_id)
 
@@ -640,8 +653,26 @@ class Api:
             raise err("session_gone")
         session = self._storage.get_session(session_id)
         if session and session["title"] == DEFAULT_TITLE and session["count"] <= 1:
+            # A quick name from the first message; the chat can refine it with the model's [[TITLE: …]].
             session = self._storage.rename_session(session_id, title_hint[:48])
         return session, message_id
+
+    @staticmethod
+    def _clean_title(raw: str) -> str:
+        title = " ".join((raw or "").split()).strip(' "\'«»“”').strip()
+        title = re.sub(r"[.!?;:,]+\s*$", "", title).strip()
+        return title[:60]
+
+    _TITLE_DIRECTIVE = re.compile(r"\[\[\s*TITLE:\s*(.+?)\]\]", re.I | re.S)
+
+    def _extract_title(self, text: str) -> tuple[str, str]:
+        """Pull a [[TITLE: ...]] directive out of a chat reply. Returns (clean text, title or '')."""
+        m = self._TITLE_DIRECTIVE.search(text or "")
+        if not m:
+            return text, ""
+        title = self._clean_title(m.group(1))
+        clean = (text[:m.start()] + text[m.end():]).strip()
+        return (clean or text), title
 
     # ----------------------------------------------------------------- Q&A
     @_safe
@@ -720,16 +751,26 @@ class Api:
         if not self._settings.api_key:
             raise err("no_key")
         history = self._history(session_id)
+        first = int(session.get("count") or 0) == 0     # ask the model to name the session on its first reply
         usage = Usage()
-        result = answer_chat(question, self._settings, self._chat(options, usage), history)
+        result = answer_chat(question, self._settings, self._chat(options, usage), history, ask_title=first)
+        text, new_title = self._extract_title(result["text"])
         answer = {
             "kind": "chat",
             "status": "answer",
-            "text": result["text"],
+            "text": text,
             "reasoning": bool((options or {}).get("reasoning")),
             "usage": usage.as_dict(),
         }
         session, message_id = self._store(session_id, {"text": question, "kind": "chat"}, answer, question)
+        if new_title:                        # the model named the chat (first message or a rename request)
+            try:
+                renamed = self._storage.rename_session(session_id, new_title)
+                if renamed:
+                    session = renamed
+                self._emit("session_title", session_id=session_id, title=new_title)
+            except Exception:
+                pass
         return {**answer, "session": session, "id": message_id}
 
     # ------------------------------------------------------- batch check
