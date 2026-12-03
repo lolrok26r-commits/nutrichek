@@ -128,10 +128,11 @@ svg { display: block; }
 }
 
 /* ---------------------------------------------------------- background */
-#bg { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none;
-  background: #F4F7F7 url("bg-light.png") center / cover no-repeat; }
-:root[data-theme="dark"] #bg { background-color: #0D1930; background-image: url("bg-dark.png"); }
-#bg.sigh { animation: sigh .6s var(--ease); }
+#bg { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none; background: #F4F7F7; }
+#bg::before, #bg::after { content: ""; position: absolute; inset: 0; background: center / cover no-repeat; }
+#bg::before { background-image: url("bg-light.png"); }
+#bg::after { background-image: url("bg-dark.png"); opacity: 0; transition: opacity .7s var(--ease); }
+:root[data-theme="dark"] #bg::after { opacity: 1; }
 /* the old blurred blobs are replaced by the leaf background images */
 .blob { display: none; }
 
@@ -464,7 +465,8 @@ svg { display: block; }
 /* -------------------------------------------------------- reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .blob, .s-glow, .cite-body::before, .gear.busy, .gear.busy svg, .composer.has-text .btn-primary,
-  .doc[data-state="empty"] .dz, .empty-state .ring circle, #bg.sigh { animation: none !important; }
+  .doc[data-state="empty"] .dz, .empty-state .ring circle { animation: none !important; }
+  #bg::after { transition-duration: .01s !important; }
   .waiting i { animation-name: dots; }   /* the waiting indicator is essential feedback */
 }
 

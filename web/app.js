@@ -208,14 +208,7 @@
   /* -------------------------------------------------------------- theme */
   function applyTheme(theme, animate) {
     const root = document.documentElement;
-    if (animate) {
-      const bg = $('#bg');
-      bg.classList.remove('sigh');
-      void bg.offsetWidth;
-      bg.classList.add('sigh');
-      setTimeout(() => bg.classList.remove('sigh'), 700);
-    }
-    root.dataset.theme = theme;              // the «:root» colour transitions animate the change
+    root.dataset.theme = theme;              // colour tokens and the background layers crossfade
     try { localStorage.setItem('nc-theme', theme); } catch (e) { /* storage may be unavailable */ }
   }
   function toggleTheme() {
