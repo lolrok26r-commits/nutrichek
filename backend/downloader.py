@@ -20,6 +20,7 @@ from typing import Callable, Iterable
 BASE = "https://my.edprodpo.ru"
 LOGIN_URL = "https://my.edprodpo.ru/"
 DEFAULT_COURSE = "https://my.edprodpo.ru/course/view/199823"
+DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "edpro")
 FILE_EXT = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".rar", ".txt", ".csv")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NutriChek-Downloader"
 

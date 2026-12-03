@@ -909,6 +909,10 @@
     if (!sid || S.runs[sid]) return;
     const text = qInput.value.trim();
     if (!text) return;
+    if (S.mode === 'chat') {
+      const url = downloadCommand(text);
+      if (url !== null) { return runDownloadCommand(text, url); }
+    }
     if (S.mode !== 'chat' && !needFiles()) return;
     clearErrors();
     launchAsk(sid, { kind: 'ask', text, mode: S.mode, reasoning: S.think, phase: 'wait' });
@@ -2580,6 +2584,33 @@
     }
 
     dlUI = { status, renderTasks, item, done, show };
+  }
+
+  /* A chat command like «зайди на edpro и скачай файлы» starts the downloader instead of the model. */
+  function downloadCommand(text) {
+    const url = (text.match(/https?:\/\/my\.edprodpo\.ru\/course\/view\/\d+/i) || [])[0];
+    if (url) return url;
+    const wants = /(зайд|скач|загруз|забер|выгруз|сохран)/i.test(text);
+    const site = /(сайт|edpro|edprodpo|edgepro|едпро|курс)/i.test(text);
+    if (wants && site) return '';
+    return null;
+  }
+  async function runDownloadCommand(text, url) {
+    qInput.value = '';
+    autosize();
+    updateHasText();
+    appendLive(questionEl(text));
+    if (dlUI) dlUI.show();
+    const r = await call('chat_download', url);
+    const msg = !r.ok ? r.error
+      : r.data.need_login
+        ? 'Нужно войти на edpro — я открыл окно входа. Войдите и нажмите «Я вошёл» в панели «Загрузки»: загрузка начнётся сама.'
+        : 'Запустил загрузку с edpro. Прогресс — в панели «Загрузки», файлы сохранятся в папку «Загрузки/edpro».';
+    const note = el('article', 'msg a explain');
+    note.innerHTML = '<div class="a-head"><span class="badge info"><span>Чат</span></span></div><div class="x-text rt"></div>';
+    richBlocks($('.x-text', note), msg);
+    appendLive(note);
+    scrollDown();
   }
 
   /* ----------------------------------------------------------- settings */

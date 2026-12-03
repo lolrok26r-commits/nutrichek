@@ -119,6 +119,7 @@ class Api:
         self._dl_cookies: list[dict] = []
         self._dl_tasks: list[Any] = []
         self._dl_job: dict[str, Any] | None = None
+        self._pending_download: str | None = None
 
     # ------------------------------------------------------------ plumbing
     def attach_window(self, window: Any) -> None:
@@ -964,7 +965,43 @@ class Api:
             win.hide()
         except Exception:
             pass
+        pending = self._pending_download
+        if pending:
+            self._pending_download = None
+            self._start_course_download(pending)
         return {"cookies": len(self._dl_cookies)}
+
+    @_safe
+    def chat_download(self, course_url: str = "") -> dict[str, Any]:
+        """Start downloading a course right away (used by the chat command)."""
+        url = (course_url or "").strip() or downloader.DEFAULT_COURSE
+        if not url.lower().startswith("http"):
+            url = downloader.BASE + ("/" + url.lstrip("/") if url else "")
+        if not self._dl_cookies:
+            self._pending_download = url
+            self.open_login()
+            return {"need_login": True}
+        self._start_course_download(url)
+        return {"started": True}
+
+    def _start_course_download(self, url: str) -> None:
+        job = {"stop": threading.Event()}
+        self._dl_job = job
+        threading.Thread(target=self._dl_course_worker, args=(url, job), daemon=True).start()
+
+    def _dl_course_worker(self, url: str, job: dict[str, Any]) -> None:
+        try:
+            opener = downloader.make_opener(self._dl_cookies)
+            tasks = downloader.collect_course(
+                opener, url,
+                lambda i, n, title: self._emit("dl_scan", done=i, total=n, lesson=title),
+            )
+            self._dl_tasks = tasks
+            self._emit("dl_tasks", tasks=[self._dl_task(t) for t in tasks])
+        except Exception as exc:
+            self._emit("dl_error", message=str(exc))
+            return
+        self._dl_download_worker(downloader.DEFAULT_DIR, job)
 
     @_safe
     def dl_scan(self, course_url: str) -> dict[str, Any]:
