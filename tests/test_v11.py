@@ -337,7 +337,10 @@ class UpdaterTests(unittest.TestCase):
         info = updater.check("1.1.0", lambda url: self.RELEASE)
         self.assertTrue(info["available"])
         self.assertEqual(info["latest"], "1.2.0")
-        self.assertTrue(info["asset_url"].endswith("NutriChek-Setup.exe"))
+        # the app replaces its own exe, so the plain build is preferred over the installer
+        self.assertTrue(info["asset_url"].endswith("NutriChek.exe"))
+        self.assertFalse(info["asset_url"].endswith("NutriChek-Setup.exe"))
+        self.assertTrue(info["setup_url"].endswith("NutriChek-Setup.exe"))
 
     def test_up_to_date_and_untrusted_links(self):
         self.assertFalse(updater.check("1.2.0", lambda url: self.RELEASE)["available"])

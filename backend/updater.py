@@ -1,6 +1,8 @@
 """Update check against GitHub Releases (manual: the user presses a button).
 
-A release is published by pushing a tag like v1.2.0: the workflow attaches NutriChek-Setup.exe to it.
+A release is published by pushing a tag like v1.2.0: the workflow attaches NutriChek.exe (the plain
+build) and NutriChek-Setup.exe to it. The app downloads the plain build and replaces its own file,
+like a normal self-update, instead of running a second installer.
 """
 from __future__ import annotations
 
@@ -8,6 +10,8 @@ import json
 import os
 import re
 import ssl
+import subprocess
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -60,9 +64,19 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
     except Exception:
         raise err("update_failed")
     tag = str(data.get("tag_name") or "")
-    asset = next((a for a in data.get("assets") or []
-                  if str(a.get("name", "")).lower().endswith(".exe") and "setup" in str(a.get("name", "")).lower()), None)
-    asset_url = asset.get("browser_download_url") if asset else None
+    assets = data.get("assets") or []
+
+    def pick(pred: Callable[[str], bool]) -> str | None:
+        for a in assets:
+            url = a.get("browser_download_url")
+            if url and pred(str(a.get("name", "")).lower()):
+                return str(url)
+        return None
+
+    # Prefer the plain single-file build: the app replaces its own exe instead of running a new installer.
+    exe_url = pick(lambda n: n == "nutrichek.exe") or pick(lambda n: n.endswith(".exe") and "setup" not in n)
+    setup_url = pick(lambda n: n.endswith(".exe") and "setup" in n)
+    asset_url = exe_url or setup_url
     page = data.get("html_url")
     return {
         "current": current,
@@ -70,16 +84,18 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
         "available": parse_version(tag) > parse_version(current),
         "page": page if page and _host_ok(page) else None,
         "asset_url": asset_url if asset_url and _host_ok(asset_url) else None,
+        "setup_url": setup_url if setup_url and _host_ok(setup_url) else None,
         "notes": str(data.get("body") or "")[:1500],
     }
 
 
 def download(url: str, progress: Callable[[float], None] | None = None) -> str:
-    """Download the installer into a temp folder and return its path."""
+    """Download the new build into a temp folder and return its path."""
     if not _host_ok(url):
         raise err("update_failed")
     folder = tempfile.mkdtemp(prefix="nutrichek-update-")
-    path = os.path.join(folder, "NutriChek-Setup.exe")
+    name = os.path.basename(urlparse(url).path) or "NutriChek.exe"
+    path = os.path.join(folder, name)
     req = urllib.request.Request(url, headers={"User-Agent": "NutriChek"})
     try:
         with urllib.request.urlopen(req, timeout=60, context=_ssl_context()) as resp, open(path, "wb") as out:
@@ -96,3 +112,39 @@ def download(url: str, progress: Callable[[float], None] | None = None) -> str:
     except Exception:
         raise err("update_failed")
     return path
+
+
+def self_replace(new_exe: str, target: str) -> None:
+    """Replace the running app's own file with the freshly downloaded one and restart it (Windows).
+
+    A detached cmd helper waits until this process exits (the running exe stays locked until then),
+    moves the new file over the old one and starts it again. If the move never succeeds (a read-only
+    folder, for example) it just launches the new file from the temp folder, so the app still updates.
+    """
+    folder = os.path.dirname(new_exe)
+    script = os.path.join(folder, "nutrichek-update.cmd")
+    body = (
+        "@echo off\r\n"
+        "setlocal\r\n"
+        f'set NEW="{new_exe}"\r\n'
+        f'set TARGET="{target}"\r\n'
+        "set /a tries=0\r\n"
+        ":retry\r\n"
+        "move /Y %NEW% %TARGET% >nul 2>&1\r\n"
+        "if not errorlevel 1 goto ok\r\n"
+        "set /a tries+=1\r\n"
+        "if %tries% gtr 150 goto giveup\r\n"
+        "ping -n 2 127.0.0.1 >nul\r\n"
+        "goto retry\r\n"
+        ":ok\r\n"
+        "start \"\" %TARGET%\r\n"
+        "goto done\r\n"
+        ":giveup\r\n"
+        "start \"\" %NEW%\r\n"
+        ":done\r\n"
+        "del \"%~f0\"\r\n"
+    )
+    with open(script, "w", encoding="utf-8", newline="") as f:
+        f.write(body)
+    flags = 0x00000008 | 0x08000000 if sys.platform == "win32" else 0   # DETACHED_PROCESS | CREATE_NO_WINDOW
+    subprocess.Popen(["cmd", "/c", script], creationflags=flags, close_fds=True)

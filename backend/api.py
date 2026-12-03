@@ -878,15 +878,15 @@ class Api:
 
     @_safe
     def install_update(self) -> dict[str, Any]:
-        """Download the new installer and start it (Windows); elsewhere open the release page."""
+        """Download the new build and replace this app's own file, then restart it (Windows)."""
         info = updater.check()
         if not info["available"]:
             return {"started": False, **info}
-        if sys.platform == "win32" and info["asset_url"]:
+        if sys.platform == "win32" and info["asset_url"] and getattr(sys, "frozen", False):
             path = updater.download(info["asset_url"], lambda v: self._emit("update_progress", value=round(v, 3)))
-            self._log.info("Starting the installer %s", path)
-            os.startfile(path)  # type: ignore[attr-defined]
-            if self._window is not None:        # let the installer replace the running app
+            self._log.info("Replacing the app with %s", path)
+            updater.self_replace(path, sys.executable)
+            if self._window is not None:        # exit so the helper can overwrite the running exe
                 threading.Timer(1.5, self._window.destroy).start()
             return {"started": True, **info}
         if info["page"]:

@@ -396,16 +396,16 @@
     return `<svg class="ring" viewBox="0 0 74 74" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
       <circle cx="37" cy="37" r="12"/><circle cx="37" cy="37" r="22"/><circle cx="37" cy="37" r="33"/></svg>`;
   }
+  function emptyText() {
+    if (hasVisibleFiles()) return 'Задайте вопрос или напишите свою догадку — ответ будет строго по файлам в открытых папках.';
+    return S.folders.length
+      ? 'Откройте глаз у нужной папки слева, чтобы я мог искать в её файлах.'
+      : 'Сначала создайте папку слева и добавьте в неё файлы. Затем задайте вопрос.';
+  }
   function emptyState() {
-    const hasDoc = hasVisibleFiles();
     const box = el('div', 'empty-state');
-    box.innerHTML = `${ringSvg()}<h3>Что проверим сегодня?</h3><p>${
-      hasDoc
-        ? 'Задайте вопрос или напишите свою догадку — ответ будет строго по файлам в открытых папках.'
-        : S.folders.length
-          ? 'Откройте глаз у нужной папки слева, чтобы я мог искать в её файлах.'
-          : 'Сначала создайте папку слева и добавьте в неё файлы. Затем задайте вопрос.'
-    }</p>`;
+    box.innerHTML = `${ringSvg()}<h3>Что проверим сегодня?</h3><p></p>`;
+    $('p', box).textContent = emptyText();
     return box;
   }
   function questionEl(text) {
@@ -1447,7 +1447,7 @@
     kbList.append(keep);
     paintMarks();
     const empty = $('#thread .empty-state');
-    if (empty) empty.replaceWith(emptyState());
+    if (empty) $('p', empty).textContent = emptyText();   // refresh the wording in place, without replaying the entrance animation
   }
 
   /* marks ✓ ~ ✗ next to the files that the last answer looked at */
@@ -2338,7 +2338,7 @@
       text.textContent = `Доступна версия ${r.data.latest} (у вас ${r.data.current}).` + (r.data.notes ? '\n' + r.data.notes : '');
       text.style.whiteSpace = 'pre-wrap';
       install.hidden = false;
-      install.textContent = S.features.windows && r.data.asset_url ? 'Скачать и установить' : 'Открыть страницу загрузки';
+      install.textContent = S.features.windows && r.data.asset_url ? 'Обновить приложение' : 'Открыть страницу загрузки';
     } else {
       text.textContent = `У вас последняя версия (${r.data.current}).`;
     }
@@ -2351,7 +2351,7 @@
     install.disabled = false;
     if (!r.ok) { $('#update-text').textContent = r.error; return; }
     $('#update-text').textContent = r.data.started
-      ? 'Запускаю установщик. NutriChek закроется и откроется уже новой версией. Ваши документы и история сохранятся.'
+      ? 'Обновляю. NutriChek закроется, заменит свои файлы и откроется уже новой версией. Ваши документы и история сохранятся.'
       : 'Страница загрузки открыта в браузере.';
   }
 
