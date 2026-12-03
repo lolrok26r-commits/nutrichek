@@ -2278,7 +2278,7 @@
   ];
   function fillHotkeys() {
     const dl = $('#hotkeys');
-    if (dl.childElementCount) return;
+    if (!dl || dl.childElementCount) return;
     HOTKEYS.forEach(([k, label]) => {
       const dt = el('dt'); const kb = el('kbd'); kb.textContent = k; dt.append(kb);
       const dd = el('dd'); dd.textContent = label;
@@ -2506,10 +2506,15 @@
     $('#side-close').addEventListener('click', closeSide);
     $('#viewer-close').addEventListener('click', closeViewer);
     $('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closeViewer(); });
-    $('#scale-input').addEventListener('input', (e) => applyScale(e.target.value / 100));
-    $('#scale-input').addEventListener('change', (e) => call('set_scale', e.target.value / 100));
-    $('#update-check').addEventListener('click', checkUpdate);
-    $('#update-install').addEventListener('click', installUpdate);
+    // The interface size is applied only after the handle is released, not while dragging.
+    $('#scale-input').addEventListener('change', (e) => {
+      applyScale(e.target.value / 100);
+      call('set_scale', e.target.value / 100);
+    });
+    const updCheck = $('#update-check');
+    if (updCheck) updCheck.addEventListener('click', checkUpdate);
+    const updInstall = $('#update-install');
+    if (updInstall) updInstall.addEventListener('click', installUpdate);
     $('#batch-file').addEventListener('click', async () => {
       const r = await call('pick_claims_file');
       if (!r.ok) return showToastError(r.error);
