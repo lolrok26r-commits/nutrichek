@@ -2823,8 +2823,11 @@
     style.textContent = `
       #dl-btn.on { color: var(--accent); }
       #dl-panel { position: fixed; z-index: 60; top: 0; right: 0; height: 100vh; width: 460px; max-width: 94vw;
-        display: none; flex-direction: column; background: var(--bg); border-left: 1px solid var(--border);
-        box-shadow: -24px 0 70px -34px var(--shadow); }
+        display: none; flex-direction: column; background: #143a25 url("bg-downloads.png") center / cover no-repeat;
+        border-left: 1px solid rgba(255,255,255,.18); box-shadow: -24px 0 70px -34px rgba(0,0,0,.6);
+        --text: #EAF5EC; --text-2: #A9C8B5; --border: rgba(255,255,255,.16);
+        --surface: rgba(255,255,255,.08); --surface-2: rgba(255,255,255,.14);
+        --accent: #9BE3AE; --glow: rgba(155,227,174,.28); --on-accent: #0F2E1B; }
       #dl-panel.open { display: flex; }
       .dl-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--border); }
       .dl-head h2 { font-size: 18px; }

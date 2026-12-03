@@ -8,8 +8,8 @@
 @property --text      { syntax: '<color>'; inherits: true; initial-value: #1E293B; }
 @property --text-2    { syntax: '<color>'; inherits: true; initial-value: #64748B; }
 @property --border    { syntax: '<color>'; inherits: true; initial-value: #E2E8F0; }
-@property --accent    { syntax: '<color>'; inherits: true; initial-value: #4D6BFE; }
-@property --glow      { syntax: '<color>'; inherits: true; initial-value: rgba(77,107,254,.15); }
+@property --accent    { syntax: '<color>'; inherits: true; initial-value: #39803D; }
+@property --glow      { syntax: '<color>'; inherits: true; initial-value: rgba(57,128,61,.15); }
 @property --yes       { syntax: '<color>'; inherits: true; initial-value: #10B981; }
 @property --no        { syntax: '<color>'; inherits: true; initial-value: #EF4444; }
 @property --gold      { syntax: '<color>'; inherits: true; initial-value: #C9A961; }
@@ -29,7 +29,7 @@
 :root {
   --ease: cubic-bezier(0.4, 0, 0.2, 1);
   --bg: #FFFFFF; --text: #1E293B; --text-2: #64748B; --border: #E2E8F0;
-  --accent: #4D6BFE; --glow: rgba(77,107,254,.15);
+  --accent: #39803D; --glow: rgba(57,128,61,.15);
   --yes: #10B981; --no: #EF4444; --gold: #C9A961;
   --on-yes: #053B2B; --on-no: #FFFFFF; --on-accent: #FFFFFF;
   --blob-a: #EEF2FF; --blob-b: #F5F3FF; --blob-c: #ECFEFF; --blob-d: #EEF2FF;
@@ -129,8 +129,8 @@ svg { display: block; }
 
 /* ---------------------------------------------------------- background */
 #bg { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none;
-  background: #F3F7F8 url("bg-light.jpg") center / cover no-repeat; }
-:root[data-theme="dark"] #bg { background-color: #0F1932; background-image: url("bg-dark.jpg"); }
+  background: #F4F7F7 url("bg-light.png") center / cover no-repeat; }
+:root[data-theme="dark"] #bg { background-color: #0D1930; background-image: url("bg-dark.png"); }
 #bg.sigh { animation: sigh .6s var(--ease); }
 /* the old blurred blobs are replaced by the leaf background images */
 .blob { display: none; }
@@ -1048,3 +1048,15 @@ kbd { line-height: 1.5; }
 .wn-body { padding: 18px 22px 22px; overflow: auto; }
 @keyframes wnIn { from { opacity: 0; transform: translate(-50%, -46%) scale(.96); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
 @media (prefers-reduced-motion: reduce) { .update-screen, .whats-new { animation: none !important; opacity: 1; transform: translate(-50%, -50%); } }
+
+/* ===================================================== light theme: green accent */
+/* The light theme uses a calm green palette; the dark theme keeps its blue. */
+:root:not([data-theme="dark"]) ::selection { background: #D6ECDE; }
+:root:not([data-theme="dark"]) #new-session { background: #D6E5DC; }
+:root:not([data-theme="dark"]) #new-session:hover { background: #CFE2D6; }
+:root:not([data-theme="dark"]) .session.active { background: #D3E6D8; border-color: #C3DCCB; }
+:root:not([data-theme="dark"]) .modes-thumb { background: #CEE5D2; }
+:root:not([data-theme="dark"]) .b-quote::before,
+:root:not([data-theme="dark"]) .cite-body::before {
+  background: #E4F0EA; opacity: 1; animation: none;
+}
