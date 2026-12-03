@@ -433,12 +433,12 @@ class Api:
         if not os.path.isdir(root):
             raise err("parse_failed")
         items = self._collect_disk_items(root, folder_id)
-        if not items:
+        if not items[1]:
             raise err("parse_failed", "В этой папке нет файлов .txt, .docx или .pdf.")
-        return {"cancelled": False, "job_id": self._start_import(items, session_id)}
+        return {"cancelled": False, "folder_id": items[0], "job_id": self._start_import(items[1], session_id)}
 
-    def _collect_disk_items(self, root: str, folder_id: int | None) -> list[tuple[str, int | None]]:
-        """(path, folder id) for every document; all files go into ONE library folder."""
+    def _collect_disk_items(self, root: str, folder_id: int | None) -> tuple[int | None, list[tuple[str, int | None]]]:
+        """(base folder id, [(path, folder id)]) — all files go into ONE library folder."""
         base_name = os.path.basename(root.rstrip("\\/")) or "Папка"
         if folder_id is None:
             base_id = self._storage.create_folder(base_name)["id"]
@@ -451,8 +451,8 @@ class Api:
                 if f.lower().endswith(DOC_EXT) and not f.startswith("~$"):
                     items.append((os.path.join(base, f), base_id))
                     if len(items) >= MAX_FOLDER_FILES:
-                        return items
-        return items
+                        return base_id, items
+        return base_id, items
 
     def _start_import(self, items: list[tuple[str, int | None]], session_id: str | None) -> str:
         with self._jobs_lock:
