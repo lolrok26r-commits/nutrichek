@@ -128,18 +128,12 @@ svg { display: block; }
 }
 
 /* ---------------------------------------------------------- background */
-#bg { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none; }
+#bg { position: fixed; inset: 0; overflow: hidden; z-index: 0; pointer-events: none;
+  background: #F3F7F8 url("bg-light.jpg") center / cover no-repeat; }
+:root[data-theme="dark"] #bg { background-color: #0F1932; background-image: url("bg-dark.jpg"); }
 #bg.sigh { animation: sigh .6s var(--ease); }
-.blob {
-  position: absolute; border-radius: 50%; filter: blur(100px); will-change: transform;
-  width: 62vmax; height: 62vmax;
-}
-.b1 { left: -14vmax; top: -18vmax; background: radial-gradient(circle, var(--blob-a) 0%, transparent 68%); animation: drift1 26s ease-in-out infinite alternate; }
-.b2 { right: -18vmax; top: -6vmax;  background: radial-gradient(circle, var(--blob-b) 0%, transparent 68%); animation: drift2 29s ease-in-out infinite alternate; }
-.b3 { left: 10vmax; bottom: -30vmax; background: radial-gradient(circle, var(--blob-c) 0%, transparent 68%); animation: drift3 30s ease-in-out infinite alternate; }
-.b4 { right: -8vmax; bottom: -24vmax; width: 52vmax; height: 52vmax; background: radial-gradient(circle, var(--blob-d) 0%, transparent 68%); animation: drift4 25s ease-in-out infinite alternate; }
-:root[data-theme="dark"] .blob { filter: blur(90px); opacity: 1; }
-:root[data-theme="dark"] .b1, :root[data-theme="dark"] .b3 { background: radial-gradient(circle, color-mix(in srgb, var(--blob-a) 100%, #243055 30%) 0%, transparent 68%); }
+/* the old blurred blobs are replaced by the leaf background images */
+.blob { display: none; }
 
 /* -------------------------------------------------------------- layout */
 #app { position: relative; z-index: 1; display: grid; grid-template-columns: clamp(230px, 26vw, 308px) minmax(0, 1fr); height: 100%; }

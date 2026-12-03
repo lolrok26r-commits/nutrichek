@@ -708,6 +708,75 @@
   }
 
   const fmtNum = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+  /* ---------------------------------------------------- spend: tokens and roubles */
+  const priceNum = (k) => parseFloat(String(store.get(k, '')).replace(',', '.')) || 0;
+  const price = () => ({ inn: priceNum('nc-price-in'), out: priceNum('nc-price-out') });
+  function splitUsage(u) {
+    if (!u) return null;
+    const pick = (...k) => { for (const x of k) if (typeof u[x] === 'number') return u[x]; return null; };
+    const total = pick('total', 'total_tokens') || 0;
+    let inn = pick('prompt', 'input', 'prompt_tokens', 'input_tokens');
+    let out = pick('completion', 'output', 'completion_tokens', 'output_tokens');
+    if (inn === null && out !== null) inn = Math.max(0, total - out);
+    if (out === null && inn !== null) out = Math.max(0, total - inn);
+    return { total: total || (inn || 0) + (out || 0), inn, out };
+  }
+  const fmtRub = (v, approx) => (approx ? '≈\u00A0' : '') +
+    (v > 0 && v < 0.01 ? '<\u00A00,01' : v.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) + '\u00A0₽';
+  const rubOf = (inn, out, unsplit, p) => (inn * p.inn + out * p.out + unsplit * (p.inn + p.out) / 2) / 1e6;
+  function costOf(u) {
+    const s = splitUsage(u), p = price();
+    if (!s || !s.total || (!p.inn && !p.out)) return null;
+    return s.inn === null ? { rub: rubOf(0, 0, s.total, p), approx: true } : { rub: rubOf(s.inn, s.out, 0, p), approx: false };
+  }
+  const spendBy = {};                                   // sessionId -> tally of the answers of that session
+  const freshSpend = () => ({ ids: new Set(), total: 0, inn: 0, out: 0, unsplit: 0 });
+  function noteUsage(sid, id, u) {
+    const s = splitUsage(u);
+    if (!s || !s.total) return;
+    const t = spendBy[sid] || (spendBy[sid] = freshSpend());
+    if (id != null) { if (t.ids.has(id)) return; t.ids.add(id); }
+    t.total += s.total;
+    if (s.inn === null) t.unsplit += s.total; else { t.inn += s.inn; t.out += s.out; }
+    renderSpend();
+  }
+  function resetSpend(sid, messages) {
+    spendBy[sid] = freshSpend();
+    (messages || []).forEach((m) => { if (m && m.role === 'assistant' && m.usage) noteUsage(sid, m.id, m.usage); });
+    renderSpend();
+  }
+  let spendRaf = 0;
+  function renderSpend() {
+    let chip = $('#spend-chip');
+    if (!chip) {
+      chip = el('span', 'spend-chip empty', '<span class="sp-tok"></span><span class="sp-rub"></span>');
+      chip.id = 'spend-chip';
+      const ml = $('#model-label');
+      if (!ml) return;
+      ml.parentNode.insertBefore(chip, ml);
+    }
+    const t = spendBy[S.activeId], p = price(), hasPrice = !!(p.inn || p.out);
+    const tok = t ? t.total : 0;
+    const rub = t ? rubOf(t.inn, t.out, t.unsplit, p) : 0;
+    chip.classList.toggle('empty', !tok);
+    chip.title = t ? `В этой сессии: вход ${fmtNum(t.inn)}, выход ${fmtNum(t.out)}` + (t.unsplit ? `, без разбивки ${fmtNum(t.unsplit)}` : '') +
+      (hasPrice ? '' : '. Цены можно задать в настройках.') : '';
+    const from = chip._v || { tok: 0, rub: 0 }, t0 = performance.now();
+    chip._v = { tok, rub };
+    const tokEl = $('.sp-tok', chip), rubEl = $('.sp-rub', chip);
+    cancelAnimationFrame(spendRaf);
+    const paint = (a, b) => {
+      tokEl.textContent = `${fmtNum(Math.round(a))} ток.`;
+      rubEl.textContent = hasPrice ? ' · ' + fmtRub(b, !!(t && t.unsplit)) : '';
+    };
+    if (reduced) return paint(tok, rub);
+    (function step(now) {
+      const k = Math.min(1, (now - t0) / 700), e = 1 - Math.pow(1 - k, 3);
+      paint(from.tok + (tok - from.tok) * e, from.rub + (rub - from.rub) * e);
+      if (k < 1) spendRaf = requestAnimationFrame(step);
+    })(t0);
+  }
+
   function footEl(a, q, { rethink = false } = {}) {
     const parts = [];
     if (a.document) parts.push(a.document);
@@ -716,6 +785,8 @@
     if (u && u.total) {
       let t = `${fmtNum(u.total)} ${plural(u.total, ['токен', 'токена', 'токенов'])}`;
       if (a.reasoning && u.reasoning) t += `, из них на размышление ${fmtNum(u.reasoning)}`;
+      const c = costOf(u);
+      if (c) t += ' · ' + fmtRub(c.rub, c.approx);
       parts.push(t);
     }
     const foot = el('div', 'a-foot');
@@ -1438,6 +1509,7 @@
     const worked = d.items.some((i) => i.verdict !== 'pending' && i.verdict !== 'skipped');
     const failedText = d.error || 'Что-то пошло не так. Попробуйте ещё раз.';
     const meta = { document: d.document, document_id: d.document_id, id: d.message_id, reasoning: d.reasoning, usage: d.usage };
+    if (sid === S.activeId && d.usage) noteUsage(sid, d.message_id, d.usage);
     if (live) {
       if (d.state === 'cancelled') run.card.finish('Проверка была остановлена. Готовые результаты сохранены.', meta);
       else if (d.state === 'failed' && worked) run.card.finish(d.error, meta);
@@ -1625,131 +1697,149 @@
   }
   function setMarksFromMessages(messages) {
     scanEye.cancel();
+    resetSpend(S.activeId, messages);
     const last = [...messages].reverse().find((m) => m.role === 'assistant' && m.scan);
     S.marks = last ? marksFromScan(last.scan) : {};
     S.cited = last ? citedOf(last) : null;
     paintMarks();
   }
 
-  /* The scan: the eye of each visible folder looks at the files that slide out of it, a translucent beam
-     follows its gaze, coloured signs fly into the eye, then the files tuck back into the folder. */
+  /* The scan. Nothing in the list is scrolled or moved: the eye of a folder walks toward the folder icon,
+     takes a magnifying glass, the folder pulls its files out one by one (pdf, txt ...) and the eye examines each.
+     Marks pop up, coloured signs fly into the eye. Then the eye walks back, looking the way it is going. */
   const scanEye = (() => {
-    const node = document.createElement('div');
+    const node = document.createElement('div');       // kept so renderKb()'s «keep» still works
     node.className = 'scan-fx';
     node.setAttribute('aria-hidden', 'true');
-    node.innerHTML = '<i class="scan-beam"></i>';
-    const beam = node.firstChild;
-    let token = 0;
-    const peeked = new Set();                    // folders opened only for the scan
+    const LENS = '<svg class="lens" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">' +
+      '<circle class="lens-glass" cx="17" cy="17" r="13"/><path class="lens-shine" d="M9.5 13.5a9 9 0 0 1 6-4.6" stroke-width="1.8"/><path d="M26.5 26.5l11 11" stroke-width="3.2"/></svg>';
     const KIND = { hit: 'mkHit', weak: 'mkWeak', none: 'mkNone' };
-    function box(n) {
-      const lr = kbList.getBoundingClientRect(), r = n.getBoundingClientRect(), s = S.scale || 1;
-      return { x: (r.left - lr.left) / s, y: (r.top - lr.top) / s + kbList.scrollTop, w: r.width / s, h: r.height / s };
+    let token = 0;
+    const live = new Set();                             // {stage, eye} of folders being scanned
+    const scl = () => S.scale || 1;
+    function rel(n, head) {
+      const h = head.getBoundingClientRect(), r = n.getBoundingClientRect(), k = scl();
+      return { x: (r.left - h.left) / k, y: (r.top - h.top) / k, w: r.width / k, h: r.height / k };
     }
-    function aim(eye, row) {
-      const lr = kbList.getBoundingClientRect(), rr = row.getBoundingClientRect();
-      if (rr.top < lr.top + 4) kbList.scrollTop -= lr.top + 4 - rr.top;
-      else if (rr.bottom > lr.bottom - 4) kbList.scrollTop += rr.bottom - lr.bottom + 4;
-      const e = box(eye), r = box(row);
-      const ex = e.x + e.w / 2, ey = e.y + e.h / 2;
-      node.style.width = kbList.clientWidth + 'px';
-      node.style.height = kbList.scrollHeight + 'px';
-      beam.style.setProperty('--bx', ex + 'px');
-      beam.style.setProperty('--by', ey + 'px');
-      beam.style.clipPath = `polygon(${ex}px ${ey}px, ${r.x}px ${r.y}px, ${r.x + r.w}px ${r.y + r.h}px)`;
-      const dx = Math.max(-1, Math.min(1, (r.x + r.w / 2 - ex) / 60));
-      const dy = Math.max(-1, Math.min(1, (r.y + r.h / 2 - ey) / 40));
-      eye.style.setProperty('--lx', (dx * 2.4).toFixed(2) + 'px');
-      eye.style.setProperty('--ly', (dy * 1.8).toFixed(2) + 'px');
-      return { ex, ey };
-    }
-    function fly(kind, from, to, eye) {
-      const sx = from.x + from.w - 20, sy = from.y + from.h / 2;
-      const mk = (cls, html, color) => {
-        const g = el('span', cls, html);
-        if (color) g.style.background = color;
-        g.style.left = (sx - 10) + 'px';
-        g.style.top = (sy - 10) + 'px';
-        node.append(g);
-        return g;
-      };
-      const path = (dx, dy, lift) => [
-        { transform: 'translate(0,0) scale(.3)', opacity: 0 },
-        { transform: `translate(${lift}px,-9px) scale(1.15)`, opacity: 1, offset: 0.3 },
-        { transform: `translate(${dx}px,${dy}px) scale(.25)`, opacity: 0.15 },
-      ];
-      const dx = to.ex - sx, dy = to.ey - sy;
-      const g = mk('scan-glyph mk-' + kind, ICONS[KIND[kind]]);
-      g.animate(path(dx, dy, 0), { duration: 660, easing: 'cubic-bezier(.55,0,.25,1)' }).onfinish = () => g.remove();
-      ['var(--accent)', 'var(--gold)', 'var(--yes)'].forEach((c, i) => {
-        const d = mk('scan-dot', '', c);
-        d.animate(path(dx, dy, (i - 1) * 14), { duration: 600 + i * 70, delay: 40 + i * 60, easing: 'cubic-bezier(.55,0,.25,1)', fill: 'backwards' })
-          .onfinish = () => d.remove();
-      });
-      setTimeout(() => { eye.classList.remove('gulp'); void eye.offsetWidth; eye.classList.add('gulp'); }, 640);
+    const extOf = (name) => { const m = /\.([A-Za-z0-9]{2,5})$/.exec(name || ''); return m ? m[1].toUpperCase() : 'ФАЙЛ'; };
+
+    function resetEye(eye) {
+      eye.classList.remove('looking', 'examine', 'gulp');
+      const fb0 = eye.closest('.kb-folder'); if (fb0) fb0.classList.remove('peeking');
+      ['--dx', '--lx', '--ly'].forEach((p) => eye.style.removeProperty(p));
+      const l = eye.querySelector('.lens'); if (l) l.remove();
     }
     function cancel() {
       token++;
-      node.classList.remove('on');
-      beam.style.clipPath = '';
-      kbList.querySelectorAll('.kb-eye.looking').forEach((e) => e.classList.remove('looking'));
-      peeked.forEach((b) => b.classList.remove('open', 'peeking', 'tuck'));
-      peeked.clear();
-      kbList.querySelectorAll('.peeking, .tuck').forEach((b) => b.classList.remove('peeking', 'tuck'));
+      live.forEach((o) => { o.stage.remove(); resetEye(o.eye); });
+      live.clear();
     }
+    function fly(stage, kind, sx, sy, tx, ty, eye) {
+      const mk = (cls, html, color) => {
+        const g = el('span', cls, html);
+        if (color) g.style.background = color;
+        g.style.left = (sx - 10) + 'px'; g.style.top = (sy - 10) + 'px';
+        stage.append(g);
+        return g;
+      };
+      const path = (lift) => [
+        { transform: 'translate(0,0) scale(.3)', opacity: 0 },
+        { transform: `translate(${-lift}px,-10px) scale(1.15)`, opacity: 1, offset: 0.3 },
+        { transform: `translate(${tx - sx}px,${ty - sy}px) scale(.25)`, opacity: 0.15 },
+      ];
+      const g = mk('scan-glyph mk-' + kind, ICONS[KIND[kind]]);
+      g.animate(path(0), { duration: 600, easing: 'cubic-bezier(.55,0,.25,1)' }).onfinish = () => g.remove();
+      ['var(--accent)', 'var(--gold)', 'var(--yes)'].forEach((c, i) => {
+        const d = mk('scan-dot', '', c);
+        d.animate(path((i - 1) * 12), { duration: 560 + i * 60, delay: 40 + i * 50, easing: 'cubic-bezier(.55,0,.25,1)', fill: 'backwards' })
+          .onfinish = () => d.remove();
+      });
+      setTimeout(() => { eye.classList.remove('gulp'); void eye.offsetWidth; eye.classList.add('gulp'); }, 580);
+    }
+
+    async function scanFolder(fb, my) {
+      const head = $('.kb-fhead', fb), eye = $('.kb-eye', fb), icon = $('.kb-ficon', head);
+      const files = [...fb.querySelectorAll('.kb-file')];
+      const stage = el('div', 'scan-stage', '<i class="scan-beam"></i><div class="peek-slot"></div>');
+      head.append(stage);
+      const rec = { stage, eye };
+      live.add(rec);
+      const slot = $('.peek-slot', stage), beam = $('.scan-beam', stage);
+      const ir = rel(icon, head), er = rel(eye, head), hh = head.getBoundingClientRect().height / scl();
+      const left = ir.x + ir.w + 4;
+      const cw = Math.max(88, Math.min(172, (er.x - left - 8) * 0.62));
+      const D = Math.max(0, er.x - (left + cw + 8));    // how far the eye walks toward the folder
+      slot.style.left = left + 'px';
+      slot.style.width = cw + 'px';
+      const ex = er.x - D + er.w / 2, ey = er.y + er.h / 2;
+      beam.style.clipPath = `polygon(${ex}px ${ey}px, ${left + cw}px ${hh / 2 - 15}px, ${left + cw}px ${hh / 2 + 15}px)`;
+
+      fb.classList.add('peeking');                      // the folder opens its flap
+      eye.insertAdjacentHTML('beforeend', LENS);       // the magnifying glass
+      eye.classList.add('looking');
+      eye.style.setProperty('--lx', '-2.4px');          // looks toward the folder
+      eye.style.setProperty('--dx', (-D) + 'px');
+      await sleep(680);
+      if (my !== token) return;
+      eye.classList.add('examine');
+      beam.classList.add('on');
+
+      const step = Math.max(1, Math.ceil(files.length / 10));
+      const groups = [];
+      for (let i = 0; i < files.length; i += step) groups.push(files.slice(i, i + step));
+      const dwell = Math.min(320, Math.max(170, 2200 / Math.max(1, groups.length)));
+      for (const grp of groups) {
+        if (my !== token) return;
+        const name = $('.kb-fn', grp[0]).textContent, ext = extOf(name);
+        const card = el('div', 'peek-card', `<b class="pk-ext e-${ext.toLowerCase()}">${ext}</b><span class="pk-name"></span>`);
+        $('.pk-name', card).textContent = name;
+        slot.append(card);
+        card.animate([{ transform: 'translateX(-106%)' }, { transform: 'translateX(0)' }],
+          { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1.08)', fill: 'both' });
+        await sleep(dwell * 0.6);                        // the eye looks it over
+        if (my !== token) return;
+        let best = null;
+        grp.forEach((r) => {
+          paintRowMark(r);
+          const m = S.marks[+r.dataset.doc];
+          if (m && (!best || RANK[m] > RANK[best])) best = m;
+        });
+        if (best) {
+          card.append(markEl(best));
+          fly(stage, best, left + cw - 14, hh / 2, ex, ey, eye);
+        }
+        await sleep(dwell * 0.4);
+        if (my !== token) return;
+        card.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-106%)' }],
+          { duration: 240, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'both' });
+        await sleep(240);
+        card.remove();
+      }
+      if (my !== token) return;
+      beam.classList.remove('on');
+      eye.classList.remove('examine');
+      eye.style.setProperty('--lx', '2.6px');           // heading back: looks the way it goes
+      eye.style.setProperty('--ly', '0px');
+      const lens = eye.querySelector('.lens'); if (lens) lens.classList.add('out');
+      eye.style.setProperty('--dx', '0px');
+      await sleep(700);
+      if (my !== token) return;
+      live.delete(rec);
+      stage.remove();
+      resetEye(eye);
+      if (!fb.classList.contains('open')) paintRowMark(head);
+    }
+
     async function run() {
       cancel();
       const my = token;
       const folders = [...kbList.querySelectorAll('.kb-folder:not(.closed)')];
       if (!folders.length) return;
       if (reduced) { kbList.querySelectorAll('.kb-file').forEach(paintRowMark); paintMarks(); return; }
-      node.classList.add('on');
       for (const fb of folders) {
         if (my !== token) return;
-        const eye = $('.kb-eye', fb), head = $('.kb-fhead', fb);
-        const was = fb.classList.contains('open');
-        if (!was) { fb.classList.add('open'); peeked.add(fb); }
-        const files = [...fb.querySelectorAll('.kb-file')];
-        files.forEach((r, i) => r.style.setProperty('--i', i));
-        fb.classList.add('peeking');
-        eye.classList.add('looking');
-        await sleep(was ? 160 : 440);
-        const stride = Math.max(1, Math.ceil(files.length / 24));
-        const dwell = Math.min(240, Math.max(60, 1800 / Math.max(1, files.length / stride)));
-        for (let i = 0; i < files.length; i += stride) {
-          if (my !== token) return;
-          const grp = files.slice(i, i + stride);
-          const g = aim(eye, grp[Math.floor(grp.length / 2)]);
-          await sleep(dwell * 0.5);
-          if (my !== token) return;
-          let best = null, bestRow = null;
-          grp.forEach((r) => {
-            paintRowMark(r);
-            const m = S.marks[+r.dataset.doc];
-            if (m && (!best || RANK[m] > RANK[best])) { best = m; bestRow = r; }
-          });
-          if (best) fly(best, box(bestRow), g, eye);
-          await sleep(dwell * 0.5);
-        }
-        if (my !== token) return;
-        beam.style.clipPath = '';
-        eye.style.removeProperty('--lx');
-        eye.style.removeProperty('--ly');
-        await sleep(300);
-        if (my !== token) return;
-        eye.classList.remove('looking');
-        if (peeked.has(fb)) {                     // the files tuck back into the folder
-          fb.classList.add('tuck');
-          await sleep(360);
-          if (my !== token) return;
-          fb.classList.remove('open', 'peeking', 'tuck');
-          peeked.delete(fb);
-          paintRowMark(head);
-        } else {
-          fb.classList.remove('peeking');
-        }
+        await scanFolder(fb, my);
       }
-      node.classList.remove('on');
     }
     return { node, run, cancel };
   })();
@@ -1780,6 +1870,7 @@
     scanEye.run(scanRows());
   }
   function afterAnswer(d) {
+    if (d && d.usage) noteUsage(S.activeId, d.message_id, d.usage);
     if (!d || !d.scan) return;
     const had = S.scanShown === S.activeId;
     S.scanShown = null;
@@ -2680,6 +2771,25 @@
     `;
     document.head.appendChild(st);
   }
+  function playUpdateArrival(b) {
+    if (reduced) return;
+    const bc = document.createElement('i');
+    bc.className = 'update-beacon';
+    document.body.append(bc);
+    b.classList.add('pre');
+    requestAnimationFrame(() => {
+      const r = b.getBoundingClientRect();
+      bc.style.left = (r.left + r.width / 2) + 'px';
+      bc.style.top = (r.top + r.height / 2) + 'px';
+      bc.classList.add('blink');
+    });
+    setTimeout(() => {
+      bc.remove();
+      b.classList.remove('pre');
+      b.classList.add('fly');
+      b.addEventListener('animationend', () => b.classList.remove('fly'), { once: true });
+    }, 1300);
+  }
   function showUpdateCta(info) {
     if (!info || !info.available) return;
     if (updateCta) { updateCta.title = `Доступна версия ${info.latest}`; return; }
@@ -2696,6 +2806,7 @@
     const right = $('.topbar-right');
     if (right) right.insertBefore(b, $('#gear'));
     updateCta = b;
+    playUpdateArrival(b);
   }
   async function autoCheckUpdate() {
     const r = await call('check_update');
@@ -2893,6 +3004,8 @@
       ? 'Ключ API хранится в зашифрованном виде (защита Windows) и работает только под вашей учётной записью.'
       : 'Ключ API хранится в файле настроек на этом компьютере.';
     $('#version-line').textContent = 'Версия ' + S.version;
+    $('#price-in').value = store.get('nc-price-in', '');
+    $('#price-out').value = store.get('nc-price-out', '');
     fillHotkeys();
     setResult('');
   }
@@ -2948,6 +3061,9 @@
     const res = await call('save_settings', formValues());
     btn.disabled = false;
     if (!res.ok) return setResult(res.error, 'bad');
+    store.set('nc-price-in', $('#price-in').value.trim());
+    store.set('nc-price-out', $('#price-out').value.trim());
+    renderSpend();
     S.settings = res.data;
     $('#model-label').textContent = res.data.model_label;
     fillSettings();
