@@ -17,7 +17,7 @@ import uuid
 import webbrowser
 from typing import Any, Callable
 
-from . import __version__, describe, exporters, ocr, updater
+from . import __version__, describe, downloader, exporters, ocr, updater
 from .history import build_history
 from .ai_client import AiClient, Usage
 from .batch import MAX_CLAIMS, answer_many, items_to_csv, items_to_docx, parse_claims, summarize
@@ -115,6 +115,10 @@ class Api:
         self._index_lock = threading.Lock()
         self._jobs: dict[str, _Job] = {}
         self._jobs_lock = threading.Lock()
+        self._login_window: Any = None
+        self._dl_cookies: list[dict] = []
+        self._dl_tasks: list[Any] = []
+        self._dl_job: dict[str, Any] | None = None
 
     # ------------------------------------------------------------ plumbing
     def attach_window(self, window: Any) -> None:
@@ -892,3 +896,130 @@ class Api:
         if info["page"]:
             webbrowser.open(info["page"])
         return {"started": False, "opened_page": True, **info}
+
+    # ------------------------------------------------------------ downloads
+    def attach_login_window(self, window: Any) -> None:
+        self._login_window = window
+
+    @_safe
+    def open_login(self) -> dict[str, Any]:
+        """Open (or focus) a separate window with the course site so the user can sign in."""
+        def _open() -> None:
+            import webview
+
+            try:
+                if self._login_window is None:
+                    self._login_window = webview.create_window(
+                        "Вход на edpro", downloader.LOGIN_URL, width=1120, height=820,
+                        min_size=(800, 600), background_color="#FFFFFF", text_select=True,
+                    )
+                else:
+                    try:
+                        self._login_window.load_url(downloader.LOGIN_URL)
+                    except Exception:
+                        pass
+                    self._login_window.show()
+            except Exception as exc:
+                self._emit("dl_error", message=f"Не удалось открыть окно входа: {exc}")
+
+        threading.Thread(target=_open, daemon=True).start()
+        return {"opened": True}
+
+    @_safe
+    def login_done(self) -> dict[str, Any]:
+        """Read the session cookies from the login window and remember them."""
+        win = self._login_window
+        if win is None:
+            raise err("internal", "Сначала откройте окно входа.")
+        try:
+            cookies = win.get_cookies() or []
+        except Exception as exc:
+            raise err("internal", "Не удалось прочитать сессию. Убедитесь, что вы вошли.") from exc
+        self._dl_cookies = [dict(c) for c in cookies if isinstance(c, dict) and c.get("name")]
+        if not self._dl_cookies:
+            raise err("internal", "Сессия пуста. Войдите на сайте и нажмите «Я вошёл».")
+        try:
+            win.hide()
+        except Exception:
+            pass
+        return {"cookies": len(self._dl_cookies)}
+
+    @_safe
+    def dl_scan(self, course_url: str) -> dict[str, Any]:
+        """Walk the course and collect its files (background; progress arrives as events)."""
+        if not self._dl_cookies:
+            raise err("internal", "Сначала войдите на сайт.")
+        url = (course_url or "").strip() or downloader.DEFAULT_COURSE
+        if not url.lower().startswith("http"):
+            url = downloader.BASE + ("/" + url.lstrip("/") if url else "")
+        job = {"stop": threading.Event()}
+        self._dl_job = job
+        threading.Thread(target=self._dl_scan_worker, args=(url, job), daemon=True).start()
+        return {"started": True}
+
+    def _dl_scan_worker(self, url: str, job: dict[str, Any]) -> None:
+        try:
+            opener = downloader.make_opener(self._dl_cookies)
+            tasks = downloader.collect_course(
+                opener, url,
+                lambda i, n, title: self._emit("dl_scan", done=i, total=n, lesson=title),
+            )
+            self._dl_tasks = tasks
+            self._emit("dl_tasks", tasks=[self._dl_task(t) for t in tasks])
+        except Exception as exc:
+            self._emit("dl_error", message=str(exc))
+
+    @staticmethod
+    def _dl_task(t: Any) -> dict[str, Any]:
+        return {"url": t.url, "name": t.name, "lesson": t.lesson, "kind": t.kind, "status": t.status}
+
+    @_safe
+    def dl_start(self, dest: str) -> dict[str, Any]:
+        """Download the found files into dest (background; progress arrives as events)."""
+        if not self._dl_tasks:
+            raise err("internal", "Сначала найдите файлы кнопкой «Найти файлы».")
+        dest = (dest or "").strip()
+        if not dest:
+            raise err("internal", "Выберите папку для сохранения.")
+        job = {"stop": threading.Event()}
+        self._dl_job = job
+        threading.Thread(target=self._dl_download_worker, args=(dest, job), daemon=True).start()
+        return {"started": True}
+
+    def _dl_download_worker(self, dest: str, job: dict[str, Any]) -> None:
+        opener = downloader.make_opener(self._dl_cookies)
+        tasks = [t for t in self._dl_tasks if t.kind == "file"]
+        total = len(tasks)
+        done = 0
+        for t in tasks:
+            if job["stop"].is_set():
+                break
+            folder = os.path.join(dest, downloader.safe_name(t.lesson or "Урок", "Урок"))
+            try:
+                t.path = downloader.download(opener, t.url, folder, t.name)
+                t.status = "done"
+            except Exception as exc:
+                t.status, t.error = "error", str(exc)
+            done += 1
+            self._emit("dl_item", url=t.url, name=t.name, status=t.status, path=t.path,
+                       done=done, total=total)
+        self._emit("dl_done", done=done, total=total)
+
+    @_safe
+    def dl_cancel(self) -> dict[str, Any]:
+        if self._dl_job:
+            self._dl_job["stop"].set()
+        return {"cancelled": True}
+
+    @_safe
+    def pick_folder(self) -> dict[str, Any]:
+        """Choose the folder to save downloads into."""
+        if self._window is None:
+            raise err("internal")
+        import webview
+
+        dialog_type = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
+        chosen = self._window.create_file_dialog(dialog_type)
+        if not chosen:
+            return {"cancelled": True}
+        return {"cancelled": False, "path": str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)}

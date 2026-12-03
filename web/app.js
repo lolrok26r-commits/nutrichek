@@ -2417,6 +2417,146 @@
     if (r.data.available) showUpdateCta(r.data);
   }
 
+  /* ------------------------------------------------- downloads (edpro) */
+  let dlUI = null;
+  function setupDownloads() {
+    if ($('#dl-panel')) return;
+    const style = document.createElement('style');
+    style.textContent = `
+      #dl-btn.on { color: var(--accent); }
+      #dl-panel { position: fixed; z-index: 60; top: 0; right: 0; height: 100vh; width: 460px; max-width: 94vw;
+        display: none; flex-direction: column; background: var(--bg); border-left: 1px solid var(--border);
+        box-shadow: -24px 0 70px -34px var(--shadow); }
+      #dl-panel.open { display: flex; }
+      .dl-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--border); }
+      .dl-head h2 { font-size: 18px; }
+      .dl-body { padding: 16px 20px 24px; overflow: auto; flex: 1; }
+      .dl-row { display: flex; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; align-items: center; }
+      .dl-row .field { flex: 1; min-width: 0; }
+      .dl-status { font-size: 13px; color: var(--text-2); margin: 4px 0 10px; min-height: 18px; line-height: 1.5; }
+      .dl-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: 6px; }
+      .dl-list:empty { display: none; }
+      .dl-item { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; border-top: 1px solid var(--border); font-size: 12.5px; }
+      .dl-item:first-child { border-top: 0; }
+      .dl-item .dl-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dl-item .dl-s { flex: none; font-size: 11.5px; }
+      .dl-item.pending { color: var(--text-2); }
+      .dl-item.done { color: var(--text); }
+      .dl-item.error { color: var(--no); }
+      .dl-progress { height: 6px; border-radius: 6px; background: var(--border); overflow: hidden; margin: 4px 0 12px; }
+      .dl-progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s var(--ease); }
+    `;
+    document.head.appendChild(style);
+
+    const btn = document.createElement('button');
+    btn.id = 'dl-btn';
+    btn.className = 'icon-btn';
+    btn.type = 'button';
+    btn.title = 'Загрузки с edpro';
+    btn.setAttribute('aria-label', 'Загрузки с edpro');
+    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11m0 0l-4-4m4 4l4-4M5 19h14"/></svg>';
+    const right = $('.topbar-right');
+    if (right) right.insertBefore(btn, $('#gear'));
+
+    const panel = el('aside', 'dl-panel');
+    panel.id = 'dl-panel';
+    panel.setAttribute('aria-label', 'Загрузки с edpro');
+    panel.innerHTML = `
+      <header class="dl-head"><h2>Загрузки с edpro</h2>
+        <button id="dl-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button></header>
+      <div class="dl-body">
+        <p class="dl-status">1. Войдите на сайт — откроется отдельное окно.</p>
+        <div class="dl-row">
+          <button id="dl-login" class="btn btn-soft sm" type="button">Войти на edpro</button>
+          <button id="dl-logged" class="btn btn-primary sm" type="button">Я вошёл</button>
+        </div>
+        <p class="dl-status">2. Укажите курс и найдите файлы.</p>
+        <div class="dl-row">
+          <div class="field"><input id="dl-url" type="text" spellcheck="false" placeholder="https://my.edprodpo.ru/course/view/…"></div>
+          <button id="dl-scan" class="btn btn-soft sm" type="button">Найти файлы</button>
+        </div>
+        <p id="dl-status" class="dl-status"></p>
+        <div class="dl-progress"><i id="dl-bar"></i></div>
+        <div class="dl-row">
+          <span id="dl-folder" class="dl-status" style="flex:1;margin:0">Папка не выбрана</span>
+          <button id="dl-pick" class="btn btn-soft sm" type="button">Папка…</button>
+        </div>
+        <div class="dl-row">
+          <button id="dl-start" class="btn btn-primary sm" type="button">Скачать</button>
+          <button id="dl-stop" class="btn btn-soft sm" type="button">Стоп</button>
+        </div>
+        <div id="dl-list" class="dl-list"></div>
+      </div>`;
+    $('#stage').append(panel);
+
+    let dest = '';
+    const status = (t) => { const s = $('#dl-status'); if (s) s.textContent = t || ''; };
+    const show = () => { panel.classList.add('open'); btn.classList.add('on'); };
+    const hide = () => { panel.classList.remove('open'); btn.classList.remove('on'); };
+    btn.addEventListener('click', () => (panel.classList.contains('open') ? hide() : show()));
+    $('#dl-close').addEventListener('click', hide);
+    $('#dl-url').value = 'https://my.edprodpo.ru/course/view/199823';
+
+    $('#dl-login').addEventListener('click', async () => {
+      const r = await call('open_login');
+      status(r.ok ? 'Войдите в открывшемся окне, затем вернитесь и нажмите «Я вошёл».' : r.error);
+    });
+    $('#dl-logged').addEventListener('click', async () => {
+      const r = await call('login_done');
+      status(r.ok ? 'Сессия получена. Теперь «Найти файлы».' : r.error);
+    });
+    $('#dl-scan').addEventListener('click', async () => {
+      const r = await call('dl_scan', $('#dl-url').value);
+      if (r.ok) status('Сканирую уроки…'); else status(r.error);
+    });
+    $('#dl-pick').addEventListener('click', async () => {
+      const r = await call('pick_folder');
+      if (!r.ok) return status(r.error);
+      if (r.data.cancelled) return;
+      dest = r.data.path;
+      $('#dl-folder').textContent = dest;
+    });
+    $('#dl-start').addEventListener('click', async () => {
+      if (!dest) return status('Сначала выберите папку.');
+      const r = await call('dl_start', dest);
+      status(r.ok ? 'Скачиваю…' : r.error);
+    });
+    $('#dl-stop').addEventListener('click', () => call('dl_cancel'));
+
+    function renderTasks(list) {
+      const box = $('#dl-list');
+      box.replaceChildren();
+      list.forEach((t) => {
+        const row = el('div', 'dl-item pending');
+        row.dataset.url = t.url;
+        row.dataset.kind = t.kind;
+        row.innerHTML = '<span class="dl-n"></span><span class="dl-s"></span>';
+        $('.dl-n', row).textContent = t.name;
+        $('.dl-n', row).title = (t.lesson ? t.lesson + ' — ' : '') + t.name;
+        box.append(row);
+      });
+      const files = list.filter((t) => t.kind === 'file').length;
+      const vids = list.length - files;
+      status(`Найдено файлов: ${files}` + (vids ? `, видео: ${vids}` : '') + '. Выберите папку и нажмите «Скачать».');
+    }
+    function item(d) {
+      const row = [...$('#dl-list').children].find((r) => r.dataset.url === d.url);
+      if (!row) return;
+      row.classList.remove('pending', 'done', 'error');
+      row.classList.add(d.status === 'done' ? 'done' : d.status === 'error' ? 'error' : 'pending');
+      $('.dl-s', row).textContent = d.status === 'done' ? '✓' : d.status === 'error' ? 'ошибка' : '';
+      if (d.path) row.title = d.path;
+      $('#dl-bar').style.width = d.total ? (d.done / d.total * 100) + '%' : '0';
+      status(`Скачано ${d.done} из ${d.total}`);
+    }
+    function done(d) {
+      $('#dl-bar').style.width = '100%';
+      status(`Готово: ${d.done} из ${d.total}. Файлы сохранены в «${dest}».`);
+    }
+
+    dlUI = { status, renderTasks, item, done, show };
+  }
+
   /* ----------------------------------------------------------- settings */
   const settingsPanel = $('#settings');
   function fillSettings() {
@@ -2502,7 +2642,12 @@
     onEvent(e) {
       if (!e) return;
       if (e.event === 'scan') onScan(e);
-      else if (e.event === 'update_progress') $('#update-text').textContent = `Устанавливаю обновление… ${Math.round((e.value || 0) * 100)}%`;
+      else if (e.event === 'update_progress') { const ut = $('#update-text'); if (ut) ut.textContent = `Устанавливаю обновление… ${Math.round((e.value || 0) * 100)}%`; }
+      else if (e.event === 'dl_scan') { if (dlUI) dlUI.status(`Сканирую уроки: ${e.done} из ${e.total}` + (e.lesson ? ` — ${e.lesson}` : '')); }
+      else if (e.event === 'dl_tasks') { if (dlUI) dlUI.renderTasks(e.tasks || []); }
+      else if (e.event === 'dl_item') { if (dlUI) dlUI.item(e); }
+      else if (e.event === 'dl_done') { if (dlUI) dlUI.done(e); }
+      else if (e.event === 'dl_error') { if (dlUI) dlUI.status('Ошибка: ' + (e.message || '')); }
     },
   };
 
@@ -2653,6 +2798,7 @@
     resumeBatch(S.activeId);
     updateHasText();
     qInput.focus();
+    setupDownloads();
     setTimeout(autoCheckUpdate, 1000);   // one silent check on open; a top button appears if an update is ready
   }
 

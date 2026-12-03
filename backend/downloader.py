@@ -1,0 +1,181 @@
+"""Course-material downloader for EDPRObiz-style LMS (my.edprodpo.ru).
+
+Walks a course page, reads every lesson, collects the files linked in the lesson article and the
+embedded video players, and downloads the files. Uses only the standard library (urllib +
+http.cookiejar), so nothing heavy has to be packaged.
+
+The session comes from a logged-in webview: pywebview's get_cookies() list is loaded into the
+cookie jar with make_opener().
+"""
+from __future__ import annotations
+
+import http.cookiejar
+import os
+import re
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from typing import Callable, Iterable
+
+BASE = "https://my.edprodpo.ru"
+LOGIN_URL = "https://my.edprodpo.ru/"
+DEFAULT_COURSE = "https://my.edprodpo.ru/course/view/199823"
+FILE_EXT = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".rar", ".txt", ".csv")
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NutriChek-Downloader"
+
+_LESSON_RE = re.compile(r"/lesson/view/(\d+)")
+_HREF_RE = re.compile(r'href="([^"]+)"', re.I)
+_IFRAME_RE = re.compile(r'<iframe[^>]+src="([^"]+)"', re.I)
+_VIDEO_HINT = re.compile(r"(video|player|show\?id=)", re.I)
+_ARTICLE_RE = re.compile(r'<div class="main-article">(.*?)</div>', re.I | re.S)
+_TITLE_RE = re.compile(r"<h2[^>]*>(.*?)</h2>", re.I | re.S)
+_TAGS_RE = re.compile(r"<[^>]+>")
+
+
+@dataclass
+class Task:
+    """One file to download."""
+    url: str
+    name: str
+    lesson: str = ""          # lesson title it was found in
+    kind: str = "file"        # "file" or "video"
+    status: str = "pending"   # pending | done | error | skipped
+    error: str = ""
+    path: str = ""
+
+
+def clean(text: str) -> str:
+    return re.sub(r"\s+", " ", _TAGS_RE.sub(" ", text or "")).strip()
+
+
+def safe_name(name: str, fallback: str = "file") -> str:
+    name = urllib.parse.unquote(name or "").strip()
+    name = re.sub(r'[\\/:*?"<>|\r\n\t]+', " ", name).strip(" .")
+    return name[:150] or fallback
+
+
+def parse_lesson_ids(page: str) -> list[str]:
+    """Lesson ids from a course page, in document order, without duplicates."""
+    out: list[str] = []
+    for m in _LESSON_RE.finditer(page or ""):
+        if m.group(1) not in out:
+            out.append(m.group(1))
+    return out
+
+
+def parse_lesson_title(page: str) -> str:
+    m = _TITLE_RE.search(page or "")
+    return clean(m.group(1)) if m else ""
+
+
+def _article(page: str) -> str:
+    m = _ARTICLE_RE.search(page or "")
+    return m.group(1) if m else (page or "")
+
+
+def parse_files(page: str) -> list[str]:
+    """Absolute file URLs (pdf/docx/…) found in a lesson page, unique, in order."""
+    body = _article(page)
+    out: list[str] = []
+    for href in _HREF_RE.findall(body):
+        href = href.replace("&amp;", "&").strip()
+        path = urllib.parse.urlparse(href).path.lower()
+        if path.endswith(FILE_EXT):
+            url = urllib.parse.urljoin(BASE, href)
+            if url not in out:
+                out.append(url)
+    return out
+
+
+def parse_videos(page: str) -> list[str]:
+    """Embedded player URLs (iframe src that looks like a video widget), unique."""
+    out: list[str] = []
+    for src in _IFRAME_RE.findall(page or ""):
+        src = src.replace("&amp;", "&").strip()
+        if _VIDEO_HINT.search(src):
+            url = src if src.startswith("http") else urllib.parse.urljoin(BASE, src)
+            if url not in out:
+                out.append(url)
+    return out
+
+
+def make_opener(cookies: Iterable[dict] | None = None) -> urllib.request.OpenerDirector:
+    """An opener that keeps cookies. `cookies` is a pywebview get_cookies() list."""
+    jar = http.cookiejar.CookieJar()
+    for c in cookies or []:
+        try:
+            jar.set_cookie(http.cookiejar.Cookie(
+                version=0, name=c.get("name", ""), value=c.get("value", ""),
+                port=None, port_specified=False,
+                domain=c.get("domain", ".edprodpo.ru"), domain_specified=True, domain_initial_dot=True,
+                path=c.get("path", "/"), path_specified=True, secure=bool(c.get("secure", True)),
+                expires=None, discard=False, comment=None, comment_url=None, rest={},
+            ))
+        except Exception:
+            continue
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener.addheaders = [("User-Agent", UA), ("Accept-Language", "ru")]
+    return opener
+
+
+def fetch(opener: urllib.request.OpenerDirector, url: str) -> str:
+    with opener.open(url, timeout=30) as resp:
+        raw = resp.read()
+        enc = resp.headers.get_content_charset() or "utf-8"
+    return raw.decode(enc, errors="replace")
+
+
+def collect_course(opener: urllib.request.OpenerDirector, course_url: str,
+                   progress: Callable[[int, int, str], None] | None = None) -> list[Task]:
+    """Every file in every lesson of the course, as a list of Tasks (deduplicated by URL)."""
+    course = fetch(opener, course_url)
+    ids = parse_lesson_ids(course)
+    tasks: list[Task] = []
+    seen: set[str] = set()
+    for i, lid in enumerate(ids, 1):
+        try:
+            page = fetch(opener, f"{BASE}/lesson/view/{lid}")
+        except Exception:
+            if progress:
+                progress(i, len(ids), "")
+            continue
+        title = parse_lesson_title(page) or f"Урок {lid}"
+        for url in parse_files(page):
+            if url in seen:
+                continue
+            seen.add(url)
+            tasks.append(Task(url=url, name=safe_name(os.path.basename(urllib.parse.urlparse(url).path)),
+                              lesson=title, kind="file"))
+        for url in parse_videos(page):
+            if url in seen:
+                continue
+            seen.add(url)
+            tasks.append(Task(url=url, name=title or "video", lesson=title, kind="video"))
+        if progress:
+            progress(i, len(ids), title)
+    return tasks
+
+
+def download(opener: urllib.request.OpenerDirector, url: str, dest_dir: str,
+             name: str | None = None, progress: Callable[[float], None] | None = None) -> str:
+    """Download one file into dest_dir; returns the saved path. Skips if it already exists."""
+    name = safe_name(name or os.path.basename(urllib.parse.urlparse(url).path), "file")
+    os.makedirs(dest_dir, exist_ok=True)
+    path = os.path.join(dest_dir, name)
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        return path
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    tmp = path + ".part"
+    with opener.open(req, timeout=60) as resp, open(tmp, "wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            block = resp.read(256 * 1024)
+            if not block:
+                break
+            out.write(block)
+            done += len(block)
+            if progress and total:
+                progress(done / total)
+    os.replace(tmp, path)
+    return path
