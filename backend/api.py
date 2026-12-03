@@ -985,7 +985,7 @@ class Api:
             self._settings.update({"whats_new": {"version": info["latest"], "notes": info["notes"]}})
             updater.self_replace(path, sys.executable)
             if self._window is not None:        # exit so the helper can overwrite the running exe
-                threading.Timer(1.5, self._window.destroy).start()
+                threading.Timer(2.5, self._window.destroy).start()
             return {"started": True, **info}
         if info["page"]:
             webbrowser.open(info["page"])

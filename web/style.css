@@ -1036,9 +1036,9 @@ kbd { line-height: 1.5; }
 /* ================================================== update veil & «что нового» */
 /* While the app updates the page blurs behind a blue veil, with a bright «Загрузка» and a spinner. */
 .update-screen { position: fixed; inset: 0; z-index: 220; display: grid; place-items: center;
-  background: color-mix(in srgb, var(--accent) 34%, rgba(4, 8, 22, .58));
-  backdrop-filter: blur(18px) saturate(1.1); -webkit-backdrop-filter: blur(18px) saturate(1.1);
-  opacity: 0; animation: fadeIn .4s var(--ease) forwards; }
+  background: color-mix(in srgb, var(--accent) 22%, rgba(4, 8, 22, .38));
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  opacity: 0; animation: fadeIn .7s var(--ease) forwards; }
 .update-screen[hidden] { display: none; }
 .update-inner { display: grid; justify-items: center; gap: 20px; text-align: center; padding: 0 20px; }
 .update-spin { width: 66px; height: 66px; border-radius: 50%; border: 4px solid color-mix(in srgb, #fff 28%, transparent);
@@ -1050,8 +1050,8 @@ kbd { line-height: 1.5; }
 /* «Что нового» after an update: a soft card that can be closed. */
 .whats-new { position: fixed; z-index: 210; left: 50%; top: 50%; width: min(580px, 92vw); max-height: 82vh;
   display: flex; flex-direction: column; border-radius: 22px; border: 1px solid var(--border); background: var(--bg);
-  box-shadow: 0 34px 90px -34px var(--shadow); animation: wnIn .42s var(--ease) backwards;
-  transition: opacity .25s var(--ease), transform .25s var(--ease); }
+  box-shadow: 0 34px 90px -34px var(--shadow); animation: wnIn .6s var(--ease) backwards;
+  transition: opacity .3s var(--ease), transform .3s var(--ease); }
 .whats-new.closing { opacity: 0; transform: translate(-50%, -46%) scale(.98); }
 .wn-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; border-bottom: 1px solid var(--border); }
 .wn-head h2 { font-size: 19px; }
