@@ -274,9 +274,13 @@
     existing.forEach((li) => removeSessionEl(li));
   }
   function removeSessionEl(li) {
+    if (reduced) { li.remove(); return; }
     li.style.height = li.offsetHeight + 'px';
+    li.style.overflow = 'hidden';
     void li.offsetHeight;
-    softRemove(li, 'removing', 450);
+    li.classList.add('removing');                 // slides left
+    setTimeout(() => li.classList.add('collapsing'), 260);  // then the list closes the gap
+    setTimeout(() => li.remove(), 560);
   }
   function setTopbarTitle(text) {
     const box = $('.session-name');

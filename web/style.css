@@ -270,8 +270,19 @@ svg { display: block; }
 .s-confirm span { margin-right: auto; }
 .session.confirming .s-confirm { opacity: 1; pointer-events: auto; filter: none; }
 .s-main { transition: opacity .3s var(--ease), filter .3s var(--ease); }
-.session.confirming .s-main { opacity: 0; filter: blur(4px); pointer-events: none; }
-.session.removing { overflow: hidden; opacity: 0; filter: blur(5px); height: 0 !important; margin-bottom: 0; padding-top: 0; padding-bottom: 0; pointer-events: none; }
+.session.confirming .s-main { opacity: 1; filter: brightness(.5); pointer-events: none; }
+.session.removing {
+  transform: translateX(-115%);
+  pointer-events: none;
+  transition: transform .26s var(--ease);
+}
+.session.collapsing {
+  height: 0 !important; min-height: 0 !important;
+  margin-top: 0 !important; margin-bottom: 0 !important;
+  padding-top: 0 !important; padding-bottom: 0 !important;
+  border-width: 0 !important;
+  transition: height .28s var(--ease), margin .28s var(--ease), padding .28s var(--ease), border-width .28s var(--ease);
+}
 
 /* ----------------------------------------------------------- document */
 .doc { position: relative; min-width: 0; }
