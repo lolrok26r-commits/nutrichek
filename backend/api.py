@@ -960,7 +960,7 @@ class Api:
             cookies = win.get_cookies() or []
         except Exception as exc:
             raise err("internal", "Не удалось прочитать сессию. Убедитесь, что вы вошли.") from exc
-        self._dl_cookies = [dict(c) for c in cookies if isinstance(c, dict) and c.get("name")]
+        self._dl_cookies = list(cookies or [])
         if not self._dl_cookies:
             raise err("internal", "Сессия пуста. Войдите на сайте и нажмите «Я вошёл».")
         try:
@@ -984,7 +984,7 @@ class Api:
             cookies = win.get_cookies() or []
         except Exception:
             return False
-        got = [dict(c) for c in cookies if isinstance(c, dict) and c.get("name")]
+        got = list(cookies or [])
         if got:
             self._dl_cookies = got
         return bool(got)

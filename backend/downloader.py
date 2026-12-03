@@ -15,7 +15,8 @@ import re
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
-from typing import Callable, Iterable
+from http.cookies import SimpleCookie
+from typing import Any, Callable, Iterable
 
 BASE = "https://my.edprodpo.ru"
 LOGIN_URL = "https://my.edprodpo.ru/"
@@ -100,16 +101,48 @@ def parse_videos(page: str) -> list[str]:
     return out
 
 
-def make_opener(cookies: Iterable[dict] | None = None) -> urllib.request.OpenerDirector:
-    """An opener that keeps cookies. `cookies` is a pywebview get_cookies() list."""
-    jar = http.cookiejar.CookieJar()
+def to_cookie_dicts(cookies: Iterable[Any] | None) -> list[dict[str, Any]]:
+    """Normalise pywebview get_cookies() output into plain {name, value, domain, path, secure} dicts.
+
+    pywebview returns a list of http.cookies.SimpleCookie objects (one morsel each), but may also
+    hand back http.cookiejar.Cookie objects or dicts. All three forms are handled.
+    """
+    out: list[dict[str, Any]] = []
     for c in cookies or []:
+        if isinstance(c, SimpleCookie) or (isinstance(c, dict) and not {"name", "value"} <= set(c)):
+            for name, morsel in c.items():
+                try:
+                    out.append({
+                        "name": name,
+                        "value": morsel.value,
+                        "domain": morsel["domain"] or "",
+                        "path": morsel["path"] or "/",
+                        "secure": bool(morsel["secure"]),
+                    })
+                except Exception:
+                    continue
+        elif isinstance(c, dict):
+            if c.get("name"):
+                out.append({"name": c["name"], "value": c.get("value", ""),
+                            "domain": c.get("domain", ""), "path": c.get("path") or "/",
+                            "secure": bool(c.get("secure", False))})
+        elif isinstance(c, http.cookiejar.Cookie):
+            out.append({"name": c.name, "value": c.value, "domain": c.domain or "",
+                        "path": c.path or "/", "secure": bool(c.secure)})
+    return out
+
+
+def make_opener(cookies: Iterable[Any] | None = None) -> urllib.request.OpenerDirector:
+    """An opener that keeps cookies. Accepts pywebview get_cookies() output as is."""
+    jar = http.cookiejar.CookieJar()
+    for d in to_cookie_dicts(cookies):
         try:
+            domain = d["domain"] or ".edprodpo.ru"
             jar.set_cookie(http.cookiejar.Cookie(
-                version=0, name=c.get("name", ""), value=c.get("value", ""),
+                version=0, name=d["name"], value=d["value"],
                 port=None, port_specified=False,
-                domain=c.get("domain", ".edprodpo.ru"), domain_specified=True, domain_initial_dot=True,
-                path=c.get("path", "/"), path_specified=True, secure=bool(c.get("secure", True)),
+                domain=domain, domain_specified=True, domain_initial_dot=domain.startswith("."),
+                path=d["path"] or "/", path_specified=True, secure=bool(d["secure"]),
                 expires=None, discard=False, comment=None, comment_url=None, rest={},
             ))
         except Exception:
