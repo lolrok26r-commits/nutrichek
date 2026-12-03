@@ -1036,7 +1036,7 @@ kbd { line-height: 1.5; }
 /* ================================================== update veil & «что нового» */
 /* While the app updates the page blurs behind a blue veil, with a bright «Загрузка» and a spinner. */
 .update-screen { position: fixed; inset: 0; z-index: 220; display: grid; place-items: center;
-  background: color-mix(in srgb, var(--accent) 22%, rgba(4, 8, 22, .38));
+  background: rgba(0, 0, 0, .26);
   backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
   opacity: 0; animation: fadeIn .7s var(--ease) forwards; }
 .update-screen[hidden] { display: none; }
