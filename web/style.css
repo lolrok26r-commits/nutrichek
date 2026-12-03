@@ -722,7 +722,8 @@ kbd { font: inherit; font-size: 12px; padding: 1px 7px; border-radius: 6px; bord
 .kb-fhead .icon-btn { opacity: 0; transition: opacity .3s var(--ease), background-color .4s var(--ease), box-shadow .4s var(--ease); }
 .kb-fhead:hover .icon-btn, .kb-fhead:focus-within .icon-btn, .kb-fhead.confirming .icon-btn { opacity: 1; }
 .kb-files { display: none; padding: 0 4px 6px 24px; }
-.kb-folder.open > .kb-files { display: block; animation: appear .35s var(--ease) backwards; }
+.kb-folder.open > .kb-files { display: block; }
+.kb-folder.open.animate > .kb-files { animation: appear .35s var(--ease) backwards; }
 .kb-hint { font-size: 12.5px; color: var(--text-2); padding: 4px 8px 6px; }
 .kb-file { position: relative; display: flex; align-items: center; gap: 4px; padding: 6px 4px 6px 8px; border-radius: 10px; border: 1px solid transparent; cursor: pointer; transition: background-color .3s var(--ease), border-color .35s var(--ease), box-shadow .45s var(--ease); }
 .kb-file:hover { background: color-mix(in srgb, var(--text) 5%, transparent); }

@@ -1954,6 +1954,7 @@
       if (row) { openViewer(+row.dataset.doc, null); return; }
       if (e.target.closest('.kb-fhead')) {
         const on = !box.classList.contains('open');
+        if (on) box.classList.add('animate');   // animate only a real user expand, never a re-render
         box.classList.toggle('open', on);
         setExpanded(fid, on);
         paintMarks();
