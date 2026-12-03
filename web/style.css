@@ -1060,3 +1060,6 @@ kbd { line-height: 1.5; }
 :root:not([data-theme="dark"]) .cite-body::before {
   background: #E4F0EA; opacity: 1; animation: none;
 }
+
+/* ---- settings: the deep navy swatch #0B172A (RGB 11, 23, 42) — dark theme only ---- */
+:root[data-theme="dark"] #settings { --bg: #0B172A; }
