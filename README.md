@@ -14,43 +14,57 @@
 
 ```
 NutriChek/
-├── main.py                  # открывает окно pywebview, отдаёт Python-API в JS
-├── backend/
-│   ├── api.py               # мост в JS: все методы, которые может вызвать интерфейс
-│   ├── ai_client.py         # клиент, совместимый с OpenAI, ошибка API -> русское сообщение
-│   ├── engine.py            # поиск -> модель -> строгая проверка контракта -> одна попытка исправления
-│   ├── batch.py             # список утверждений: группировка, проверка по одному, экспорт в CSV
-│   ├── prompts.py           # все инструкции для модели (на английском)
-│   ├── documents.py         # разбор .txt/.docx/.pdf, нарезка на фрагменты, поиск BM25, проверка цитат
-│   ├── storage.py           # SQLite: сессии, сообщения, активный документ
-│   ├── settings.py          # config.json (ключ API никогда не покидает Python целиком)
-│   ├── errors.py            # короткие русские сообщения об ошибках
-│   ├── log.py               # логирование с маскировкой ключа API
-│   ├── vault.py             # ключ API, зашифрованный учётной записью Windows (DPAPI)
-│   ├── ocr.py               # сканы PDF через OCR, встроенный в Windows
-│   ├── exporters.py         # сессия/ответ -> Word и PDF
-│   ├── claims_file.py       # списки утверждений из .txt/.docx/.xlsx/.csv
-│   ├── updater.py           # проверка обновлений через GitHub Releases
-│   ├── describe.py          # короткие описания и ключевые слова файлов
-│   ├── richtext.py          # язык форматирования ответов + strip_markup
-│   ├── history.py           # память о последних обменах для уточняющих вопросов
-│   ├── themeboot.py         # пишет web/boot.js, чтобы приложение стартовало в сохранённой теме
-│   └── paths.py             # %APPDATA%/NutriChek, пути к ресурсам PyInstaller
-├── web/
-│   ├── index.html
-│   ├── style.css            # токены темы, «дышащий» фон, все анимации
-│   ├── app.js               # сессии, поток вопросов и ответов, выбор уточнения, загрузка, настройки
-│   └── fonts/fonts.css      # необязательные офлайн-шрифты
-├── tests/                   # офлайн-тесты (без сети, без pywebview)
-│   ├── test_backend.py
-│   └── test_batch.py
-├── tools/make_icon.py       # пересоздаёт assets/icon.ico
-├── assets/icon.ico
-├── NutriChek.spec           # spec-файл PyInstaller
-├── installer.iss            # скрипт Inno Setup -> NutriChek-Setup.exe
-├── requirements.txt
-├── requirements-ocr.txt     # необязательные пакеты OCR для Windows
-└── requirements-build.txt
+├── main.py                      # точка входа: окно pywebview, передача Python-API в JS
+├── backend/                     # вся логика приложения (Python)
+│   ├── __init__.py              # __version__ и имя репозитория GitHub
+│   ├── api.py                   # мост в JS: все методы, которые зовёт интерфейс (+ события в окно)
+│   ├── engine.py                # поиск -> модель -> проверка контракта -> одна попытка исправления
+│   ├── ai_client.py             # клиент, совместимый с OpenAI; ошибки API -> русские сообщения
+│   ├── prompts.py               # все инструкции для модели (на английском, меньше токенов)
+│   ├── documents.py             # разбор .txt/.docx/.pdf, нарезка на фрагменты, поиск BM25, проверка цитат
+│   ├── batch.py                 # проверка списка утверждений: группировка, по одному, CSV
+│   ├── claims_file.py           # чтение списка утверждений из .txt/.docx/.xlsx/.csv
+│   ├── describe.py              # короткие описания и ключевые слова файлов (поиск по теме)
+│   ├── downloader.py            # загрузчик материалов курсов EDPRObiz (my.edprodpo.ru)
+│   ├── storage.py               # SQLite: сессии, сообщения, папки и файлы базы знаний, мусорка
+│   ├── history.py               # память чата: последние обмены для уточняющих вопросов
+│   ├── richtext.py              # мини-язык форматирования ответов + strip_markup
+│   ├── settings.py              # config.json: ключ API, модель, базовый URL и прочее
+│   ├── vault.py                 # ключ API, зашифрованный учётной записью Windows (DPAPI)
+│   ├── errors.py                # короткие русские сообщения об ошибках
+│   ├── log.py                   # логирование с маскировкой ключа API
+│   ├── paths.py                 # %APPDATA%/NutriChek и пути к ресурсам PyInstaller
+│   ├── ocr.py                   # распознавание сканов PDF через OCR, встроенный в Windows
+│   ├── exporters.py             # экспорт сессии/ответа в Word и PDF
+│   ├── updater.py               # проверка и установка обновлений через GitHub Releases
+│   └── themeboot.py             # пишет web/boot.js, чтобы старт был сразу в сохранённой теме
+├── web/                         # интерфейс (HTML/CSS/JS, без сборки и Node.js)
+│   ├── index.html               # разметка: сайдбар, лента, панель ввода, настройки, просмотр документа
+│   ├── style.css                # токены темы, «дышащий» фон, все анимации и адаптивная вёрстка
+│   ├── app.js                   # логика интерфейса: сессии, диалог, база знаний, загрузки, настройки
+│   ├── boot.js                  # тема до первой отрисовки (генерируется themeboot.py)
+│   └── fonts/fonts.css          # необязательные офлайн-шрифты
+├── tests/                       # офлайн-тесты (без сети и без pywebview), 127 тестов
+│   ├── test_backend.py          # разбор, поиск, контракт ответа, проверка цитат
+│   ├── test_batch.py            # пакетная проверка и CSV
+│   ├── test_library.py          # база знаний: папки, глаз, отметки, поиск по файлам
+│   ├── test_v11.py              # закладки, статистика, экспорт, настройки, масштаб
+│   ├── test_v12.py              # папки, описания, фоновые сессии (версия 1.2)
+│   ├── test_v13.py              # форматированные ответы, память чата, режим «Чат»
+│   └── ocr_windows_check.py     # ручная проверка настоящего OCR на Windows
+├── tools/make_icon.py           # пересоздаёт assets/icon.ico
+├── assets/
+│   ├── icon.ico                 # иконка Windows
+│   └── icon.icns                # иконка macOS
+├── .github/workflows/
+│   ├── build-windows.yml        # сборка NutriChek.exe + NutriChek-Setup.exe и релиз
+│   └── build-mac.yml            # сборка NutriChek.dmg на macOS и релиз
+├── NutriChek.spec               # spec-файл PyInstaller (версия бандла macOS)
+├── installer.iss                # скрипт Inno Setup -> NutriChek-Setup.exe
+├── ИНСТРУКЦИЯ.txt               # инструкция для пользователя
+├── requirements.txt             # зависимости приложения
+├── requirements-ocr.txt         # необязательные пакеты OCR для Windows
+└── requirements-build.txt       # зависимости для тестов и сборки
 ```
 
 ## Установка и запуск (Windows)
