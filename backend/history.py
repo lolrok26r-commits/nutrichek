@@ -37,6 +37,8 @@ def build_history(messages: list[dict[str, Any]], turns: int) -> list[dict[str, 
         elif kind == "explain":
             answer = strip_markup(a.get("text") or "")[:ANSWER_CHARS]
             quotes = [str(c.get("quote") or "")[:QUOTE_CHARS] for c in (a.get("citations") or [])[:3] if c.get("quote")]
+        elif kind == "chat":
+            answer = strip_markup(a.get("text") or "")[:ANSWER_CHARS]
         else:
             verdict = {"yes": "YES (confirmed by the document)", "no": "NO (not in the document)"}.get(a.get("verdict"), "")
             answer = verdict + (f". {a['explanation']}" if a.get("explanation") else "")

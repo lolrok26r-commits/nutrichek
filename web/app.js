@@ -105,7 +105,7 @@
     side: null,          // open side panel: 'search' | 'marks' | 'stats' | 'export'
     features: {},
     version: '',
-    mode: store.get('nc-mode', 'check') === 'explain' ? 'explain' : 'check',
+    mode: ['check', 'explain', 'chat'].includes(store.get('nc-mode', 'check')) ? store.get('nc-mode', 'check') : 'check',
     think: store.get('nc-think', '0') === '1',
     scale: 1,
   };
@@ -703,6 +703,24 @@
     if (tools) n.append(tools);
     return n;
   }
+  function chatEl(a, delay = 350) {
+    const n = el('article', 'msg a explain');
+    const head = el('div', 'a-head');
+    head.innerHTML = '<span class="badge info"><span>Чат</span></span>';
+    n.append(head);
+    const txt = el('div', 'x-text rt');
+    richBlocks(txt, a.text);
+    n.append(txt);
+    if (a.status === 'not_found' && !a.text) {
+      n.append(el('p', 'a-note', 'Не получилось ответить. Попробуйте переформулировать.'));
+    }
+    const foot = footEl(a, null);
+    if (foot) n.append(foot);
+    if (a.id) n.dataset.mid = a.id;
+    const tools = toolsEl(a, a.question_text || null, n);
+    if (tools) n.append(tools);
+    return n;
+  }
   function answerEl(a, delay = 350, q = null) {
     const yes = a.verdict === 'yes';
     const n = el('article', 'msg a');
@@ -757,6 +775,7 @@
         ? questionEl(m.kind === 'batch' ? batchTitle(m.claims ? m.claims.length : 0) : m.text)
         : (m.kind === 'batch' ? batchCardEl(m.items, m).node
           : m.kind === 'explain' ? explainEl(m, 250 + i * 20)
+          : m.kind === 'chat' ? chatEl(m, 250 + i * 20)
           : answerEl(m, 250 + i * 20, lastQ && !lastQ.kind ? lastQ : null));
       node.style.animationDelay = Math.min(i * 35, 350) + 'ms';
       if (m.id) node.dataset.mid = m.id;
@@ -823,6 +842,7 @@
   const PLACEHOLDERS = {
     check: 'Задайте вопрос или напишите утверждение для проверки',
     explain: 'Спросите о чём угодно по документу',
+    chat: 'Задайте любой вопрос — можно без файлов',
   };
   /* One place decides what the bottom panel shows, from the state of the active session. */
   function syncDock() {
@@ -842,7 +862,7 @@
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     qInput.placeholder = PLACEHOLDERS[S.mode];
-    $('#batch-toggle').disabled = S.mode === 'explain';
+    $('#batch-toggle').disabled = S.mode !== 'check';
     const tt = $('#think-toggle');
     tt.classList.toggle('on', S.think);
     tt.setAttribute('aria-pressed', S.think ? 'true' : 'false');
@@ -853,7 +873,7 @@
     if (S.mode === mode) return;
     S.mode = mode;
     store.set('nc-mode', mode);
-    if (mode === 'explain' && S.batchOpen) S.batchOpen = false;
+    if (mode !== 'check' && S.batchOpen) S.batchOpen = false;
     syncDock();
   }
   function toggleThink() {
@@ -889,7 +909,7 @@
     if (!sid || S.runs[sid]) return;
     const text = qInput.value.trim();
     if (!text) return;
-    if (!needFiles()) return;
+    if (S.mode !== 'chat' && !needFiles()) return;
     clearErrors();
     launchAsk(sid, { kind: 'ask', text, mode: S.mode, reasoning: S.think, phase: 'wait' });
   }
@@ -915,6 +935,7 @@
   async function execAsk(sid, run, clarification) {
     const opts = { reasoning: run.reasoning };
     const send = () => {
+      if (run.mode === 'chat') return call('chat_question', sid, run.text, opts);
       if (run.mode === 'explain') return call('explain_question', sid, run.text, opts);
       if (clarification) return call('ask_clarified', sid, run.text, clarification, opts);
       return call('ask', sid, run.text, opts);
@@ -951,8 +972,10 @@
     patchSession(d.session);
     if (sid === S.activeId) {
       afterAnswer(d);
-      if (d.kind === 'explain') d.question_text = run.text;
-      appendLive(d.kind === 'explain' ? explainEl(d) : answerEl(d, 350, { text: run.text }));
+      if (d.kind === 'explain' || d.kind === 'chat') d.question_text = run.text;
+      appendLive(d.kind === 'explain' ? explainEl(d)
+        : d.kind === 'chat' ? chatEl(d)
+        : answerEl(d, 350, { text: run.text }));
       setTimeout(() => scrollDown(), 900);   // after the citation has expanded
       qInput.focus();
     } else {
@@ -2192,6 +2215,7 @@
       $('.mark-q', b).textContent = m.question || 'Ответ';
       const a = m.answer || {};
       $('.mark-a', b).textContent = a.kind === 'batch' ? 'Проверка списка' : a.kind === 'explain' ? stripMarkup(a.text).slice(0, 160)
+        : a.kind === 'chat' ? stripMarkup(a.text).slice(0, 160)
         : (VERDICT_WORD[a.verdict] || '') + (a.quote ? ' · «' + a.quote.slice(0, 120) + (a.quote.length > 120 ? '…' : '') + '»' : '');
       if (m.note) { const n = el('div', 'mark-note'); n.textContent = m.note; b.append(n); }
       b.addEventListener('click', () => goToMessage(m.session_id, m.message_id));
@@ -2323,6 +2347,7 @@
       case 'KeyD': if (e.shiftKey) return done(toggleTheme); break;
       case 'Digit1': case 'Numpad1': return done(() => setMode('check'));
       case 'Digit2': case 'Numpad2': return done(() => setMode('explain'));
+      case 'Digit3': case 'Numpad3': return done(() => setMode('chat'));
       case 'Comma': return done(openSettings);
       case 'Equal': case 'NumpadAdd': return done(() => nudgeScale(0.05));
       case 'Minus': case 'NumpadSubtract': return done(() => nudgeScale(-0.05));

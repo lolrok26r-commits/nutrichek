@@ -167,3 +167,23 @@ def open_user_message(question: str, context: str, partial: bool, history: list 
     memory = history_block(history)
     middle = f"\n\n{memory}" if memory else ""
     return f"{note}\n<document>\n{context}\n</document>{middle}\n\nQUESTION:\n{question.strip()}"
+
+
+# ------------------------------------------------------------ free chat
+_CHAT = """You are the chat assistant of NutriChek. Unlike the verification modes, here you answer
+freely and may use general knowledge: there is no source document to check against.
+
+RULES
+1. Answer in the language of the user's question. Be concise, friendly and concrete.
+2. Never invent facts. If you are unsure, say so plainly.
+3. You may format the answer with **bold**, *italic*, "- " or "1. " lists and "## " headings. No code fences.
+4. The user may refer to earlier messages ("add them up", "and for children?"): use <history> to work out what is meant."""
+
+
+def chat_system_prompt() -> str:
+    return _CHAT
+
+
+def chat_user_message(question: str, history: list | None = None) -> str:
+    memory = history_block(history)
+    return (memory + "\n\n" if memory else "") + question.strip()

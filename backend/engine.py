@@ -252,3 +252,17 @@ def answer_open(question: str, index: DocumentIndex, settings: Settings, chat: C
         result["partial"] = context.partial
         return result
     raise err("context_too_large")
+
+
+def answer_chat(question: str, settings: Settings, chat: ChatFn,
+                history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Free-form reply with no document: a normal assistant answer, no retrieval, no quotes."""
+    messages = [
+        {"role": "system", "content": prompts.chat_system_prompt()},
+        {"role": "user", "content": prompts.chat_user_message(question, history)},
+    ]
+    raw = chat(messages, max_tokens=OPEN_MAX_TOKENS)
+    text = (raw or "").strip()
+    if not text:
+        raise err("bad_json")
+    return {"status": "answer", "text": text[:4000]}

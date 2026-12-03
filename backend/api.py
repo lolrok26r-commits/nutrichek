@@ -23,7 +23,7 @@ from .ai_client import AiClient, Usage
 from .batch import MAX_CLAIMS, answer_many, items_to_csv, items_to_docx, parse_claims, summarize
 from .claims_file import read_claims_file
 from .documents import DocumentIndex, LibraryIndex, build_chunks, locate_quote, parse_document
-from .engine import retrieval_query, answer_open, answer_question
+from .engine import retrieval_query, answer_chat, answer_open, answer_question
 from .errors import AppError, err
 from .log import setup_logging
 from .paths import app_data_dir
@@ -689,6 +689,28 @@ class Api:
             "usage": usage.as_dict(),
         }
         session, message_id = self._store(session_id, {"text": question, "kind": "explain"}, answer, question)
+        return {**answer, "session": session, "id": message_id}
+
+    @_safe
+    def chat_question(self, session_id: str, question: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Free-form chat answer that needs no files at all."""
+        question = self._clean_question(question)
+        session = self._storage.get_session(session_id)
+        if not session:
+            raise err("session_gone")
+        if not self._settings.api_key:
+            raise err("no_key")
+        history = self._history(session_id)
+        usage = Usage()
+        result = answer_chat(question, self._settings, self._chat(options, usage), history)
+        answer = {
+            "kind": "chat",
+            "status": "answer",
+            "text": result["text"],
+            "reasoning": bool((options or {}).get("reasoning")),
+            "usage": usage.as_dict(),
+        }
+        session, message_id = self._store(session_id, {"text": question, "kind": "chat"}, answer, question)
         return {**answer, "session": session, "id": message_id}
 
     # ------------------------------------------------------- batch check
