@@ -157,65 +157,105 @@
     </header>
     <div class="panel-body scroller">
       <div class="divider"><b class="dot"></b><span>Подключение</span></div>
-
-      <label class="lbl" for="key-input">Ключ API</label>
-      <div id="key-block" class="key-block" data-mode="view">
-        <div class="key-view">
-          <span id="key-mask" class="key-mask"></span>
-          <button id="key-replace" class="btn btn-soft sm" type="button">Заменить ключ</button>
+      <div class="set-group">
+        <div class="set-row">
+          <label class="lbl" for="key-input">Ключ API</label>
+          <div id="key-block" class="key-block" data-mode="view">
+            <div class="key-view">
+              <span id="key-mask" class="key-mask"></span>
+              <button id="key-replace" class="btn btn-soft sm" type="button">Заменить ключ</button>
+            </div>
+            <div class="key-edit">
+              <div class="field"><input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="Вставьте ключ API"></div>
+            </div>
+          </div>
         </div>
-        <div class="key-edit">
-          <div class="field"><input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="Вставьте ключ API"></div>
+        <div class="set-row">
+          <label class="lbl" for="model-id">Идентификатор модели</label>
+          <div class="field"><input id="model-id" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek/deepseek-v4.1-flash"></div>
+          <p id="model-hint" class="hint"></p>
+        </div>
+        <div class="set-row">
+          <label class="lbl" for="base-url">Адрес сервиса</label>
+          <div class="field"><input id="base-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.zveno.ai/v1"></div>
         </div>
       </div>
 
-      <label class="lbl" for="model-id">Идентификатор модели</label>
-      <div class="field"><input id="model-id" type="text" autocomplete="off" spellcheck="false" placeholder="deepseek/deepseek-v4.1-flash"></div>
-      <p id="model-hint" class="hint"></p>
-
-      <label class="lbl" for="base-url">Адрес сервиса</label>
-      <div class="field"><input id="base-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://api.zveno.ai/v1"></div>
-
       <div class="divider"><b class="dot"></b><span>Ответы</span></div>
-      <label class="switch-row" for="explain-toggle">
-        <span class="switch-text">Пояснение к ответу<small>Одна короткая фраза простыми словами. Немного дольше и дороже.</small></span>
-        <input id="explain-toggle" class="switch" type="checkbox">
-      </label>
-      <label class="lbl" for="memory-select">Помнить предыдущие вопросы</label>
-      <select id="memory-select" class="select" aria-label="Сколько предыдущих вопросов помнит модель">
-        <option value="0">Не помнить</option>
-        <option value="1">Последний вопрос</option>
-        <option value="2">2 последних</option>
-        <option value="3">3 последних</option>
-        <option value="5">5 последних</option>
-      </select>
-      <p class="hint">Так уточнение вроде «сложи» или «а для детей?» понятно без повторения. Чем больше, тем немного дороже.</p>
+      <div class="set-group">
+        <div class="set-row">
+          <label class="switch-row" for="explain-toggle">
+            <span class="switch-text">Пояснение к ответу<small>Одна короткая фраза простыми словами. Немного дольше и дороже.</small></span>
+            <input id="explain-toggle" class="switch" type="checkbox">
+          </label>
+        </div>
+        <div class="set-row">
+          <label class="lbl" for="memory-select">Помнить предыдущие вопросы</label>
+          <div class="field select-field">
+            <select id="memory-select" class="select" aria-label="Сколько предыдущих вопросов помнит модель">
+              <option value="0">Не помнить</option>
+              <option value="1">Последний вопрос</option>
+              <option value="2">2 последних</option>
+              <option value="3">3 последних</option>
+              <option value="5">5 последних</option>
+            </select>
+          </div>
+          <p class="hint">Так уточнение вроде «сложи» или «а для детей?» понятно без повторения. Чем больше, тем немного дороже.</p>
+        </div>
+      </div>
 
       <div class="divider"><b class="dot"></b><span>Интерфейс</span></div>
-      <label class="lbl" for="scale-input">Размер интерфейса: <span id="scale-value">100%</span></label>
-      <input id="scale-input" class="range" type="range" min="85" max="150" step="5" value="100" aria-label="Размер интерфейса">
-      <p class="hint">Тема переключается кнопкой в левом верхнем углу. Ctrl и «+», «−», «0» меняют размер с клавиатуры.</p>
+      <div class="set-group">
+        <div class="set-row">
+          <div class="range-head">
+            <label class="lbl" for="scale-input">Размер интерфейса</label>
+            <div class="range-meta">
+              <button id="scale-reset" class="kb-link" type="button" hidden>Сбросить</button>
+              <span id="scale-value" class="range-value">100%</span>
+            </div>
+          </div>
+          <div class="range-wrap">
+            <span class="range-a s" aria-hidden="true">A</span>
+            <div class="range-box">
+              <input id="scale-input" class="range" type="range" min="85" max="150" step="5" value="100" aria-label="Размер интерфейса">
+              <div class="range-ticks" aria-hidden="true"><i class="m"></i><i></i><i></i><i class="m"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="m"></i>
+                <span style="--p:0">85%</span><span style="--p:23.08">100%</span><span style="--p:100">150%</span>
+              </div>
+            </div>
+            <span class="range-a l" aria-hidden="true">A</span>
+          </div>
+          <p class="hint">Тема переключается кнопкой в левом верхнем углу. Ctrl и «+», «−», «0» меняют размер с клавиатуры.</p>
+        </div>
+      </div>
 
       <div class="divider"><b class="dot"></b><span>Безопасность</span></div>
-      <p id="key-safe" class="hint"></p>
+      <div class="set-group">
+        <div class="set-row"><p id="key-safe" class="hint"></p></div>
+      </div>
 
       <div class="divider"><b class="dot"></b><span>Обновления</span></div>
-      <p id="version-line" class="hint"></p>
-      <div class="actions left"><button id="update-check" class="btn btn-soft" type="button">Проверить обновления</button></div>
-      <div id="update-box" class="update-box" hidden>
-        <p id="update-text"></p>
-        <button id="update-install" class="btn btn-primary sm" type="button" hidden>Скачать и установить</button>
+      <div class="set-group">
+        <div class="set-row">
+          <p id="version-line" class="hint"></p>
+          <div class="actions left" style="margin-top:12px"><button id="update-check" class="btn btn-soft sm" type="button">Проверить обновления</button></div>
+          <div id="update-box" class="update-box" hidden>
+            <p id="update-text"></p>
+            <button id="update-install" class="btn btn-primary sm" type="button" hidden>Скачать и установить</button>
+          </div>
+        </div>
       </div>
 
       <div class="divider"><b class="dot"></b><span>Горячие клавиши</span></div>
       <dl id="hotkeys" class="hotkeys"></dl>
+    </div>
 
+    <footer class="panel-foot">
+      <p id="test-result" class="result" role="status"></p>
       <div class="actions">
         <button id="test-conn" class="btn btn-soft" type="button">Проверить соединение</button>
         <button id="save-settings" class="btn btn-primary" type="button">Сохранить</button>
       </div>
-      <p id="test-result" class="result" role="status"></p>
-    </div>
+    </footer>
   </aside>
 
   <!-- ============ Search / bookmarks / statistics ============ -->
@@ -242,5 +282,29 @@
   </div><!-- /stage -->
 
   <script src="app.js"></script>
+  <script>
+    /* Size slider: keeps the filled part of the track in sync and drives the "Сбросить" link. */
+    (function () {
+      var r = document.getElementById('scale-input');
+      if (!r) return;
+      var reset = document.getElementById('scale-reset');
+      function sync() {
+        var min = +r.min, max = +r.max, v = +r.value;
+        r.style.setProperty('--p', ((v - min) / (max - min) * 100).toFixed(2));
+        if (reset) reset.hidden = v === 100;
+      }
+      r.addEventListener('input', sync);
+      document.addEventListener('keyup', sync);
+      var panel = document.getElementById('settings');
+      if (panel) new MutationObserver(sync).observe(panel, { attributes: true, attributeFilter: ['class'] });
+      if (reset) reset.addEventListener('click', function () {
+        r.value = 100;
+        r.dispatchEvent(new Event('input', { bubbles: true }));
+        r.dispatchEvent(new Event('change', { bubbles: true }));
+        sync();
+      });
+      sync();
+    })();
+  </script>
 </body>
 </html>
