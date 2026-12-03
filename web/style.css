@@ -60,6 +60,8 @@
 /* A theme switch repaints every element; with hundreds of rows the per-element colour transitions
    lag, so they are switched off for the moment of the change (the background «sigh» still plays). */
 html.theming, html.theming *, html.theming *::before, html.theming *::after { transition: none !important; }
+/* Smooth theme change: crossfade two GPU snapshots (View Transition API), no per-element transitions. */
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .42s; animation-timing-function: var(--ease); }
 html, body { height: 100%; }
 body {
   font-family: "Inter Tight", "Manrope", system-ui, -apple-system, "Segoe UI", sans-serif;
