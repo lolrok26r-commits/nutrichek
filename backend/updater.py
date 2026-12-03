@@ -11,7 +11,6 @@ import os
 import re
 import ssl
 import subprocess
-import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -136,7 +135,7 @@ def self_replace(new_exe: str, target: str) -> None:
         "if not errorlevel 1 goto ok\r\n"
         "set /a tries+=1\r\n"
         "if %tries% gtr 150 goto giveup\r\n"
-        "ping -n 2 127.0.0.1 >nul\r\n"
+        "ping -n 2 127.0.0.1 >nul 2>&1\r\n"
         "goto retry\r\n"
         ":ok\r\n"
         "start \"\" %TARGET%\r\n"
@@ -148,7 +147,9 @@ def self_replace(new_exe: str, target: str) -> None:
     )
     with open(script, "w", encoding="utf-8", newline="") as f:
         f.write(body)
-    flags = 0x00000008 | 0x08000000 if sys.platform == "win32" else 0   # DETACHED_PROCESS | CREATE_NO_WINDOW
+    # Run the helper with no console window. CREATE_NO_WINDOW alone hides it; adding
+    # DETACHED_PROCESS on top made Windows show a console anyway (the ping wait was visible).
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     # Do not pass PyInstaller's onefile markers to the restarted app: a leftover _MEIPASS2 would make
     # the new exe reuse the old (already deleted) _MEI folder and fail with "Failed to load Python DLL".
     env = {k: v for k, v in os.environ.items()
