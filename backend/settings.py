@@ -26,6 +26,7 @@ DEFAULTS: dict[str, Any] = {
     "request_timeout": 120,
     "explain": True,             # short plain-language explanation under each Да/Нет (switch in Settings)
     "memory_turns": 3,           # how many earlier exchanges the model sees, so follow-ups are understood (0 = none)
+    "whats_new": None,           # {version, notes} saved when an update is installed, shown once after restart
 }
 
 

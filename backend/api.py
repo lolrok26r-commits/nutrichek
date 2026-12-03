@@ -963,6 +963,17 @@ class Api:
         return updater.check()
 
     @_safe
+    def whats_new(self) -> dict[str, Any] | None:
+        """The changelog saved when the app was updated, shown once right after it restarts."""
+        saved = self._settings.get("whats_new")
+        if not isinstance(saved, dict):
+            return None
+        self._settings.update({"whats_new": None})
+        if str(saved.get("version") or "").lstrip("vV") != __version__:
+            return None
+        return saved
+
+    @_safe
     def install_update(self) -> dict[str, Any]:
         """Download the new build and replace this app's own file, then restart it (Windows)."""
         info = updater.check()
@@ -971,6 +982,7 @@ class Api:
         if sys.platform == "win32" and info["asset_url"] and getattr(sys, "frozen", False):
             path = updater.download(info["asset_url"], lambda v: self._emit("update_progress", value=round(v, 3)))
             self._log.info("Replacing the app with %s", path)
+            self._settings.update({"whats_new": {"version": info["latest"], "notes": info["notes"]}})
             updater.self_replace(path, sys.executable)
             if self._window is not None:        # exit so the helper can overwrite the running exe
                 threading.Timer(1.5, self._window.destroy).start()
