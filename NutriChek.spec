@@ -21,10 +21,19 @@ datas += _safe(collect_data_files, "reportlab")  # PDF export
 datas += _safe(collect_data_files, "pypdfium2")  # OCR: drawing PDF pages
 datas += _safe(collect_data_files, "pypdfium2_raw")
 binaries = _safe(collect_dynamic_libs, "pypdfium2_raw")
+# `truststore` imports the platform backend dynamically, so PyInstaller has to be told about it.
+_hidden_trust = ["truststore", "truststore._api"]
+if sys.platform == "darwin":
+    _hidden_trust.append("truststore._macos")
+elif sys.platform == "win32":
+    _hidden_trust.append("truststore._windows")
+else:
+    _hidden_trust.append("truststore._openssl")
 hiddenimports = (
     collect_submodules("webview.platforms")     # WebView2 on Windows, Cocoa/WebKit on macOS
     + collect_submodules("openai")
     + _safe(collect_submodules, "reportlab")
+    + _hidden_trust
     + ["docx", "pypdf", "openpyxl", "et_xmlfile", "pypdfium2"]
 )
 if sys.platform == "win32":                     # Windows OCR (optional, see requirements-ocr.txt)
@@ -82,7 +91,7 @@ if IS_MAC:
         bundle_identifier="app.nutrichek.desktop",
         info_plist={
             "CFBundleDisplayName": "NutriChek",
-            "CFBundleShortVersionString": "1.3.34",
+            "CFBundleShortVersionString": "1.3.36",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
             "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": False},

@@ -5,3 +5,5 @@ pypdf>=4.3
 openpyxl>=3.1
 reportlab>=4.0
 pypdfium2>=4.30
+truststore>=0.9
+certifi>=2023.7.22

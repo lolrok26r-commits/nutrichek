@@ -18,6 +18,8 @@ from dataclasses import dataclass, field
 from http.cookies import SimpleCookie
 from typing import Any, Callable, Iterable
 
+from .net import ssl_context
+
 BASE = "https://my.edprodpo.ru"
 LOGIN_URL = "https://my.edprodpo.ru/"
 DEFAULT_COURSE = "https://my.edprodpo.ru/course/view/199823"
@@ -163,7 +165,10 @@ def make_opener(cookies: Iterable[Any] | None = None) -> urllib.request.OpenerDi
             ))
         except Exception:
             continue
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(jar),
+        urllib.request.HTTPSHandler(context=ssl_context()),
+    )
     opener.addheaders = [("User-Agent", UA), ("Accept-Language", "ru")]
     return opener
 

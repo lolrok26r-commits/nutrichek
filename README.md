@@ -35,6 +35,7 @@ NutriChek/
 │   ├── log.py                   # логирование с маскировкой ключа API
 │   ├── paths.py                 # %APPDATA%/NutriChek и пути к ресурсам PyInstaller
 │   ├── ocr.py                   # распознавание сканов PDF через OCR, встроенный в Windows
+│   ├── net.py                   # SSL-контекст: системные сертификаты (Keychain macOS / хранилище Windows)
 │   ├── exporters.py             # экспорт сессии/ответа в Word и PDF
 │   ├── updater.py               # проверка и установка обновлений через GitHub Releases
 │   └── themeboot.py             # пишет web/boot.js, чтобы старт был сразу в сохранённой теме

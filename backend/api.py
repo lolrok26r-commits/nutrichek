@@ -979,17 +979,19 @@ class Api:
         info = updater.check()
         if not info["available"]:
             return {"started": False, **info}
-        if sys.platform == "win32" and info["asset_url"] and getattr(sys, "frozen", False):
-            path = updater.download(info["asset_url"], lambda v: self._emit("update_progress", value=round(v, 3)))
+        if sys.platform == "win32" and (info.get("install_url") or info.get("asset_url")) and getattr(sys, "frozen", False):
+            url = info.get("install_url") or info["asset_url"]
+            path = updater.download(url, lambda v: self._emit("update_progress", value=round(v, 3)))
             self._log.info("Replacing the app with %s", path)
             self._settings.update({"whats_new": {"version": info["latest"], "notes": info["notes"]}})
             updater.self_replace(path, sys.executable)
             if self._window is not None:        # exit so the helper can overwrite the running exe
                 threading.Timer(2.5, self._window.destroy).start()
             return {"started": True, **info}
-        if sys.platform == "darwin" and info.get("dmg_url") and getattr(sys, "frozen", False):
+        if sys.platform == "darwin" and (info.get("install_url") or info.get("dmg_url")) and getattr(sys, "frozen", False):
             # macOS: download the .dmg, then a helper swaps the whole .app bundle after we quit
-            path = updater.download(info["dmg_url"], lambda v: self._emit("update_progress", value=round(v, 3)))
+            url = info.get("install_url") or info["dmg_url"]
+            path = updater.download(url, lambda v: self._emit("update_progress", value=round(v, 3)))
             bundle = os.path.abspath(os.path.join(os.path.dirname(sys.executable), "..", ".."))
             if not bundle.endswith(".app"):
                 raise err("update_failed")

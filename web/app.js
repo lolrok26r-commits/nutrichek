@@ -2654,7 +2654,7 @@
       text.textContent = `Доступна версия ${r.data.latest} (у вас ${r.data.current}).` + (r.data.notes ? '\n' + r.data.notes : '');
       text.style.whiteSpace = 'pre-wrap';
       install.hidden = false;
-      install.textContent = (S.features.windows || S.features.mac) && (r.data.asset_url || r.data.dmg_url) ? 'Обновить приложение' : 'Открыть страницу загрузки';
+      install.textContent = r.data.install_url ? 'Обновить приложение' : 'Открыть страницу загрузки';
     } else {
       text.textContent = `У вас последняя версия (${r.data.current}).`;
     }
@@ -2788,7 +2788,7 @@
     }, 1300);
   }
   function showUpdateCta(info) {
-    if (!info || !info.available) return;
+    if (!info || !info.available || !info.install_url) return;
     if (updateCta) { updateCta.title = `Доступна версия ${info.latest}`; return; }
     ensureUpdateCtaStyle();
     const b = document.createElement('button');
@@ -2809,7 +2809,7 @@
     const r = await call('check_update');
     if (!r || !r.ok || !r.data) return;
     updateInfo = r.data;
-    if (r.data.available) showUpdateCta(r.data);
+    if (r.data.available && r.data.install_url) showUpdateCta(r.data);
   }
 
   /* ------------------------------------------------- downloads (edpro) */

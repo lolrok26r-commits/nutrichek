@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import ssl
 import subprocess
 import sys
 import tempfile
@@ -20,6 +19,7 @@ from urllib.parse import urlparse
 
 from . import GITHUB_REPO, __version__
 from .errors import err
+from .net import ssl_context
 
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 ALLOWED_HOSTS = ("github.com", "githubusercontent.com")
@@ -31,18 +31,9 @@ def parse_version(tag: str) -> tuple[int, ...]:
     return tuple(int(n) for n in nums[:4]) or (0,)
 
 
-def _ssl_context() -> ssl.SSLContext:
-    try:
-        import certifi
-
-        return ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        return ssl.create_default_context()
-
-
 def _fetch_json(url: str) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": "NutriChek", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as resp:
+    with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_context()) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -59,7 +50,7 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:    # no release published yet
             return {"current": current, "latest": current, "available": False, "page": None,
-                    "asset_url": None, "notes": ""}
+                    "asset_url": None, "setup_url": None, "dmg_url": None, "install_url": None, "notes": ""}
         raise err("update_failed")
     except Exception:
         raise err("update_failed")
@@ -78,6 +69,12 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
     setup_url = pick(lambda n: n.endswith(".exe") and "setup" in n)
     dmg_url = pick(lambda n: n.endswith(".dmg"))
     asset_url = exe_url or setup_url
+    if sys.platform == "win32":
+        install_url = asset_url
+    elif sys.platform == "darwin":
+        install_url = dmg_url
+    else:
+        install_url = dmg_url or asset_url
     page = data.get("html_url")
     return {
         "current": current,
@@ -87,6 +84,7 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
         "asset_url": asset_url if asset_url and _host_ok(asset_url) else None,
         "setup_url": setup_url if setup_url and _host_ok(setup_url) else None,
         "dmg_url": dmg_url if dmg_url and _host_ok(dmg_url) else None,
+        "install_url": install_url if install_url and _host_ok(install_url) else None,
         "notes": str(data.get("body") or "")[:1500],
     }
 
@@ -100,7 +98,7 @@ def download(url: str, progress: Callable[[float], None] | None = None) -> str:
     path = os.path.join(folder, name)
     req = urllib.request.Request(url, headers={"User-Agent": "NutriChek"})
     try:
-        with urllib.request.urlopen(req, timeout=60, context=_ssl_context()) as resp, open(path, "wb") as out:
+        with urllib.request.urlopen(req, timeout=60, context=ssl_context()) as resp, open(path, "wb") as out:
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0
             while True:
