@@ -261,7 +261,7 @@
       clearInterval(span._tt); span._target = null;
       span.textContent = LIVE[sess.id]; span.title = LIVE[sess.id];
       span.classList.add('typing'); sizeTitle(box, LIVE[sess.id]);
-    } else { span.classList.remove('typing'); setTopbarTitle(sess.title, { type: true }); }
+    } else { span.classList.remove('typing'); setTopbarTitle(sess.title); }
   }
   function sessionEl(s) {
     const li = el('li', 'session');
@@ -288,8 +288,8 @@
     if (!li.classList.contains('renaming')) {
       const t = $('.s-title', li), live = LIVE[s.id];
       if (live) { clearInterval(t._tt); t._target = null; t.textContent = live; t.title = live; t.classList.add('typing'); }
-      else if (li._seen) typeInto(t, s.title);
-      else { t.textContent = s.title; t.title = s.title; t._target = s.title; }
+      else if (li._seen && !FRESH_TITLE.test(s.title)) typeInto(t, s.title);
+      else { clearInterval(t._tt); t._target = s.title; t.textContent = s.title; t.title = s.title; t.classList.remove('typing'); }
       li._seen = true;
     }
     $('.s-meta', li).textContent = `${s.count} ${plural(s.count, ['вопрос', 'вопроса', 'вопросов'])}`;
@@ -339,7 +339,7 @@
     const span = $('#topbar-title');
     span.title = text;
     sizeTitle(box, text);
-    if (opts && opts.type) { box.classList.remove('swap'); typeInto(span, text); return; }   // written out letter by letter
+    if (opts && opts.type && !FRESH_TITLE.test(text)) { box.classList.remove('swap'); typeInto(span, text); return; }   // written out letter by letter
     if (span.textContent === text) return;
     box.classList.add('swap');
     setTimeout(() => {
