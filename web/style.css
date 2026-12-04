@@ -1049,18 +1049,24 @@ kbd { line-height: 1.5; }
 .update-pct { min-height: 20px; font-size: 15px; color: #eaf0ff; font-variant-numeric: tabular-nums; }
 @keyframes fadeIn { to { opacity: 1; } }
 
-/* «Что нового» after an update: a soft card that can be closed. */
-.whats-new { position: fixed; z-index: 210; left: 50%; top: 50%; width: min(580px, 92vw); max-height: 82vh;
+/* «Что нового»: a centered dialog over a dark, blurred backdrop. */
+.wn-scrim { position: fixed; inset: 0; z-index: 240; display: grid; place-items: center; padding: 20px;
+  background: rgba(6, 10, 20, .5);
+  -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px);
+  opacity: 0; transition: opacity .3s var(--ease); }
+.wn-scrim.open { opacity: 1; }
+.whats-new { position: relative; width: min(560px, 92vw); max-height: 82vh;
   display: flex; flex-direction: column; border-radius: 22px; border: 1px solid var(--border); background: var(--bg);
-  box-shadow: 0 34px 90px -34px var(--shadow); animation: wnIn .6s var(--ease) backwards;
-  transition: opacity .3s var(--ease), transform .3s var(--ease); }
-.whats-new.closing { opacity: 0; transform: translate(-50%, -46%) scale(.98); }
+  box-shadow: 0 34px 90px -34px var(--shadow);
+  box-shadow: 0 34px 90px -34px var(--shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent);
+  opacity: 0; transform: translateY(12px) scale(.97);
+  transition: opacity .3s var(--ease), transform .35s var(--ease); }
+.wn-scrim.open .whats-new { opacity: 1; transform: none; }
 .wn-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 22px 14px; border-bottom: 1px solid var(--border); }
 .wn-head h2 { font-size: 19px; }
 .wn-ver { color: var(--accent); }
 .wn-body { padding: 18px 22px 22px; overflow: auto; }
-@keyframes wnIn { from { opacity: 0; transform: translate(-50%, -46%) scale(.96); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
-@media (prefers-reduced-motion: reduce) { .update-screen, .whats-new { animation: none !important; opacity: 1; transform: translate(-50%, -50%); } }
+@media (prefers-reduced-motion: reduce) { .update-screen { animation: none !important; opacity: 1; } .wn-scrim, .whats-new { transition-duration: .01s; } }
 
 /* ===================================================== light theme: green accent */
 /* The light theme uses a calm green palette; the dark theme keeps its blue. */

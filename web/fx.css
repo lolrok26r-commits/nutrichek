@@ -56,8 +56,8 @@
 .kb-empty-icon svg { animation: fiHop 3.2s ease-in-out infinite; }
 
 /* ---------------------------------------------------- the eye: lid opens and closes */
-.kb-eye { transition: transform .62s var(--spring), color .3s var(--ease), background-color .3s var(--ease), box-shadow .4s var(--ease); }
-.kb-eye .eye { width: 20px; height: 20px; overflow: visible; transition: transform .45s var(--spring); }
+.kb-eye { transition: color .3s var(--ease), background-color .3s var(--ease), box-shadow .4s var(--ease); }
+.kb-eye .eye { width: 20px; height: 20px; overflow: visible; transition: opacity .5s var(--ease); }
 .eye-o { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round;
   d: path("M2 12C2 12 5.6 5 12 5S22 12 22 12S18.4 19 12 19S2 12 2 12Z"); transition: d .46s var(--spring); }
 .eye-iris { fill: none; stroke: currentColor; stroke-width: 1.6; transform-box: fill-box; transform-origin: center;
@@ -70,44 +70,53 @@
 .kb-folder:nth-child(2n) .kb-eye .eye { animation-delay: -2.2s; }
 .kb-folder:nth-child(3n) .kb-eye .eye { animation-delay: -4.1s; }
 @keyframes eyeBlink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.08); } }
-.kb-eye.looking { position: relative; z-index: 6; transform: translateX(var(--dx, 0px)) scale(1.2); background: var(--glow); background: color-mix(in srgb, var(--accent) 12%, transparent); box-shadow: 0 0 22px var(--glow); }
-.kb-eye.looking .eye-o { d: path("M2 12C2 12 5.6 3.8 12 3.8S22 12 22 12S18.4 20.2 12 20.2S2 12 2 12Z"); }
-.kb-eye.looking .eye { animation: none; transform: scale(1.12); }
-.kb-eye.examine .eye-iris { animation: irisScan .7s ease-in-out infinite alternate; }
-@keyframes irisScan { from { transform: translate(calc(var(--lx, 0px) - 1.2px), var(--ly, 0px)); } to { transform: translate(calc(var(--lx, 0px) + 1.2px), calc(var(--ly, 0px) + .6px)); } }
-.kb-eye.gulp .eye-iris circle { animation: eyeGulp .5s var(--spring); transform-box: fill-box; transform-origin: center; }
-@keyframes eyeGulp { 40% { transform: scale(1.5); } }
+.kb-eye.away .eye { opacity: 0; animation: none; }          /* while its twin floats above the folder */
 
-/* the magnifying glass in front of the eye */
-.lens { position: absolute; left: -2px; top: -2px; width: 44px; height: 44px; overflow: visible; pointer-events: none; color: var(--accent);
-  opacity: 0; transform: scale(.4) rotate(-24deg); transform-origin: 17px 17px; transition: opacity .35s var(--ease), transform .55s var(--spring); }
-.kb-eye.looking .lens { opacity: 1; transform: none; }
-.kb-eye .lens.out { opacity: 0; transform: scale(.5) rotate(18deg); }
+/* ---- the floating eye of the scan: calm, half-lidded, reading fast, never wide or tense */
+#scan-layer { position: fixed; inset: 0; z-index: 70; pointer-events: none; }
+.scan-run { position: absolute; inset: 0; }
+.scan-run .sb { position: absolute; inset: 0; overflow: visible; }
+.sb-glow, .sb-core { fill: url(#sbg); opacity: 0; transition: opacity .8s var(--ease); }
+.scan-run.on .sb-glow { opacity: .85; animation: beamBreath 2.4s ease-in-out infinite; }
+.scan-run.on .sb-core { opacity: .9; animation: gazeSweep 1.4s ease-in-out infinite alternate, beamBreath 1.8s ease-in-out infinite; }
+@keyframes beamBreath { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@keyframes gazeSweep { from { transform: rotate(-2.6deg); } to { transform: rotate(2.6deg); } }
+.sb-pulse { position: absolute; border-radius: 50%; opacity: 0; filter: blur(3px);
+  background: var(--glow);
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 60%, #fff), transparent 70%); }
+.fly-eye { position: absolute; color: var(--accent); filter: drop-shadow(0 0 12px var(--glow)); will-change: transform;
+  transition: transform 1s cubic-bezier(.45, .05, .2, 1); }
+.fly-eye .eye { width: 100%; height: 100%; overflow: visible; }
+.fly-eye .eye-o { d: path("M2 12C2 12 5.6 7.8 12 7.8S22 12 22 12S18.4 15.8 12 15.8S2 12 2 12Z"); }
+.fly-eye .eye-iris { transform: translate(var(--lx, 0px), var(--ly, 0px)); }
+.fly-eye.read .eye-iris { animation: readLine 1.2s ease-in-out infinite; }
+.fly-eye.read .eye { animation: eyeBlink 3.8s ease-in-out infinite; transform-origin: center; }
+@keyframes readLine {
+  0% { transform: translate(-2.6px, .5px); } 42% { transform: translate(2.6px, .5px); }
+  50% { transform: translate(-2.6px, 2px); } 92% { transform: translate(2.6px, 2px); } 100% { transform: translate(-2.6px, .5px); } }
+
+/* the magnifying glass */
+.lens { position: absolute; overflow: visible; pointer-events: none; color: var(--accent); opacity: 0; transform: scale(.4) rotate(-24deg);
+  transform-origin: 38.6% 38.6%; transition: opacity .45s var(--ease), transform .6s var(--spring); }
+.fly-eye .lens { left: calc(var(--ew) * -.06); top: calc(var(--ew) * -.06); width: calc(var(--ew) * 1.45); height: calc(var(--ew) * 1.45); }
+.fly-eye.read .lens { opacity: 1; transform: none; animation: lensSway 2.2s ease-in-out infinite alternate; }
+.fly-eye .lens.out { opacity: 0; transform: scale(.5) rotate(14deg); animation: none; }
 .lens-glass { fill: rgba(120,140,130,.10); fill: color-mix(in srgb, var(--accent) 10%, transparent); }
 .lens-shine { opacity: .7; }
-.kb-eye.examine .lens { animation: lensLook .8s ease-in-out infinite alternate; }
-@keyframes lensLook { from { transform: rotate(-7deg) translate(-1.5px, 0); } to { transform: rotate(6deg) translate(1.5px, 1px); } }
+@keyframes lensSway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
 
-/* the folder pulls its files out one by one; the beam of the gaze; signs flying into the eye */
-.scan-fx { display: none; }
-.scan-stage { position: absolute; inset: 0; z-index: 5; pointer-events: none; }
-.scan-beam { position: absolute; inset: 0; opacity: 0; transition: opacity .35s var(--ease);
-  background: var(--glow);
-  background: linear-gradient(270deg, color-mix(in srgb, var(--accent) 46%, transparent), color-mix(in srgb, var(--accent) 6%, transparent)); }
-.scan-beam.on { opacity: 1; }
-.peek-slot { position: absolute; top: 4px; bottom: 4px; overflow: hidden; border-radius: 10px; }
-.peek-card { position: absolute; inset: 0; display: flex; align-items: center; gap: 7px; padding: 0 8px 0 6px; border-radius: 10px; font-size: 12.5px;
-  background: var(--surface-2); border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--border));
-  box-shadow: 0 0 14px var(--glow); }
-.pk-ext { flex: none; font-size: 9.5px; font-weight: 800; letter-spacing: .04em; padding: 2px 5px; border-radius: 5px; color: #fff; background: #6b7a90; }
+/* files that fly up out of the folder */
+.peek-card { position: absolute; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 8px; border-radius: 14px; font-size: 12.5px;
+  background: var(--surface-2);
+  box-shadow: 0 10px 26px -12px var(--shadow), 0 0 24px var(--glow);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent), 0 10px 26px -12px var(--shadow), 0 0 24px var(--glow);
+  will-change: transform, opacity; }
+.pk-ext { flex: none; font-size: 9.5px; font-weight: 800; letter-spacing: .04em; padding: 2px 6px; border-radius: 7px; color: #fff; background: #6b7a90; }
 .pk-ext.e-pdf { background: #e5484d; } .pk-ext.e-txt { background: #5b6b82; }
 .pk-ext.e-docx, .pk-ext.e-doc { background: #3b6fe0; } .pk-ext.e-xlsx, .pk-ext.e-csv { background: #1f9d63; }
 .pk-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .peek-card .mk { flex: none; }
-.scan-glyph, .scan-dot { position: absolute; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; z-index: 7; }
-.scan-glyph svg { width: 13px; height: 13px; stroke-width: 2.4; }
-.scan-dot { width: 7px; height: 7px; margin: 6px; }
 
 /* ------------------------------------------------------- update: the water orb */
 .update-screen { background: radial-gradient(circle at 50% 42%, rgba(60, 100, 220, .38), rgba(0, 0, 0, .46)); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
@@ -149,12 +158,52 @@
 .spend-chip.empty { opacity: 0; max-width: 0; padding-left: 0; padding-right: 0; margin-left: 0; border-width: 0; }
 .sp-rub { color: var(--accent); font-weight: 600; }
 
-/* --------------------- update button: a light yellow blink, then it glides in from the top */
-.update-beacon { position: fixed; z-index: 230; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; pointer-events: none; opacity: 0;
-  background: radial-gradient(circle, rgba(255, 214, 64, .8), rgba(255, 214, 64, .25) 52%, transparent 72%); }
-.update-beacon.blink { animation: beacon 1.3s ease-in-out forwards; }
-@keyframes beacon { 0%, 100% { opacity: 0; transform: scale(.6); } 20% { opacity: 1; transform: scale(1); } 42% { opacity: .12; } 62% { opacity: .95; transform: scale(1.08); } 85% { opacity: 0; transform: scale(1.3); } }
-#update-cta.pre { opacity: 0; animation: none; pointer-events: none; }
-#update-cta.fly { animation: ncArrive 1.1s cubic-bezier(.2, .9, .25, 1) both; }
-@keyframes ncArrive { from { opacity: 0; transform: translateY(-120px) scale(.82); } 55% { opacity: 1; transform: translateY(7px) scale(1.04); } 78% { transform: translateY(-2px) scale(1); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .update-beacon, #update-cta.fly { animation: none !important; } }
+/* ---------- update button: spotlights from above the screen blink 3 times (1 s each), then it glides in */
+.spots { position: fixed; inset: 0; z-index: 230; pointer-events: none; overflow: hidden; }
+.sp { position: absolute; opacity: 0; animation: spotBlink 1s ease-in-out 3 both; }
+.sp-a, .sp-b { width: 180px; transform-origin: 50% 0; filter: blur(9px);
+  background: linear-gradient(180deg, rgba(255, 238, 160, .9), rgba(255, 224, 115, .38) 55%, rgba(255, 214, 90, 0));
+  -webkit-mask-image: radial-gradient(ellipse 50% 100% at 50% 0, #000 28%, transparent 74%);
+  mask-image: radial-gradient(ellipse 50% 100% at 50% 0, #000 28%, transparent 74%); }
+.sp-pool { width: 220px; height: 120px; border-radius: 50%; filter: blur(10px);
+  background: radial-gradient(ellipse, rgba(255, 228, 125, .85), rgba(255, 214, 90, .26) 55%, transparent 74%); }
+@keyframes spotBlink { 0% { opacity: 0; } 42% { opacity: 1; } 100% { opacity: 0; } }
+#update-cta.pre { opacity: 0; max-width: 0; padding-left: 0; padding-right: 0; margin-right: 0; border-width: 0; overflow: hidden; animation: none; pointer-events: none; }
+#update-cta.fly { overflow: hidden; animation: ncArrive 1.5s cubic-bezier(.22, .8, .2, 1) both;
+  transition: max-width 1.2s cubic-bezier(.22, .8, .2, 1), padding 1.2s cubic-bezier(.22, .8, .2, 1), margin 1.2s cubic-bezier(.22, .8, .2, 1), border-width .6s var(--ease); }
+@keyframes ncArrive { from { opacity: 0; transform: translateY(-70px); filter: blur(8px); } 60% { opacity: 1; filter: blur(0); } to { opacity: 1; transform: none; filter: blur(0); } }
+@media (prefers-reduced-motion: reduce) { .sp, #update-cta.fly { animation: none !important; } }
+
+/* ---------------------------------------------- globe icon of the downloads button */
+.icon-btn:hover .gl-m { animation: globeSpin 2.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes globeSpin { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(.18); } }
+
+/* ------------------------------------------------------- stats: spend by day / week / month */
+.stat-card.sm b { font-size: 17px; }
+.stat-card small { display: block; font-size: 11.5px; color: var(--text-2); margin-bottom: 2px; }
+.stat-card, .rank li, .spark div { animation: appearUp .6s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 70ms); }
+.spark.spend div { background: var(--accent); opacity: .8; border-radius: 6px 6px 3px 3px; }
+.spark.spend div.zero { opacity: .25; }
+
+/* ---------------------------------------- the words of the model appear softly, one by one */
+.w-in { display: inline-block; animation: wIn .75s var(--ease) both; animation-delay: var(--d, 0ms); }
+@keyframes wIn { from { opacity: 0; transform: translateY(5px); filter: blur(4px); } to { opacity: 1; transform: none; filter: blur(0); } }
+@media (prefers-reduced-motion: reduce) { .w-in { animation: none !important; } }
+
+/* ------------------------------------------------ the full title of a session, never cut off */
+.s-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.3; }
+.session-name { max-width: min(64%, 760px); }
+.session-name span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
+.session-name[data-len="l"] { font-size: 15.5px; }
+.session-name[data-len="xl"] { font-size: 14px; }
+.typing::after { content: ""; display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; border-radius: 2px; background: var(--accent);
+  vertical-align: -.15em; animation: caret 1s ease-in-out infinite; }
+@keyframes caret { 0%, 100% { opacity: 1; } 50% { opacity: .1; } }
+@media (prefers-reduced-motion: reduce) { .typing::after { animation: none; } }
+
+/* version next to the name of the app */
+.app-ver { align-self: center; font-size: 11.5px; font-weight: 600; color: var(--text-2); padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); font-variant-numeric: tabular-nums; animation: appearUp .7s var(--ease) backwards;
+  cursor: pointer; transition: color .3s var(--ease), box-shadow .3s var(--ease); }
+.app-ver:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--accent), 0 0 16px var(--glow); }
+.stat-card.wide { grid-column: 1 / -1; }

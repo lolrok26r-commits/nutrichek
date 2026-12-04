@@ -963,6 +963,11 @@ class Api:
         return updater.check()
 
     @_safe
+    def changelog(self) -> dict[str, Any]:
+        """The release notes of the running version, for the «Что нового» dialog."""
+        return updater.release_notes()
+
+    @_safe
     def whats_new(self) -> dict[str, Any] | None:
         """The changelog saved when the app was updated, shown once right after it restarts."""
         saved = self._settings.get("whats_new")

@@ -89,6 +89,29 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
     }
 
 
+def release_notes(version: str = __version__) -> dict[str, Any]:
+    """The changelog of a version (the current one by default), read from GitHub Releases."""
+    tag = "v" + str(version).lstrip("vV")
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{tag}"
+    try:
+        data = _fetch_json(url)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            raise err("update_failed")
+        try:
+            data = _fetch_json(API_URL)          # this version is not published yet: show the latest
+        except Exception:
+            raise err("update_failed")
+    except Exception:
+        raise err("update_failed")
+    page = data.get("html_url")
+    return {
+        "version": str(data.get("tag_name") or tag).lstrip("vV"),
+        "notes": str(data.get("body") or "")[:4000],
+        "page": page if page and _host_ok(page) else None,
+    }
+
+
 def download(url: str, progress: Callable[[float], None] | None = None) -> str:
     """Download the new build into a temp folder and return its path."""
     if not _host_ok(url):

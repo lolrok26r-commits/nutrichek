@@ -60,6 +60,7 @@
     star: svg('<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z"/>'),
     chart: svg('<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>'),
     download: svg('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>'),
+    globe: svg('<circle cx="12" cy="12" r="9"/><path class="gl-m" d="M12 3c2.5 2.6 3.8 5.6 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/><path d="M3.6 9h16.8M3.6 15h16.8"/>'),
     copy: svg('<rect x="8" y="8" width="11" height="12"/><path d="M5 16V4h10"/>'),
     note: svg('<path d="M5 4h14v13l-4 4H5z"/><path d="M15 21v-4h4M8 9h8M8 13h5"/>'),
     book: svg('<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/>'),
@@ -218,6 +219,50 @@
   }
 
   /* ----------------------------------------------------------- sessions */
+  const LIVE = {};                                    // sessionId -> text typed so far as the question (shown as the title)
+  const titleOf = (s) => LIVE[s.id] || s.title;
+  const sizeTitle = (box, text) => { if (box) box.dataset.len = text.length > 70 ? 'xl' : text.length > 38 ? 'l' : 's'; };
+  function typeInto(node, text) {                     // erase the differing tail, then write the new one letter by letter
+    if (node._target === text) return;
+    node._target = text;
+    clearInterval(node._tt);
+    node.title = text;
+    const cur0 = node.textContent;
+    if (reduced || !cur0) { node.textContent = text; node.classList.remove('typing'); return; }
+    if (cur0 === text) { node.classList.remove('typing'); return; }
+    let p = 0;
+    while (p < cur0.length && p < text.length && cur0[p] === text[p]) p++;
+    node.classList.add('typing');
+    node._tt = setInterval(() => {
+      const cur = node.textContent;
+      if (cur.length > p) node.textContent = cur.slice(0, Math.max(p, cur.length - 3));
+      else if (cur.length < text.length) node.textContent = text.slice(0, cur.length + 1);
+      else { clearInterval(node._tt); node.classList.remove('typing'); }
+    }, 22);
+  }
+  function pruneLive() {                              // a typed title with no question behind it is dropped
+    Object.keys(LIVE).forEach((id) => {
+      const draft = (id === S.activeId ? qInput.value : S.drafts[id]) || '';
+      if (!S.runs[id] && !draft.trim()) delete LIVE[id];
+    });
+  }
+  const FRESH_TITLE = /нов(ая|ый)|new|без назван|untitled/i;
+  function liveTitleSync() {
+    const sess = activeSession();
+    if (!sess) return;
+    const text = qInput.value.replace(/\s+/g, ' ').trim().slice(0, 80);
+    const eligible = sess.count === 0 && !S.runs[sess.id] && FRESH_TITLE.test(sess.title);
+    if (eligible && text) { if (LIVE[sess.id] === text) return; LIVE[sess.id] = text; }
+    else if (LIVE[sess.id] && !S.runs[sess.id]) delete LIVE[sess.id];
+    else return;
+    renderSessions();
+    const span = $('#topbar-title'), box = $('.session-name');
+    if (LIVE[sess.id]) {
+      clearInterval(span._tt); span._target = null;
+      span.textContent = LIVE[sess.id]; span.title = LIVE[sess.id];
+      span.classList.add('typing'); sizeTitle(box, LIVE[sess.id]);
+    } else { span.classList.remove('typing'); setTopbarTitle(sess.title, { type: true }); }
+  }
   function sessionEl(s) {
     const li = el('li', 'session');
     li.dataset.id = s.id;
@@ -240,7 +285,13 @@
     return li;
   }
   function updateSessionEl(li, s) {
-    if (!li.classList.contains('renaming')) $('.s-title', li).textContent = s.title;
+    if (!li.classList.contains('renaming')) {
+      const t = $('.s-title', li), live = LIVE[s.id];
+      if (live) { clearInterval(t._tt); t._target = null; t.textContent = live; t.title = live; t.classList.add('typing'); }
+      else if (li._seen) typeInto(t, s.title);
+      else { t.textContent = s.title; t.title = s.title; t._target = s.title; }
+      li._seen = true;
+    }
     $('.s-meta', li).textContent = `${s.count} ${plural(s.count, ['вопрос', 'вопроса', 'вопросов'])}`;
     li.classList.toggle('active', s.id === S.activeId);
     li.classList.toggle('pinned', !!s.pinned);
@@ -254,6 +305,7 @@
     li.classList.toggle('unread', S.unread.has(s.id) && s.id !== S.activeId);
   }
   function renderSessions() {
+    pruneLive();
     const list = $('#session-list');
     const existing = new Map();
     [...list.children].forEach((li) => { if (!li.classList.contains('removing')) existing.set(li.dataset.id, li); });
@@ -282,23 +334,44 @@
     setTimeout(() => li.classList.add('collapsing'), 260);  // then the list closes the gap
     setTimeout(() => li.remove(), 560);
   }
-  function setTopbarTitle(text) {
+  function setTopbarTitle(text, opts) {
     const box = $('.session-name');
     const span = $('#topbar-title');
+    span.title = text;
+    sizeTitle(box, text);
+    if (opts && opts.type) { box.classList.remove('swap'); typeInto(span, text); return; }   // written out letter by letter
     if (span.textContent === text) return;
     box.classList.add('swap');
     setTimeout(() => {
-      span.textContent = text;
+      clearInterval(span._tt); span.classList.remove('typing');
+      span.textContent = text; span._target = text;
       box.classList.remove('swap');
     }, reduced ? 0 : 280);
+  }
+  function showVersion() {
+    const h = $('.brand .title');
+    if (!h || !S.version) return;
+    let v = $('#app-ver');
+    if (!v) {
+      v = el('small', 'app-ver'); v.id = 'app-ver'; h.after(v);
+      v.tabIndex = 0; v.setAttribute('role', 'button');
+      v.addEventListener('click', openWhatsNew);
+      v.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openWhatsNew(); } });
+    }
+    const raw = String(S.version);
+    v.textContent = /^v/i.test(raw) ? raw : 'v' + raw;
+    v.title = 'Что нового в этой версии';
+    v.setAttribute('aria-label', 'Что нового');
   }
   function activeSession() { return S.sessions.find((s) => s.id === S.activeId); }
   function patchSession(updated) {
     if (!updated) return;
     const i = S.sessions.findIndex((s) => s.id === updated.id);
+    const old = i >= 0 ? S.sessions[i] : null;
+    if (LIVE[updated.id] && (updated.count > 0 || (old && updated.title !== old.title))) delete LIVE[updated.id];
     if (i >= 0) S.sessions[i] = updated;
     renderSessions();
-    if (updated.id === S.activeId) setTopbarTitle(updated.title);
+    if (updated.id === S.activeId) setTopbarTitle(titleOf(updated), { type: true });
   }
 
   async function selectSession(id, { force = false } = {}) {
@@ -311,7 +384,7 @@
     closeKbMenu();
     renderSessions();
     const sess = activeSession();
-    if (sess) setTopbarTitle(sess.title);
+    if (sess) setTopbarTitle(titleOf(sess));
     loadLibrary();
     const thread = $('#thread');
     thread.classList.remove('entering');
@@ -329,6 +402,7 @@
     qInput.value = S.drafts[id] || '';
     autosize();
     updateHasText();
+    liveTitleSync();
     const note = S.notices[id];
     if (note) { delete S.notices[id]; showError(note); }
     syncDock();
@@ -379,6 +453,7 @@
   async function deleteSession(li) {
     const id = li.dataset.id;
     if (S.picker && id === S.activeId) await cancelPicker();
+    await absorbSession(id);                       // its tokens and roubles stay in the statistics
     const r = await call('delete_session', id);
     if (!r.ok) return showToastError(r.error);
     const wasActive = id === S.activeId;
@@ -726,20 +801,99 @@
     if (!s || !s.total || (!p.inn && !p.out)) return null;
     return s.inn === null ? { rub: rubOf(0, 0, s.total, p), approx: true } : { rub: rubOf(s.inn, s.out, 0, p), approx: false };
   }
+  /* Spend by day. It is kept on this computer apart from the sessions, so deleting a session loses nothing:
+     answers are absorbed into the ledger as they arrive, at start-up for the old sessions, and before a session is deleted. */
+  const LEDGER = 'nc-spend-ledger', IDS = 'nc-spend-ids', SEEN = 'nc-spend-seen';
+  const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const mergeDay = (a, b) => { a.inn += b.inn; a.out += b.out; a.unsplit += b.unsplit; a.total += b.total; };
+  function ledger() { try { return JSON.parse(store.get(LEDGER, '{}')) || {}; } catch (e) { return {}; } }
+  function ledgerPut(L, sp, key) {
+    const d = L[key] || (L[key] = { inn: 0, out: 0, unsplit: 0, total: 0 });
+    d.total += sp.total;
+    if (sp.inn === null) d.unsplit += sp.total; else { d.inn += sp.inn; d.out += sp.out; }
+  }
+  function ledgerSave(L) {
+    const cut = dayKey(new Date(Date.now() - 400 * 864e5));       // very old days are folded into «earlier»
+    Object.keys(L).forEach((k) => {
+      if (k !== 'earlier' && k < cut) { mergeDay(L.earlier || (L.earlier = { inn: 0, out: 0, unsplit: 0, total: 0 }), L[k]); delete L[k]; }
+    });
+    store.set(LEDGER, JSON.stringify(L));
+  }
+  function idsGet() { try { return new Set(JSON.parse(store.get(IDS, '[]'))); } catch (e) { return new Set(); } }
+  function idsSave(set) { store.set(IDS, JSON.stringify([...set].slice(-8000))); }
+  function absorbMessages(sid, messages) {                        // every answer is counted once, by its id
+    const ids = idsGet(), L = ledger();
+    let n = 0;
+    (messages || []).forEach((m) => {
+      if (!m || m.role === 'user' || !m.usage || m.id == null) return;
+      const key = sid + ':' + m.id;
+      if (ids.has(key)) return;
+      ids.add(key); n++;
+      const sp = splitUsage(m.usage);
+      if (!sp || !sp.total) return;
+      const raw = m.ts != null ? m.ts : m.created != null ? m.created : m.created_at != null ? m.created_at : m.time != null ? m.time : m.timestamp;
+      let when = null;
+      if (raw != null) { const t = new Date(typeof raw === 'number' ? (raw < 1e12 ? raw * 1000 : raw) : raw); if (!isNaN(t)) when = t; }
+      ledgerPut(L, sp, when ? dayKey(when) : 'earlier');          // no date known: it goes to «earlier»
+    });
+    if (n) { ledgerSave(L); idsSave(ids); }
+    return n;
+  }
+  async function absorbSession(sid) {
+    try { const r = await call('get_messages', sid); if (r && r.ok) absorbMessages(sid, r.data); } catch (e) { /* the ledger stays as it was */ }
+  }
+  const absorbTimers = {};
+  function scheduleAbsorb(sid) { clearTimeout(absorbTimers[sid]); absorbTimers[sid] = setTimeout(() => absorbSession(sid), 1500); }
+  async function backfillSpend() {                                 // old sessions, once, quietly
+    let seen = {};
+    try { seen = JSON.parse(store.get(SEEN, '{}')) || {}; } catch (e) { seen = {}; }
+    for (const sess of S.sessions.slice()) {
+      if (seen[sess.id] === sess.count) continue;
+      await absorbSession(sess.id);
+      seen[sess.id] = sess.count;
+      store.set(SEEN, JSON.stringify(seen));
+      await sleep(60);
+    }
+  }
+  function spendSummary() {
+    const L = ledger(), p = price(), now = new Date();
+    const cost = (d) => rubOf(d.inn, d.out, d.unsplit, p);
+    const sum = (days) => {
+      const t = { total: 0, rub: 0 };
+      for (let i = 0; i < days; i++) {
+        const d = L[dayKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() - i))];
+        if (d) { t.total += d.total; t.rub += cost(d); }
+      }
+      return t;
+    };
+    const all = { total: 0, rub: 0 };
+    Object.keys(L).forEach((k) => { all.total += L[k].total; all.rub += cost(L[k]); });
+    const earlier = L.earlier ? { total: L.earlier.total, rub: cost(L.earlier) } : null;
+    const days = [];
+    for (let i = 13; i >= 0; i--) {
+      const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i), d = L[dayKey(dt)];
+      days.push({ date: dayKey(dt), total: d ? d.total : 0, rub: d ? cost(d) : 0 });
+    }
+    return { day: sum(1), week: sum(7), month: sum(30), all, earlier, days };
+  }
   const spendBy = {};                                   // sessionId -> tally of the answers of that session
   const freshSpend = () => ({ ids: new Set(), total: 0, inn: 0, out: 0, unsplit: 0 });
-  function noteUsage(sid, id, u) {
+  function noteUsage(sid, id, u, isLive) {
     const s = splitUsage(u);
     if (!s || !s.total) return;
     const t = spendBy[sid] || (spendBy[sid] = freshSpend());
     if (id != null) { if (t.ids.has(id)) return; t.ids.add(id); }
     t.total += s.total;
     if (s.inn === null) t.unsplit += s.total; else { t.inn += s.inn; t.out += s.out; }
+    if (isLive && id != null) {
+      const key = sid + ':' + id, ids = idsGet();
+      if (!ids.has(key)) { ids.add(key); idsSave(ids); const L = ledger(); ledgerPut(L, s, dayKey()); ledgerSave(L); }
+    }
     renderSpend();
   }
   function resetSpend(sid, messages) {
     spendBy[sid] = freshSpend();
-    (messages || []).forEach((m) => { if (m && m.role === 'assistant' && m.usage) noteUsage(sid, m.id, m.usage); });
+    (messages || []).forEach((m) => { if (m && m.role !== 'user' && m.usage) noteUsage(sid, m.id, m.usage); });
     renderSpend();
   }
   let spendRaf = 0;
@@ -1128,6 +1282,7 @@
     }
     delete S.runs[sid];
     patchSession(d.session);
+    scheduleAbsorb(sid);
     if (sid === S.activeId) {
       afterAnswer(d);
       if (d.kind === 'explain' || d.kind === 'chat') d.question_text = run.text;
@@ -1506,7 +1661,8 @@
     const worked = d.items.some((i) => i.verdict !== 'pending' && i.verdict !== 'skipped');
     const failedText = d.error || 'Что-то пошло не так. Попробуйте ещё раз.';
     const meta = { document: d.document, document_id: d.document_id, id: d.message_id, reasoning: d.reasoning, usage: d.usage };
-    if (sid === S.activeId && d.usage) noteUsage(sid, d.message_id, d.usage);
+    scheduleAbsorb(sid);
+    if (sid === S.activeId && d.usage) noteUsage(sid, d.message_id, d.usage, true);
     if (live) {
       if (d.state === 'cancelled') run.card.finish('Проверка была остановлена. Готовые результаты сохранены.', meta);
       else if (d.state === 'failed' && worked) run.card.finish(d.error, meta);
@@ -1701,99 +1857,84 @@
     paintMarks();
   }
 
-  /* The scan. Nothing in the list is scrolled or moved: the eye of a folder walks toward the folder icon,
-     takes a magnifying glass, the folder pulls its files out one by one (pdf, txt ...) and the eye examines each.
-     Marks pop up, coloured signs fly into the eye. Then the eye walks back, looking the way it is going. */
+  /* The scan. Nothing in the list is scrolled or moved. The eye of a folder rises above it and looks down,
+     the folder sends its files up one by one (pdf, txt ...), the eye reads them with a magnifying glass under a
+     soft living beam, marks pop up on the files, then the eye floats back, looking where it is going. */
   const scanEye = (() => {
     const node = document.createElement('div');       // kept so renderKb()'s «keep» still works
     node.className = 'scan-fx';
     node.setAttribute('aria-hidden', 'true');
     const LENS = '<svg class="lens" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">' +
       '<circle class="lens-glass" cx="17" cy="17" r="13"/><path class="lens-shine" d="M9.5 13.5a9 9 0 0 1 6-4.6" stroke-width="1.8"/><path d="M26.5 26.5l11 11" stroke-width="3.2"/></svg>';
-    const KIND = { hit: 'mkHit', weak: 'mkWeak', none: 'mkNone' };
-    let token = 0;
-    const live = new Set();                             // {stage, eye} of folders being scanned
-    const scl = () => S.scale || 1;
-    function rel(n, head) {
-      const h = head.getBoundingClientRect(), r = n.getBoundingClientRect(), k = scl();
-      return { x: (r.left - h.left) / k, y: (r.top - h.top) / k, w: r.width / k, h: r.height / k };
-    }
+    let token = 0, runs = 0;
+    const live = new Set();
+    const layer = () => $('#scan-layer') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'scan-layer' }));
     const extOf = (name) => { const m = /\.([A-Za-z0-9]{2,5})$/.exec(name || ''); return m ? m[1].toUpperCase() : 'ФАЙЛ'; };
+    const T = (x, y, sc) => `translate(${x}px,${y}px) scale(${sc})`;
 
-    function resetEye(eye) {
-      eye.classList.remove('looking', 'examine', 'gulp');
-      const fb0 = eye.closest('.kb-folder'); if (fb0) fb0.classList.remove('peeking');
-      ['--dx', '--lx', '--ly'].forEach((p) => eye.style.removeProperty(p));
-      const l = eye.querySelector('.lens'); if (l) l.remove();
-    }
     function cancel() {
       token++;
-      live.forEach((o) => { o.stage.remove(); resetEye(o.eye); });
+      live.forEach((o) => { o.wrap.remove(); o.eye.classList.remove('away'); o.fb.classList.remove('peeking'); });
       live.clear();
     }
-    function fly(stage, kind, sx, sy, tx, ty, eye) {
-      const mk = (cls, html, color) => {
-        const g = el('span', cls, html);
-        if (color) g.style.background = color;
-        g.style.left = (sx - 10) + 'px'; g.style.top = (sy - 10) + 'px';
-        stage.append(g);
-        return g;
-      };
-      const path = (lift) => [
-        { transform: 'translate(0,0) scale(.3)', opacity: 0 },
-        { transform: `translate(${-lift}px,-10px) scale(1.15)`, opacity: 1, offset: 0.3 },
-        { transform: `translate(${tx - sx}px,${ty - sy}px) scale(.25)`, opacity: 0.15 },
-      ];
-      const g = mk('scan-glyph mk-' + kind, ICONS[KIND[kind]]);
-      g.animate(path(0), { duration: 600, easing: 'cubic-bezier(.55,0,.25,1)' }).onfinish = () => g.remove();
-      ['var(--accent)', 'var(--gold)', 'var(--yes)'].forEach((c, i) => {
-        const d = mk('scan-dot', '', c);
-        d.animate(path((i - 1) * 12), { duration: 560 + i * 60, delay: 40 + i * 50, easing: 'cubic-bezier(.55,0,.25,1)', fill: 'backwards' })
-          .onfinish = () => d.remove();
-      });
-      setTimeout(() => { eye.classList.remove('gulp'); void eye.offsetWidth; eye.classList.add('gulp'); }, 580);
-    }
-
     async function scanFolder(fb, my) {
       const head = $('.kb-fhead', fb), eye = $('.kb-eye', fb), icon = $('.kb-ficon', head);
       const files = [...fb.querySelectorAll('.kb-file')];
-      const stage = el('div', 'scan-stage', '<i class="scan-beam"></i><div class="peek-slot"></div>');
-      head.append(stage);
-      const rec = { stage, eye };
-      live.add(rec);
-      const slot = $('.peek-slot', stage), beam = $('.scan-beam', stage);
-      const ir = rel(icon, head), er = rel(eye, head), hh = head.getBoundingClientRect().height / scl();
-      const left = ir.x + ir.w + 4;
-      const cw = Math.max(88, Math.min(172, (er.x - left - 8) * 0.62));
-      const D = Math.max(0, er.x - (left + cw + 8));    // how far the eye walks toward the folder
-      slot.style.left = left + 'px';
-      slot.style.width = cw + 'px';
-      const ex = er.x - D + er.w / 2, ey = er.y + er.h / 2;
-      beam.style.clipPath = `polygon(${ex}px ${ey}px, ${left + cw}px ${hh / 2 - 15}px, ${left + cw}px ${hh / 2 + 15}px)`;
+      const quiet = () => { files.forEach(paintRowMark); if (!fb.classList.contains('open')) paintRowMark(head); };
+      const lr = kbList.getBoundingClientRect(), H = head.getBoundingClientRect();
+      if (H.bottom < lr.top || H.top > lr.bottom) return quiet();       // the folder is out of sight: no show
+      const I = icon.getBoundingClientRect(), E = eye.getBoundingClientRect();
+      const u = Math.max(0.8, Math.min(1.8, E.width / 30));
+      const ew = 34 * u, ch = 30 * u, cw = 142 * u;
+      const fx = I.left + I.width / 2, fy = I.top + I.height / 2;
+      const ex0 = E.left + E.width / 2, ey0 = E.top + E.height / 2;
+      const cx = Math.max(cw / 2 + 8, Math.min(innerWidth - cw / 2 - 8, fx + 38 * u)), ex = cx;
+      let ey = H.top - 58 * u, cy = H.top - 20 * u;
+      if (ey < ew / 2 + 8) { ey = ew / 2 + 8; cy = ey + ew / 2 + 12 * u + ch / 2; }
 
-      fb.classList.add('peeking');                      // the folder opens its flap
-      eye.insertAdjacentHTML('beforeend', LENS);       // the magnifying glass
-      eye.classList.add('looking');
-      eye.style.setProperty('--lx', '-2.4px');          // looks toward the folder
-      eye.style.setProperty('--dx', (-D) + 'px');
-      await sleep(680);
+      const wrap = el('div', 'scan-run');
+      const rec = { wrap, eye, fb };
+      live.add(rec);
+      const pts = (hw) => `M${ex} ${ey + ew * 0.1}L${cx - hw} ${cy - ch * 0.1}L${cx + hw} ${cy - ch * 0.1}Z`;
+      wrap.innerHTML = '<svg class="sb" width="100%" height="100%" aria-hidden="true"><defs>' +
+        '<filter id="sbf1" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="13"/></filter>' +
+        '<filter id="sbf2" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5"/></filter>' +
+        `<linearGradient id="sbg" gradientUnits="userSpaceOnUse" x1="${ex}" y1="${ey}" x2="${cx}" y2="${cy}">` +
+        '<stop offset="0" style="stop-color:var(--accent);stop-opacity:.55"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:.06"/></linearGradient></defs>' +
+        `<path class="sb-glow" d="${pts(cw * 0.66)}" filter="url(#sbf1)"/>` +
+        `<path class="sb-core" d="${pts(cw * 0.3)}" filter="url(#sbf2)" style="transform-origin:${ex}px ${ey}px"/></svg>`;
+      const pulse = el('i', 'sb-pulse');
+      pulse.style.cssText = `width:${26 * u}px;height:${26 * u}px;left:${-13 * u}px;top:${-13 * u}px`;
+      const fe = el('div', 'fly-eye', EYE + LENS);       // the eye that floats up
+      fe.style.cssText = `width:${ew}px;height:${ew}px;left:${-ew / 2}px;top:${-ew / 2}px;--ew:${ew}px;transform:${T(ex0, ey0, 0.6)}`;
+      wrap.append(pulse, fe);
+      layer().append(wrap);
+      eye.classList.add('away');
+      fb.classList.add('peeking');
+      void fe.offsetWidth;
+      fe.style.setProperty('--ly', (1.8).toFixed(1) + 'px');           // looks down at the folder
+      fe.style.transform = T(ex, ey, 1);
+      await sleep(960);
       if (my !== token) return;
-      eye.classList.add('examine');
-      beam.classList.add('on');
+      fe.classList.add('read');
+      wrap.classList.add('on');
+      const pa = pulse.animate([{ transform: T(ex, ey, 0.4), opacity: 0 }, { opacity: 0.9, offset: 0.25 }, { transform: T(cx, cy, 1.1), opacity: 0 }],
+        { duration: 900, iterations: Infinity, easing: 'ease-in-out' });
 
       const step = Math.max(1, Math.ceil(files.length / 10));
       const groups = [];
       for (let i = 0; i < files.length; i += step) groups.push(files.slice(i, i + step));
-      const dwell = Math.min(320, Math.max(170, 2200 / Math.max(1, groups.length)));
+      const dwell = Math.min(420, Math.max(240, 3000 / Math.max(1, groups.length)));
       for (const grp of groups) {
         if (my !== token) return;
         const name = $('.kb-fn', grp[0]).textContent, ext = extOf(name);
         const card = el('div', 'peek-card', `<b class="pk-ext e-${ext.toLowerCase()}">${ext}</b><span class="pk-name"></span>`);
         $('.pk-name', card).textContent = name;
-        slot.append(card);
-        card.animate([{ transform: 'translateX(-106%)' }, { transform: 'translateX(0)' }],
-          { duration: 320, easing: 'cubic-bezier(.2,.9,.3,1.08)', fill: 'both' });
-        await sleep(dwell * 0.6);                        // the eye looks it over
+        card.style.cssText = `width:${cw}px;height:${ch}px;left:${-cw / 2}px;top:${-ch / 2}px;opacity:0;transform:${T(fx, fy, 0.3)}`;
+        wrap.append(card);
+        card.animate([{ transform: T(fx, fy, 0.3), opacity: 0 }, { transform: T(cx, cy, 1), opacity: 1 }],
+          { duration: 680, easing: 'cubic-bezier(.16,.8,.2,1)', fill: 'forwards' });   // the file flies up out of the folder
+        await sleep(680 + dwell * 0.5);                                              // the eye reads it
         if (my !== token) return;
         let best = null;
         grp.forEach((r) => {
@@ -1801,35 +1942,37 @@
           const m = S.marks[+r.dataset.doc];
           if (m && (!best || RANK[m] > RANK[best])) best = m;
         });
-        if (best) {
-          card.append(markEl(best));
-          fly(stage, best, left + cw - 14, hh / 2, ex, ey, eye);
-        }
-        await sleep(dwell * 0.4);
+        if (best) card.append(markEl(best));
+        await sleep(dwell * 0.5);
         if (my !== token) return;
-        card.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-106%)' }],
-          { duration: 240, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'both' });
-        await sleep(240);
+        card.animate([{ transform: T(cx, cy, 1), opacity: 1, filter: 'blur(0px)' }, { transform: T(ex, ey + ew * 0.3, 0.25), opacity: 0, filter: 'blur(6px)' }],
+          { duration: 620, easing: 'cubic-bezier(.45,0,.75,.3)', fill: 'forwards' }); // and floats on up to the eye
+        await sleep(540);
         card.remove();
       }
       if (my !== token) return;
-      beam.classList.remove('on');
-      eye.classList.remove('examine');
-      eye.style.setProperty('--lx', '2.6px');           // heading back: looks the way it goes
-      eye.style.setProperty('--ly', '0px');
-      const lens = eye.querySelector('.lens'); if (lens) lens.classList.add('out');
-      eye.style.setProperty('--dx', '0px');
-      await sleep(700);
+      pa.cancel();
+      wrap.classList.remove('on');
+      fe.classList.remove('read');
+      const lens = fe.querySelector('.lens'); if (lens) lens.classList.add('out');
+      await sleep(420);
+      if (my !== token) return;
+      const dx = ex0 - ex, dy = ey0 - ey, len = Math.hypot(dx, dy) || 1;
+      fe.style.setProperty('--lx', (dx / len * 2.6).toFixed(2) + 'px');   // looks the way it is going
+      fe.style.setProperty('--ly', (dy / len * 2.2).toFixed(2) + 'px');
+      await sleep(260);
+      fe.style.transform = T(ex0, ey0, 0.6);
+      await sleep(1000);
       if (my !== token) return;
       live.delete(rec);
-      stage.remove();
-      resetEye(eye);
+      wrap.remove();
+      eye.classList.remove('away');
+      fb.classList.remove('peeking');
       if (!fb.classList.contains('open')) paintRowMark(head);
     }
-
     async function run() {
       cancel();
-      const my = token;
+      const my = ++token;
       const folders = [...kbList.querySelectorAll('.kb-folder:not(.closed)')];
       if (!folders.length) return;
       if (reduced) { kbList.querySelectorAll('.kb-file').forEach(paintRowMark); paintMarks(); return; }
@@ -1867,7 +2010,7 @@
     scanEye.run(scanRows());
   }
   function afterAnswer(d) {
-    if (d && d.usage) noteUsage(S.activeId, d.message_id, d.usage);
+    if (d && d.usage) noteUsage(S.activeId, d.message_id, d.usage, true);
     if (!d || !d.scan) return;
     const had = S.scanShown === S.activeId;
     S.scanShown = null;
@@ -2518,10 +2661,37 @@
       grid.append(c);
     });
     body.append(grid);
-    const total = Math.max(1, d.yes + d.no + d.unclear);
-    const bar = el('div', 'share', `<i class="y" style="width:${(100 * d.yes) / total}%"></i><i class="n" style="width:${(100 * d.no) / total}%"></i><i class="u" style="width:${(100 * d.unclear) / total}%"></i>`);
-    const legend = el('div', 'legend', `<span><i style="background:var(--yes)"></i>Да ${d.yes}</span><span><i style="background:var(--no)"></i>Нет ${d.no}</span><span><i style="background:var(--accent)"></i>Уточнить ${d.unclear}</span>`);
-    body.append(bar, legend);
+    const sp = spendSummary(), pr = price(), hasPrice = !!(pr.inn || pr.out);
+    body.append(el('div', 'divider', '<b class="dot"></b><span>Потрачено</span>'));
+    const money = el('div', 'stat-grid');
+    [['Сегодня', sp.day], ['7 дней', sp.week], ['30 дней', sp.month]].forEach(([label, v], i) => {
+      const c = el('div', 'stat-card sm', '<b></b><small></small><span></span>');
+      c.style.setProperty('--i', i);
+      $('b', c).textContent = hasPrice ? fmtRub(v.rub) : fmtNum(v.total);
+      $('small', c).textContent = hasPrice ? fmtNum(v.total) + ' ток.' : 'токенов';
+      $('span', c).textContent = label;
+      money.append(c);
+    });
+    const tot = el('div', 'stat-card sm wide', '<b></b><small></small><span>Всего за всё время</span>');
+    tot.style.setProperty('--i', 3);
+    $('b', tot).textContent = hasPrice ? fmtRub(sp.all.rub) : fmtNum(sp.all.total) + ' ток.';
+    $('small', tot).textContent = (hasPrice ? fmtNum(sp.all.total) + ' ток.' : '') +
+      (sp.earlier && sp.earlier.total ? (hasPrice ? ' · ' : '') + 'без даты: ' + fmtNum(sp.earlier.total) + ' ток.' : '');
+    money.append(tot);
+    body.append(money);
+    const maxd = Math.max(1, ...sp.days.map((x) => x.total));
+    const sk = el('div', 'spark spend');
+    sp.days.forEach((x, i) => {
+      const col = el('div', x.total ? '' : 'zero');
+      col.style.height = (x.total ? Math.max(8, (100 * x.total) / maxd) : 4) + '%';
+      col.style.setProperty('--i', i);
+      col.title = `${x.date}: ${fmtNum(x.total)} ток.` + (hasPrice ? ' · ' + fmtRub(x.rub) : '');
+      sk.append(col);
+    });
+    body.append(sk, el('div', 'spark-axis', `<span>${sp.days[0].date.slice(5)}</span><span>${sp.days[13].date.slice(5)}</span>`));
+    body.append(el('p', 'hint', hasPrice
+      ? 'Учёт идёт по дням и не зависит от сессий: удалили сессию, а траты остались. Рубли считаются по ценам из настроек.'
+      : 'Укажите цену входа и выхода в настройках, и здесь появятся рубли. Пока считаются токены.'));
 
     body.append(el('div', 'divider', '<b class="dot"></b><span>Последние 14 дней</span>'));
     const max = Math.max(1, ...d.timeline.map((t) => t.count));
@@ -2689,17 +2859,40 @@
   }
   function showWhatsNew(d) {
     if ($('#whats-new')) return;
+    const scrim = el('div', 'wn-scrim');
+    scrim.id = 'wn-scrim';
     const box = el('div', 'whats-new');
     box.id = 'whats-new';
     box.innerHTML = '<header class="wn-head"><h2>Что нового в <span class="wn-ver"></span></h2>' +
       '<button class="icon-btn" id="wn-close" type="button" aria-label="Закрыть">✕</button></header><div class="wn-body rt"></div>';
     $('.wn-ver', box).textContent = d.version || '';
-    richBlocks($('.wn-body', box), d.notes || 'Обновление установлено.');
-    $('#wn-close', box).addEventListener('click', () => {
-      box.classList.add('closing');
-      setTimeout(() => box.remove(), 260);
-    });
-    document.body.append(box);
+    richBlocks($('.wn-body', box), d.notes || 'Загрузка…');
+    scrim.append(box);
+    document.body.append(scrim);
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    function close() {
+      document.removeEventListener('keydown', onKey);
+      scrim.classList.remove('open');
+      setTimeout(() => scrim.remove(), 320);
+    }
+    $('#wn-close', box).addEventListener('click', close);
+    scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+    document.addEventListener('keydown', onKey);
+    requestAnimationFrame(() => scrim.classList.add('open'));
+  }
+  /* The «Что нового» dialog: the changelog of the running version, opened from the version badge. */
+  async function openWhatsNew() {
+    if ($('#whats-new')) return;
+    showWhatsNew({ version: S.version, notes: '' });
+    const r = await call('changelog');
+    const box = $('#whats-new');
+    if (!box) return;
+    if (r && r.ok && r.data) {
+      $('.wn-ver', box).textContent = r.data.version || S.version;
+      richBlocks($('.wn-body', box), r.data.notes || 'Нет заметок об изменениях.');
+    } else {
+      richBlocks($('.wn-body', box), 'Не удалось загрузить список изменений. Проверьте подключение к интернету.');
+    }
   }
 
   async function installUpdate() {
@@ -2770,22 +2963,32 @@
   }
   function playUpdateArrival(b) {
     if (reduced) return;
-    const bc = document.createElement('i');
-    bc.className = 'update-beacon';
-    document.body.append(bc);
-    b.classList.add('pre');
-    requestAnimationFrame(() => {
-      const r = b.getBoundingClientRect();
-      bc.style.left = (r.left + r.width / 2) + 'px';
-      bc.style.top = (r.top + r.height / 2) + 'px';
-      bc.classList.add('blink');
-    });
-    setTimeout(() => {
-      bc.remove();
-      b.classList.remove('pre');
+    const natural = b.offsetWidth;                      // its real width, measured before it is folded
+    const r = b.getBoundingClientRect();
+    const tx = r.left + r.width / 2, ty = r.top + r.height / 2;
+    b.classList.add('pre');                              // takes no room and is invisible until the lights are done
+    const rig = el('div', 'spots');
+    document.body.append(rig);
+    const beam = (cls, sx) => {                          // a soft cone from above the screen to the button
+      const i = el('i', 'sp ' + cls);
+      const dx = tx - sx, dy = ty + 40, len = Math.hypot(dx, dy);
+      i.style.cssText = `left:${sx - 90}px;top:-40px;height:${len + 60}px;transform:rotate(${(Math.atan2(-dx, dy) * 180 / Math.PI).toFixed(2)}deg)`;
+      rig.append(i);
+    };
+    beam('sp-a', Math.max(30, tx - 260));
+    beam('sp-b', Math.min(innerWidth - 30, tx + 90));
+    const pool = el('i', 'sp sp-pool');
+    pool.style.cssText = `left:${tx - 110}px;top:${ty - 60}px`;
+    rig.append(pool);
+    setTimeout(() => {                                   // 3 blinks of 1 second are over: the button glides in
+      rig.remove();
+      b.style.maxWidth = '0px';
       b.classList.add('fly');
-      b.addEventListener('animationend', () => b.classList.remove('fly'), { once: true });
-    }, 1300);
+      void b.offsetWidth;
+      b.classList.remove('pre');
+      b.style.maxWidth = natural + 'px';
+      setTimeout(() => { b.classList.remove('fly'); b.style.maxWidth = ''; }, 1700);
+    }, 3050);
   }
   function showUpdateCta(info) {
     if (!info || !info.available || !info.install_url) return;
@@ -2852,7 +3055,7 @@
     btn.type = 'button';
     btn.title = 'Загрузки с edpro';
     btn.setAttribute('aria-label', 'Загрузки с edpro');
-    btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11m0 0l-4-4m4 4l4-4M5 19h14"/></svg>';
+    btn.innerHTML = ICONS.globe;                    // same icon style as «Сохранить сессию»
     const right = $('.topbar-right');
     if (right) right.insertBefore(btn, $('#gear'));
 
@@ -3004,6 +3207,8 @@
       ? 'Ключ API хранится в зашифрованном виде (защита Windows) и работает только под вашей учётной записью.'
       : 'Ключ API хранится в файле настроек на этом компьютере.';
     $('#version-line').textContent = 'Версия ' + S.version;
+    const vl = $('#version-line');
+    if (vl && !vl._wn) { vl._wn = true; vl.style.cursor = 'pointer'; vl.title = 'Что нового в этой версии'; vl.addEventListener('click', openWhatsNew); }
     $('#price-in').value = store.get('nc-price-in', '');
     $('#price-out').value = store.get('nc-price-out', '');
     fillHotkeys();
@@ -3089,7 +3294,7 @@
       else if (e.event === 'dl_error') { if (dlUI) { dlUI.indeterminate(false); dlUI.busy(false); } if (dlUI) dlUI.status('Ошибка: ' + (e.message || '')); }
       else if (e.event === 'session_title') {
         const s = S.sessions.find((x) => x.id === e.session_id);
-        if (s) { s.title = e.title; renderSessions(); if (s.id === S.activeId) setTopbarTitle(e.title); }
+        if (s) { s.title = e.title; delete LIVE[s.id]; renderSessions(); if (s.id === S.activeId) setTopbarTitle(e.title, { type: true }); }
       }
     },
   };
@@ -3148,7 +3353,7 @@
     });
 
     $('#composer').addEventListener('submit', (e) => { e.preventDefault(); submit(); });
-    qInput.addEventListener('input', () => { autosize(); updateHasText(); });
+    qInput.addEventListener('input', () => { autosize(); updateHasText(); liveTitleSync(); });
     qInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); }
     });
@@ -3223,6 +3428,7 @@
     const d = r.data;
     S.settings = d.settings;
     S.version = d.version;
+    showVersion();
     S.features = d.features || {};
     applyScale(d.settings.scale || 1);
     S.sessions = d.sessions;
@@ -3244,6 +3450,7 @@
     qInput.focus();
     setupDownloads();
     setupTrash();
+    setTimeout(backfillSpend, 4000);
     refreshTrash();
     setTimeout(autoCheckUpdate, 1000);   // one silent check on open; a top button appears if an update is ready
     setTimeout(checkWhatsNew, 800);      // show «что нового» once after an in-app update
