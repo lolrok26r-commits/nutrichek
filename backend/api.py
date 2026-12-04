@@ -18,7 +18,7 @@ import uuid
 import webbrowser
 from typing import Any, Callable
 
-from . import __version__, describe, downloader, exporters, ocr, updater
+from . import __version__, describe, downloader, exporters, ocr, prompts, updater
 from .history import build_history
 from .ai_client import AiClient, Usage
 from .batch import MAX_CLAIMS, answer_many, items_to_csv, items_to_docx, parse_claims, summarize
@@ -257,6 +257,23 @@ class Api:
     @_safe
     def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
         return self._storage.rename_session(session_id, title)
+
+    @_safe
+    def name_session(self, session_id: str, question: str) -> dict[str, Any] | None:
+        """Ask the model for a short session title (the UI calls this after the first message)."""
+        session = self._storage.get_session(session_id)
+        if not session:
+            raise err("session_gone")
+        usage = Usage()
+        chat = self._chat({}, usage)
+        raw = chat([{"role": "user", "content": prompts.title_request(question)}], max_tokens=24)
+        title = self._clean_title(raw or "")
+        if not title:
+            return None
+        renamed = self._storage.rename_session(session_id, title)
+        if renamed:
+            self._emit("session_title", session_id=session_id, title=title)
+        return renamed
 
     @_safe
     def pin_session(self, session_id: str, pinned: bool) -> list[dict[str, Any]]:
