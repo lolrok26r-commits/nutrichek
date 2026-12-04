@@ -222,23 +222,13 @@
   const LIVE = {};                                    // sessionId -> text typed so far as the question (shown as the title)
   const titleOf = (s) => LIVE[s.id] || s.title;
   const sizeTitle = (box, text) => { if (box) box.dataset.len = text.length > 70 ? 'xl' : text.length > 38 ? 'l' : 's'; };
-  function typeInto(node, text) {                     // erase the differing tail, then write the new one letter by letter
-    if (node._target === text) return;
+  function typeInto(node, text) {                     // set the title directly: no erase, no flicker
+    if (!node) return;
     node._target = text;
     clearInterval(node._tt);
     node.title = text;
-    const cur0 = node.textContent;
-    if (reduced || !cur0) { node.textContent = text; node.classList.remove('typing'); return; }
-    if (cur0 === text) { node.classList.remove('typing'); return; }
-    let p = 0;
-    while (p < cur0.length && p < text.length && cur0[p] === text[p]) p++;
-    node.classList.add('typing');
-    node._tt = setInterval(() => {
-      const cur = node.textContent;
-      if (cur.length > p) node.textContent = cur.slice(0, Math.max(p, cur.length - 3));
-      else if (cur.length < text.length) node.textContent = text.slice(0, cur.length + 1);
-      else { clearInterval(node._tt); node.classList.remove('typing'); }
-    }, 22);
+    if (node.textContent !== text) node.textContent = text;
+    node.classList.remove('typing');
   }
   function pruneLive() {                              // a typed title with no question behind it is dropped
     Object.keys(LIVE).forEach((id) => {
@@ -1282,6 +1272,7 @@
     }
     delete S.runs[sid];
     patchSession(d.session);
+    if (d.session && (d.session.count || 0) <= 1 && run.mode !== 'chat') call('name_session', sid, run.text);
     scheduleAbsorb(sid);
     if (sid === S.activeId) {
       afterAnswer(d);
