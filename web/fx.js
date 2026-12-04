@@ -15,6 +15,11 @@
   function wake() { if (!running) { running = true; requestAnimationFrame(loop); } }
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
+  // Last pointer position: the thumb stays visible while the pointer is at the right edge of a
+  // scroller, even though the thumb is a separate element (pointerenter/pointerleave alone race).
+  var ptr = { x: null, y: null };
+  addEventListener('pointermove', function (e) { ptr.x = e.clientX; ptr.y = e.clientY; wake(); }, { passive: true });
+
   /* smooth, water-like wheel scrolling: the target moves at once, the page flows after it */
   function glide(b) {
     if (b.anim) return;
@@ -35,7 +40,7 @@
     th.className = 'wsb';
     th.innerHTML = '<i></i>';
     layer.appendChild(th);
-    var b = { sc: sc, th: th, y: 0, h: 0, st: 0, op: 0, until: 0, drag: false, hover: false, ready: false, goal: null, anim: false };
+    var b = { sc: sc, th: th, y: 0, h: 0, st: 0, op: 0, until: 0, drag: false, hover: false, hoverThumb: false, ready: false, goal: null, anim: false };
     sc._wsb = b; bars.add(b);
 
     b.tick = function () {
@@ -43,9 +48,15 @@
       var r = sc.getBoundingClientRect(), ch = sc.clientHeight, sh = sc.scrollHeight;
       var can = r.width > 0 && r.height > 40 && sh > ch + 2;
       var want = 0;
-      if (can && (b.drag || b.hover || performance.now() < b.until)) {
-        var hit = document.elementFromPoint(r.right - 8, r.top + r.height / 2);
-        want = hit && (sc.contains(hit) || th.contains(hit)) ? 1 : 0;
+      if (can) {
+        var now = performance.now();
+        var nearEdge = ptr.x != null && ptr.x >= r.right - 18 && ptr.y >= r.top && ptr.y <= r.bottom;
+        if (b.drag || b.hover || b.hoverThumb || now < b.until || nearEdge) {
+          var probeX = ptr.x != null ? ptr.x : r.right - 8;
+          var probeY = ptr.y != null ? ptr.y : r.top + r.height / 2;
+          var hit = document.elementFromPoint(probeX, probeY);
+          want = hit && (sc.contains(hit) || th.contains(hit)) ? 1 : 0;
+        }
       }
       var tH = Math.max(34, (r.height - 8) * ch / Math.max(1, sh));
       var travel = r.height - 8 - tH;
@@ -56,7 +67,7 @@
       b.h += (tH - b.h) * 0.2;
       var v = b.y - prev;
       b.st += (Math.min(36, Math.abs(v) * 2.4) - b.st) * 0.3;   // it stretches while it moves
-      b.op += (want - b.op) * 0.18;
+      b.op += ((b.drag ? 1 : want) - b.op) * 0.18;      // while dragging the thumb never fades
       var yy = b.y - (v > 0 ? b.st : 0);
       th.style.height = (b.h + b.st) + 'px';
       th.style.transform = 'translate3d(' + (r.right - 14) + 'px,' + yy + 'px,0)';
@@ -72,6 +83,11 @@
     }, { passive: true });
     sc.addEventListener('pointerenter', function () { b.hover = true; wake(); });
     sc.addEventListener('pointerleave', function () { b.hover = false; wake(); });
+    // The thumb is a separate element above the scroller, so moving onto it fires pointerleave on
+    // the scroller. Keep it shown while the pointer is on the thumb, otherwise it hides under the
+    // cursor and cannot be grabbed.
+    th.addEventListener('pointerenter', function () { b.hoverThumb = true; wake(); });
+    th.addEventListener('pointerleave', function () { b.hoverThumb = false; wake(); });
     sc.addEventListener('wheel', function (e) {
       if (reduced || e.ctrlKey || e.shiftKey || e.defaultPrevented) return;
       if (e.target.closest && e.target.closest('textarea')) return;
@@ -88,7 +104,7 @@
 
     th.addEventListener('pointerdown', function (e) {
       e.preventDefault();
-      th.setPointerCapture(e.pointerId);
+      try { th.setPointerCapture(e.pointerId); } catch (err) { /* pointer capture is optional */ }
       b.drag = true; b.goal = null; th.classList.add('drag');
       var y0 = e.clientY, s0 = sc.scrollTop;
       var travel = Math.max(1, sc.getBoundingClientRect().height - 8 - b.h);
@@ -97,8 +113,11 @@
       function up() {
         b.drag = false; th.classList.remove('drag');
         th.removeEventListener('pointermove', mv); th.removeEventListener('pointerup', up); th.removeEventListener('pointercancel', up);
+        window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
       }
       th.addEventListener('pointermove', mv); th.addEventListener('pointerup', up); th.addEventListener('pointercancel', up);
+      // keep dragging even if the pointer leaves the thumb, the scroller or the window
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
       wake();
     });
     if (window.ResizeObserver) {
