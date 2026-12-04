@@ -57,24 +57,34 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
     tag = str(data.get("tag_name") or "")
     assets = data.get("assets") or []
 
-    def pick(pred: Callable[[str], bool]) -> str | None:
+    def pick_asset(pred: Callable[[str], bool]) -> dict[str, Any] | None:
         for a in assets:
-            url = a.get("browser_download_url")
-            if url and pred(str(a.get("name", "")).lower()):
-                return str(url)
+            if a.get("browser_download_url") and pred(str(a.get("name", "")).lower()):
+                return a
         return None
 
+    def api_of(a: dict[str, Any] | None) -> str | None:
+        if not a:
+            return None
+        # Download through api.github.com: some networks reset plain github.com downloads, while the
+        # API asset endpoint redirects to release-assets.githubusercontent.com and works.
+        return str(a.get("url") or a.get("browser_download_url") or "")
+
     # Prefer the plain single-file build: the app replaces its own exe instead of running a new installer.
-    exe_url = pick(lambda n: n == "nutrichek.exe") or pick(lambda n: n.endswith(".exe") and "setup" not in n)
-    setup_url = pick(lambda n: n.endswith(".exe") and "setup" in n)
-    dmg_url = pick(lambda n: n.endswith(".dmg"))
+    exe_asset = pick_asset(lambda n: n == "nutrichek.exe") or pick_asset(lambda n: n.endswith(".exe") and "setup" not in n)
+    setup_asset = pick_asset(lambda n: n.endswith(".exe") and "setup" in n)
+    dmg_asset = pick_asset(lambda n: n.endswith(".dmg"))
+    exe_url = str(exe_asset.get("browser_download_url")) if exe_asset else None
+    setup_url = str(setup_asset.get("browser_download_url")) if setup_asset else None
+    dmg_url = str(dmg_asset.get("browser_download_url")) if dmg_asset else None
     asset_url = exe_url or setup_url
     if sys.platform == "win32":
-        install_url = asset_url
+        install_asset = exe_asset or setup_asset
     elif sys.platform == "darwin":
-        install_url = dmg_url
+        install_asset = dmg_asset
     else:
-        install_url = dmg_url or asset_url
+        install_asset = dmg_asset or exe_asset or setup_asset
+    install_url = api_of(install_asset)
     page = data.get("html_url")
     return {
         "current": current,
@@ -119,7 +129,7 @@ def download(url: str, progress: Callable[[float], None] | None = None) -> str:
     folder = tempfile.mkdtemp(prefix="nutrichek-update-")
     name = os.path.basename(urlparse(url).path) or "NutriChek.exe"
     path = os.path.join(folder, name)
-    req = urllib.request.Request(url, headers={"User-Agent": "NutriChek"})
+    req = urllib.request.Request(url, headers={"User-Agent": "NutriChek", "Accept": "application/octet-stream"})
     try:
         with urllib.request.urlopen(req, timeout=60, context=ssl_context()) as resp, open(path, "wb") as out:
             total = int(resp.headers.get("Content-Length") or 0)
