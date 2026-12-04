@@ -195,3 +195,10 @@ def chat_user_message(question: str, history: list | None = None, ask_title: boo
         parts.append(memory)
     parts.append(question.strip())
     return "\n\n".join(parts)
+
+
+def title_request(question: str) -> str:
+    """A tiny one-shot request that asks the model for a short session title."""
+    return ("Give this conversation a very short title: 2-4 words, in the same language as the "
+            "message, no quotes and no final dot. Reply with the title only.\n\n"
+            f"Message: {question[:400]}")
