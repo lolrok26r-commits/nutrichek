@@ -168,7 +168,7 @@ class DarkStartTests(unittest.TestCase):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         with open(os.path.join(root, "web", "index.html"), encoding="utf-8") as fh:
             html = fh.read()
-        self.assertLess(html.index('src="boot.js"'), html.index('<link rel="stylesheet" href="style.css">'))
+        self.assertLess(html.index('src="boot.js'), html.index('href="style.css'))
         self.assertIn('html[data-theme="dark"] { background: #0E1117', html)
         self.assertTrue(os.path.isfile(os.path.join(root, "web", "boot.js")))
 
