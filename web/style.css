@@ -364,7 +364,7 @@ svg { display: block; }
 #thread-wrap { padding: 0 clamp(12px, 2.8vw, 32px); }
 #thread { max-width: 780px; margin: 0 auto; padding: 18px 0 24px; display: flex; flex-direction: column; gap: 16px; transition: opacity .35s var(--ease), filter .35s var(--ease); min-height: 100%; }
 #thread.leaving { opacity: 0; filter: blur(5px); transition-duration: .25s; }
-#thread.entering > * { animation-name: appearUp; animation-duration: .35s; }
+#thread.entering > *:not(.empty-state) { animation-name: appearUp; animation-duration: .35s; }
 
 .empty-state { margin: auto; text-align: center; padding: 40px 10px; max-width: 460px; animation: appear .6s var(--ease) backwards; }
 .empty-state .ring { width: 74px; height: 74px; margin: 0 auto 22px; color: var(--accent); }
