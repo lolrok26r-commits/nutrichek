@@ -2145,26 +2145,29 @@
       const ew = 34 * u, ch = 30 * u, cw = 142 * u;
       const fx = I.left + I.width / 2, fy = I.top + I.height / 2;
       const ex0 = E.left + E.width / 2, ey0 = E.top + E.height / 2;
-      const cx = Math.max(cw / 2 + 8, Math.min(innerWidth - cw / 2 - 8, fx + 38 * u)), ex = cx;
-      let ey = H.top - 58 * u, cy = H.top - 20 * u;
-      if (ey < ew / 2 + 8) { ey = ew / 2 + 8; cy = ey + ew / 2 + 12 * u + ch / 2; }
+      const cx = Math.max(cw / 2 + 8, Math.min(innerWidth - cw / 2 - 8, I.left + cw / 2 - 4 * u)), ex = cx;
+      const cy = I.top - ch / 2 + 6 * u;                                  // a file stands out of the folder, just above its icon
+      const ey = Math.max(ew / 2 + 8, cy - ch / 2 - 42 * u);               // the eye looks down at it from above
+      const topY = cy - ch / 2, py = ey + ew * 0.16;                       // where the beam lands / where it starts (the pupil)
 
       const wrap = el('div', 'scan-run');
       const rec = { wrap, eye, fb };
       live.add(rec);
-      const pts = (hw) => `M${ex} ${ey + ew * 0.1}L${cx - hw} ${cy - ch * 0.1}L${cx + hw} ${cy - ch * 0.1}Z`;
+      // a flashlight-like beam: narrow at the pupil, wide where it lands, brightest at the source, edges blurred
+      const tri = (hw, tip, ty) => `M${ex - tip} ${py}L${cx - hw} ${ty}L${cx + hw} ${ty}L${ex + tip} ${py}Z`;
+      const blur = (id, sd) => `<filter id="${id}" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="${sd}"/></filter>`;
+      const grad = (id, stops) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${ex}" y1="${py}" x2="${cx}" y2="${topY + ch * 0.3}">${stops}</linearGradient>`;
+      const stop = (o, c, a) => `<stop offset="${o}" style="stop-color:${c};stop-opacity:${a}"/>`;
       wrap.innerHTML = '<svg class="sb" width="100%" height="100%" aria-hidden="true"><defs>' +
-        '<filter id="sbf1" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="13"/></filter>' +
-        '<filter id="sbf2" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="5"/></filter>' +
-        `<linearGradient id="sbg" gradientUnits="userSpaceOnUse" x1="${ex}" y1="${ey}" x2="${cx}" y2="${cy}">` +
-        '<stop offset="0" style="stop-color:var(--accent);stop-opacity:.55"/><stop offset="1" style="stop-color:var(--accent);stop-opacity:.06"/></linearGradient></defs>' +
-        `<path class="sb-glow" d="${pts(cw * 0.66)}" filter="url(#sbf1)"/>` +
-        `<path class="sb-core" d="${pts(cw * 0.3)}" filter="url(#sbf2)" style="transform-origin:${ex}px ${ey}px"/></svg>`;
-      const pulse = el('i', 'sb-pulse');
-      pulse.style.cssText = `width:${26 * u}px;height:${26 * u}px;left:${-13 * u}px;top:${-13 * u}px`;
+        blur('sbf1', 9) + blur('sbf2', 3) + blur('sbf3', 6) +
+        grad('sbg', stop(0, 'var(--accent)', 0.8) + stop(0.65, 'var(--accent)', 0.32) + stop(1, 'var(--accent)', 0.16)) +
+        grad('sbg2', stop(0, '#fff', 0.95) + stop(0.5, 'var(--accent)', 0.55) + stop(1, 'var(--accent)', 0.15)) + '</defs>' +
+        `<path class="sb-glow" d="${tri(cw * 0.54, 2 * u, topY + ch * 0.3)}" filter="url(#sbf1)"/>` +
+        `<ellipse class="sb-spot" cx="${cx}" cy="${topY + 3 * u}" rx="${cw * 0.5}" ry="${9 * u}" filter="url(#sbf3)"/>` +
+        `<path class="sb-core" d="${tri(cw * 0.16, 1 * u, topY + ch * 0.3)}" filter="url(#sbf2)" style="transform-origin:${ex}px ${py}px"/></svg>`;
       const fe = el('div', 'fly-eye', '<div class="fe-in">' + EYE + LENS + '</div>');       // the eye that floats up
       fe.style.cssText = `width:${ew}px;height:${ew}px;left:${-ew / 2}px;top:${-ew / 2}px;--ew:${ew}px;transform:${T(ex0, ey0, 0.6)}`;
-      wrap.append(pulse, fe);
+      wrap.append(fe);
       layer().append(wrap);
       eye.classList.add('away');
       fb.classList.add('peeking');
@@ -2195,23 +2198,23 @@
       if (my !== token) return;
       lp.cancel();
       wrap.classList.add('on');
-      const pa = pulse.animate([{ transform: T(ex, ey, 0.4), opacity: 0 }, { opacity: 0.9, offset: 0.25 }, { transform: T(cx, cy, 1.1), opacity: 0 }],
-        { duration: 900, iterations: Infinity, easing: 'ease-in-out' });
 
       const step = Math.max(1, Math.ceil(files.length / 10));
       const groups = [];
       for (let i = 0; i < files.length; i += step) groups.push(files.slice(i, i + step));
       const dwell = Math.min(420, Math.max(240, 3000 / Math.max(1, groups.length)));
+      const hide = 'inset(100% 0 0 0 round 14px)', show = 'inset(0% 0 0 0 round 14px)', drop = ch * 0.9;
       for (const grp of groups) {
         if (my !== token) return;
         const name = $('.kb-fn', grp[0]).textContent, ext = extOf(name);
         const card = el('div', 'peek-card', `<b class="pk-ext e-${ext.toLowerCase()}">${ext}</b><span class="pk-name"></span>`);
         $('.pk-name', card).textContent = name;
-        card.style.cssText = `width:${cw}px;height:${ch}px;left:${-cw / 2}px;top:${-ch / 2}px;opacity:0;transform:${T(fx, fy, 0.3)}`;
+        card.style.cssText = `width:${cw}px;height:${ch}px;left:${-cw / 2}px;top:${-ch / 2}px;opacity:0;transform:${T(cx, cy + drop, 1)};clip-path:${hide}`;
         wrap.append(card);
-        card.animate([{ transform: T(fx, fy, 0.3), opacity: 0 }, { transform: T(cx, cy, 1), opacity: 1 }],
-          { duration: 680, easing: 'cubic-bezier(.16,.8,.2,1)', fill: 'forwards' });   // the file flies up out of the folder
-        await sleep(680 + dwell * 0.5);                                              // the eye reads it
+        card.animate([{ transform: T(cx, cy + drop, 1), opacity: 0, clipPath: hide }, { transform: T(cx, cy, 1), opacity: 1, clipPath: show }],
+          { duration: 460, easing: 'cubic-bezier(.2,.9,.25,1)', fill: 'forwards' });          // the file slides up out of the folder
+        wrap.classList.remove('flash'); void wrap.getBoundingClientRect(); wrap.classList.add('flash');   // the beam catches it
+        await sleep(460 + dwell * 0.45);                                                     // the eye reads it
         if (my !== token) return;
         let best = null;
         grp.forEach((r) => {
@@ -2220,15 +2223,14 @@
           if (m && (!best || RANK[m] > RANK[best])) best = m;
         });
         if (best) card.append(markEl(best));
-        await sleep(dwell * 0.5);
+        await sleep(dwell * 0.55);
         if (my !== token) return;
-        card.animate([{ transform: T(cx, cy, 1), opacity: 1, filter: 'blur(0px)' }, { transform: T(ex, ey + ew * 0.3, 0.25), opacity: 0, filter: 'blur(6px)' }],
-          { duration: 620, easing: 'cubic-bezier(.45,0,.75,.3)', fill: 'forwards' }); // and floats on up to the eye
-        await sleep(540);
-        card.remove();
+        card.animate([{ transform: T(cx, cy, 1), opacity: 1, clipPath: show }, { transform: T(cx, cy + drop, 1), opacity: 0, clipPath: hide }],
+          { duration: 360, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' });            // and it goes back into the folder
+        await sleep(240);                                                                    // the next one is already on its way
+        setTimeout(() => card.remove(), 160);
       }
       if (my !== token) return;
-      pa.cancel();
       wrap.classList.remove('on');
       fe.classList.remove('read');
       // the lens goes back, then the eye rises, turns and flies home, looking the way it goes
@@ -2356,10 +2358,10 @@
     if (act === 'add') pickFiles(fid);
     else if (act === 'disk') pickDisk(fid);
     else if (act === 'describe') describeFolder(fid);
-    else if (act === 'rename') startRename(box, fid);
+    else if (act === 'rename') startFolderRename(box, fid);
     else if (act === 'delete' && box) $('.kb-fhead', box).classList.add('confirming');
   }
-  function startRename(box, fid) {
+  function startFolderRename(box, fid) {
     const f = findFolder(fid);
     if (!box || !f) return;
     const name = $('.kb-fname', box);
