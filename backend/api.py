@@ -1027,9 +1027,10 @@ class Api:
                 raise err("update_failed")
             self._log.info("Replacing the app bundle %s with %s", bundle, path)
             self._settings.update({"whats_new": {"version": info["latest"], "notes": info["notes"]}})
-            updater.self_replace_mac(path, bundle)
+            updater.self_replace_mac(path, bundle, log=self._log.info)
             if self._window is not None:        # exit so the helper can swap the bundle
                 threading.Timer(1.2, self._window.destroy).start()
+            threading.Timer(6.0, lambda: os._exit(0)).start()   # make sure the process really exits
             return {"started": True, **info}
         if info["page"]:
             webbrowser.open(info["page"])
