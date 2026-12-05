@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 from . import GITHUB_REPO, __version__
 from .errors import err
 from .net import ssl_context
+from .paths import app_data_dir
 
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 ALLOWED_HOSTS = ("github.com", "githubusercontent.com")
@@ -198,23 +199,42 @@ def _shell_quote(value: str) -> str:
     return "'" + value.replace("'", "'\\''") + "'"
 
 
-def self_replace_mac(dmg_path: str, bundle: str) -> None:
+def self_replace_mac(dmg_path: str, bundle: str, log: Callable[[str], None] | None = None) -> None:
     """Replace the running .app with the one inside the downloaded .dmg, then reopen it (macOS).
 
-    A detached shell helper waits for this process to quit, mounts the .dmg, copies the new
-    NutriChek.app over the old bundle, clears the quarantine flag, ad-hoc signs it (Apple Silicon
-    refuses unsigned code) and opens it again. User data in ~/Library is untouched.
+    A detached shell helper waits for this process to quit, copies the new NutriChek.app over the
+    old bundle (with `ditto`, which keeps the code signature), re-signs it ad-hoc (Apple Silicon
+    refuses unsigned code) and opens it again. Every step is written to update.log for diagnosis.
     """
     folder = os.path.dirname(os.path.abspath(dmg_path))
-    mount = os.path.join(folder, "mnt")
     new_app = os.path.join(folder, "NutriChek.app")
-    os.makedirs(mount, exist_ok=True)
+    logfile = str(app_data_dir() / "update.log")
+
+    def say(msg: str) -> None:
+        try:
+            (log or (lambda _m: None))(msg)
+        except Exception:
+            pass
+
     try:
-        subprocess.run(
-            ["hdiutil", "attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, dmg_path],
-            check=True, capture_output=True,
+        res = subprocess.run(
+            ["hdiutil", "attach", "-nobrowse", "-noautoopen", dmg_path],
+            capture_output=True, text=True, timeout=120,
         )
-    except Exception:
+    except Exception as exc:
+        say(f"hdiutil attach exception: {exc}")
+        raise err("update_failed")
+    say(f"hdiutil attach rc={res.returncode}: {res.stdout.strip()} {res.stderr.strip()}")
+    if res.returncode != 0:
+        raise err("update_failed")
+
+    mount = ""
+    for line in res.stdout.splitlines():
+        parts = [p for p in line.split("\t") if p]
+        if parts and parts[-1].startswith("/Volumes"):
+            mount = parts[-1].strip()
+    if not mount:
+        say("no /Volumes mountpoint in hdiutil output")
         raise err("update_failed")
 
     copied = False
@@ -225,9 +245,11 @@ def self_replace_mac(dmg_path: str, bundle: str) -> None:
             if apps:
                 source = os.path.join(mount, apps[0])
         if os.path.isdir(source):
-            subprocess.run(["cp", "-R", source, new_app], check=True, capture_output=True)
+            r = subprocess.run(["ditto", source, new_app], capture_output=True, text=True, timeout=300)
+            say(f"ditto rc={r.returncode} {r.stderr.strip()}")
             copied = os.path.isdir(new_app)
-    except Exception:
+    except Exception as exc:
+        say(f"copy exception: {exc}")
         copied = False
     finally:
         subprocess.run(["hdiutil", "detach", mount, "-force"], capture_output=True)
@@ -237,20 +259,30 @@ def self_replace_mac(dmg_path: str, bundle: str) -> None:
     script = os.path.join(folder, "nutrichek-update.sh")
     body = (
         "#!/bin/bash\n"
+        f"exec >> {_shell_quote(logfile)} 2>&1\n"
+        'echo "--- NutriChek update helper ---"\n'
         f"PID={os.getpid()}\n"
-        "for _ in $(seq 1 240); do\n"
+        "for i in $(seq 1 200); do\n"
         '  kill -0 "$PID" 2>/dev/null || break\n'
         "  sleep 0.5\n"
         "done\n"
         f"NEW={_shell_quote(new_app)}\n"
         f"BUNDLE={_shell_quote(bundle)}\n"
         f"DMG={_shell_quote(dmg_path)}\n"
-        'if rm -rf "$BUNDLE" && cp -R "$NEW" "$BUNDLE"; then\n'
-        '  xattr -cr "$BUNDLE" 2>/dev/null || true\n'
-        '  codesign --force --deep --sign - "$BUNDLE" 2>/dev/null || true\n'
+        "ok=0\n"
+        "for i in $(seq 1 30); do\n"
+        '  if rm -rf "$BUNDLE" && ditto "$NEW" "$BUNDLE"; then ok=1; break; fi\n'
+        "  sleep 1\n"
+        "done\n"
+        'if [ "$ok" = "1" ]; then\n'
+        '  xattr -cr "$BUNDLE" 2>/dev/null\n'
+        '  codesign --force --deep --sign - "$BUNDLE" 2>/dev/null\n'
+        '  echo "replaced OK"\n'
+        "else\n"
+        '  echo "replace FAILED (bundle not writable?)"\n'
         "fi\n"
         'open "$BUNDLE"\n'
-        'rm -rf "$NEW" "$DMG" "$0"\n'
+        'rm -rf "$NEW" "$DMG"\n'
     )
     with open(script, "w", encoding="utf-8") as f:
         f.write(body)
