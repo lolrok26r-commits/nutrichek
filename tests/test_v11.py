@@ -165,6 +165,12 @@ class SettingsVaultTests(unittest.TestCase):
         with self.assertRaises(AppError):
             s.update({"scale": "big"})
 
+    def test_model_label_follows_a_new_model_id(self):
+        s = Settings(os.path.join(tempfile.mkdtemp(), "c.json"), vault=None)
+        s.update({"model_id": "openai/gpt-4o"})
+        self.assertEqual(s.public()["model_label"], "gpt-4o")
+        self.assertEqual(s.public()["model_id"], "openai/gpt-4o")
+
 
 class ClaimsFileTests(unittest.TestCase):
     def test_txt_csv_and_header_column(self):
