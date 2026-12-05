@@ -107,5 +107,48 @@ class CollectTests(unittest.TestCase):
         self.assertTrue(any(not t.konspekt for t in tasks if t.kind == "file"))
 
 
+class BinResponse:
+    def __init__(self, data, headers):
+        self.data, self.pos, self.headers = data, 0, headers
+
+    def read(self, n=262144):
+        if self.pos >= len(self.data):
+            return b""
+        block = self.data[self.pos:self.pos + n]
+        self.pos += len(block)
+        return block
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class BinOpener:
+    def __init__(self, headers, data=b"x" * 1000):
+        self.headers, self.data = headers, data
+
+    def open(self, req, timeout=0):  # noqa: ARG002
+        return BinResponse(self.data, self.headers)
+
+
+class StreamTests(unittest.TestCase):
+    U = "https://my.edprodpo.ru/uploads/x.pdf"
+
+    def test_content_length_from_length_and_range(self):
+        self.assertEqual(downloader.content_length(BinOpener({"Content-Length": "1000"}), self.U), 1000)
+        self.assertEqual(downloader.content_length(BinOpener({"Content-Range": "bytes 0-0/5000"}), self.U), 5000)
+        self.assertEqual(downloader.content_length(BinOpener({}), self.U), 0)
+
+    def test_fetch_bytes_stream_reports_progress(self):
+        seen = []
+        data = downloader.fetch_bytes_stream(BinOpener({"Content-Length": "1000"}), self.U,
+                                             lambda done, total: seen.append((done, total)))
+        self.assertEqual(len(data), 1000)
+        self.assertEqual(seen[-1], (1000, 1000))
+        self.assertTrue(all(total == 1000 for _, total in seen))
+
+
 if __name__ == "__main__":
     unittest.main()
