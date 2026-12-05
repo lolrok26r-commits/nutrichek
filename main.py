@@ -45,7 +45,7 @@ def main() -> int:
     write_boot_script(resource_path("web/boot.js"), theme)      # the page starts dark when it should: no white flash
     window = webview.create_window(
         title="NutriChek",
-        url=resource_path("web/index.html"),
+        url=f"{resource_path('web/index.html')}?v={__version__}",
         js_api=api,
         width=1320,
         height=860,
