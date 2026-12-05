@@ -3334,6 +3334,9 @@
       .dl-body { padding: 16px 20px 24px; overflow: auto; flex: 1; }
       .dl-row { display: flex; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; align-items: center; }
       .dl-row .field { flex: 1; min-width: 0; }
+      .dl-only { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text);
+        margin: 2px 0 10px; cursor: pointer; user-select: none; -webkit-user-select: none; }
+      .dl-only input { width: 15px; height: 15px; accent-color: var(--accent); }
       .dl-status { font-size: 13px; color: var(--text); margin: 4px 0 10px; min-height: 18px; line-height: 1.5; }
       .dl-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: 6px; }
       .dl-list:empty { display: none; }
@@ -3376,6 +3379,7 @@
           <div class="field"><input id="dl-url" type="text" spellcheck="false" placeholder="https://my.edprodpo.ru/course/view/…"></div>
           <button id="dl-scan" class="btn btn-soft sm" type="button">Найти файлы</button>
         </div>
+        <label class="dl-only" for="dl-only"><input id="dl-only" type="checkbox" checked> Только конспекты под видео</label>
         <p id="dl-status" class="dl-status"></p>
         <div class="dl-progress"><i id="dl-bar"></i></div>
         <div class="dl-row">
@@ -3400,7 +3404,7 @@
     const hide = () => { panel.classList.remove('open'); btn.classList.remove('on'); };
     btn.addEventListener('click', () => (panel.classList.contains('open') ? hide() : show()));
     $('#dl-close').addEventListener('click', hide);
-    $('#dl-url').value = 'https://my.edprodpo.ru/course/view/199823';
+    $('#dl-url').value = 'https://my.edprodpo.ru/course/view/257301';
 
     $('#dl-login').addEventListener('click', async () => {
       const r = await call('open_login');
@@ -3411,8 +3415,8 @@
       status(r.ok ? 'Сессия получена. Теперь «Найти файлы».' : r.error);
     });
     $('#dl-scan').addEventListener('click', async () => {
-      const r = await call('dl_scan', $('#dl-url').value);
-      if (r.ok) { status('Сканирую уроки…'); indeterminate(true); busy(true, '…'); } else status(r.error);
+      const r = await call('dl_scan', $('#dl-url').value, $('#dl-only').checked);
+      if (r.ok) { status($('#dl-only').checked ? 'Ищу конспекты…' : 'Ищу файлы…'); indeterminate(true); busy(true, '…'); } else status(r.error);
     });
     $('#dl-start').addEventListener('click', async () => {
       const r = await call('dl_start');
@@ -3434,9 +3438,11 @@
         box.append(row);
       });
       const files = list.filter((t) => t.kind === 'file').length;
+      const kons = list.filter((t) => t.konspekt).length;
       const vids = list.length - files;
+      const label = files && kons === files ? 'конспектов' : 'файлов';
       indeterminate(false); busy(false);
-      status(`Найдено файлов: ${files}` + (vids ? `, видео: ${vids}` : '') + '. Нажмите «Скачать в приложение».');
+      status(`Найдено ${label}: ${files}` + (vids ? `, видео: ${vids}` : '') + '. Нажмите «Скачать в приложение».');
     }
     function item(d) {
       const row = [...$('#dl-list').children].find((r) => r.dataset.url === d.url);
