@@ -130,7 +130,9 @@ def download(url: str, progress: Callable[[float], None] | None = None) -> str:
     if not _host_ok(url):
         raise err("update_failed")
     folder = tempfile.mkdtemp(prefix="nutrichek-update-")
-    name = os.path.basename(urlparse(url).path) or "NutriChek.exe"
+    name = os.path.basename(urlparse(url).path) or "NutriChek"
+    if "." not in name:                     # API asset URLs end with a bare id: give it a real extension
+        name += ".dmg" if sys.platform == "darwin" else ".exe" if sys.platform == "win32" else ""
     path = os.path.join(folder, name)
     req = urllib.request.Request(url, headers={"User-Agent": "NutriChek", "Accept": "application/octet-stream"})
     try:
@@ -212,9 +214,23 @@ def self_replace_mac(dmg_path: str, bundle: str, log: Callable[[str], None] | No
 
     def say(msg: str) -> None:
         try:
+            with open(logfile, "a", encoding="utf-8") as fh:
+                fh.write(str(msg) + "\n")
+        except Exception:
+            pass
+        try:
             (log or (lambda _m: None))(msg)
         except Exception:
             pass
+
+    parent = os.path.dirname(os.path.abspath(bundle))
+    if not os.access(parent, os.W_OK):
+        say(f"bundle folder is not writable: {parent}")
+        subprocess.Popen(["open", dmg_path])       # show the image so the app can be installed by hand
+        raise err("update_failed", (
+            "Не удалось обновить автоматически: приложение лежит там, где нет доступа на запись "
+            "(например, вы запускаете его прямо из .dmg). Открыл образ — перетащите NutriChek в «Программы»."
+        ))
 
     try:
         res = subprocess.run(
@@ -278,11 +294,12 @@ def self_replace_mac(dmg_path: str, bundle: str, log: Callable[[str], None] | No
         '  xattr -cr "$BUNDLE" 2>/dev/null\n'
         '  codesign --force --deep --sign - "$BUNDLE" 2>/dev/null\n'
         '  echo "replaced OK"\n'
+        '  open "$BUNDLE"\n'
+        '  rm -rf "$NEW" "$DMG"\n'
         "else\n"
-        '  echo "replace FAILED (bundle not writable?)"\n'
+        '  echo "replace FAILED: bundle is not writable"\n'
+        '  open "$DMG"\n'
         "fi\n"
-        'open "$BUNDLE"\n'
-        'rm -rf "$NEW" "$DMG"\n'
     )
     with open(script, "w", encoding="utf-8") as f:
         f.write(body)
