@@ -3400,6 +3400,41 @@
       if (on) badge.textContent = text || '…';
     };
     const status = (t) => { const s = $('#dl-status'); if (s) s.textContent = t || ''; };
+    /* Speed and remaining time while files arrive. */
+    let dlStart = 0;
+    const fmtB = (n) => {
+      if (!n || n < 0) return '';
+      const u = ['Б', 'КБ', 'МБ', 'ГБ'];
+      let i = 0, x = n;
+      while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; }
+      return (i ? x.toFixed(1) : Math.round(x)) + ' ' + u[i];
+    };
+    const fmtEta = (s) => {
+      if (!isFinite(s) || s <= 0) return '';
+      if (s < 60) return Math.round(s) + ' с';
+      const m = Math.floor(s / 60), sec = Math.round(s % 60);
+      return m + ' мин' + (sec ? ' ' + sec + ' с' : '');
+    };
+    function statsText(d) {
+      if (!dlStart) dlStart = performance.now();
+      const elapsed = (performance.now() - dlStart) / 1000;
+      const bytes = d.done_bytes || 0;
+      const speed = elapsed > 0.4 ? bytes / elapsed : 0;          // average over the whole run
+      const parts = [];
+      if (d.index != null && d.count) parts.push(`Файл ${d.index + 1} из ${d.count}`);
+      if (speed > 0) parts.push(fmtB(speed) + '/с');
+      if (speed > 0 && d.total_bytes) parts.push('осталось ~' + fmtEta((d.total_bytes - bytes) / speed));
+      if (bytes) parts.push(fmtB(bytes) + (d.total_bytes ? ' из ' + fmtB(d.total_bytes) : ''));
+      return parts.join(' · ');
+    }
+    function barPct(d) {
+      if (d.total_bytes) return Math.max(0, Math.min(1, (d.done_bytes || 0) / d.total_bytes));
+      if (d.index != null && d.count) {
+        const frac = d.file_total ? Math.min(1, d.file_done / d.file_total) : 0;
+        return Math.max(0, Math.min(1, (d.index + frac) / d.count));
+      }
+      return d.total ? Math.max(0, Math.min(1, d.done / d.total)) : 0;
+    }
     const show = () => { panel.classList.add('open'); btn.classList.add('on'); };
     const hide = () => { panel.classList.remove('open'); btn.classList.remove('on'); };
     btn.addEventListener('click', () => (panel.classList.contains('open') ? hide() : show()));
@@ -3420,12 +3455,13 @@
     });
     $('#dl-start').addEventListener('click', async () => {
       const r = await call('dl_start');
-      status(r.ok ? 'Добавляю файлы в базу знаний…' : r.error);
+      status(r.ok ? 'Готовлю загрузку…' : r.error);
       if (r.ok) { indeterminate(true); busy(true, '…'); }
     });
     $('#dl-stop').addEventListener('click', () => { indeterminate(false); busy(false); call('dl_cancel'); });
 
     function renderTasks(list) {
+      dlStart = 0;
       const box = $('#dl-list');
       box.replaceChildren();
       list.forEach((t) => {
@@ -3452,19 +3488,30 @@
       $('.dl-s', row).textContent = d.status === 'done' ? '✓' : d.status === 'error' ? 'ошибка' : '';
       if (d.path) row.title = d.path;
       indeterminate(false);
-      const pct = d.total ? Math.round(d.done / d.total * 100) : 0;
-      $('#dl-bar').style.width = pct + '%';
-      busy(true, pct + '%');
-      status(`Скачано ${d.done} из ${d.total}`);
+      const pct = barPct(d);
+      $('#dl-bar').style.width = (pct * 100).toFixed(1) + '%';
+      busy(true, Math.round(pct * 100) + '%');
+      const s = statsText(d);
+      status(`Скачано ${d.done} из ${d.total}` + (s ? '. ' + s : ''));
+    }
+    function progress(d) {
+      indeterminate(false);
+      const pct = barPct(d);
+      $('#dl-bar').style.width = (pct * 100).toFixed(1) + '%';
+      busy(true, Math.round(pct * 100) + '%');
+      const s = statsText(d);
+      if (s) status(s);
     }
     function done(d) {
       indeterminate(false);
       $('#dl-bar').style.width = '100%';
       busy(true, '✓'); badgeTimer = setTimeout(() => busy(false), 4000);
-      status(`Готово: ${d.done} из ${d.total}. Файлы добавлены в базу знаний приложения.`);
+      const secs = dlStart ? (performance.now() - dlStart) / 1000 : 0;
+      status(`Готово: ${d.done} из ${d.total}.` + (secs > 1 ? ` За ${fmtEta(secs)}.` : '') + ' Файлы добавлены в базу знаний приложения.');
+      dlStart = 0;
     }
 
-    dlUI = { status, renderTasks, item, done, show, indeterminate, busy };
+    dlUI = { status, renderTasks, item, progress, done, show, indeterminate, busy };
   }
 
   /* A chat command like «зайди на edpro и скачай файлы» starts the downloader instead of the model. */
@@ -3595,6 +3642,7 @@
       else if (e.event === 'dl_scan') { if (dlUI) dlUI.busy(true, e.total ? Math.round(e.done / e.total * 100) + '%' : '…'); if (dlUI) dlUI.status(`Сканирую уроки: ${e.done} из ${e.total}` + (e.lesson ? ` — ${e.lesson}` : '')); }
       else if (e.event === 'dl_tasks') { if (dlUI) dlUI.renderTasks(e.tasks || []); }
       else if (e.event === 'dl_item') { if (dlUI) dlUI.item(e); }
+      else if (e.event === 'dl_progress') { if (dlUI) dlUI.progress(e); }
       else if (e.event === 'dl_done') { if (dlUI) dlUI.done(e); }
       else if (e.event === 'dl_logged') { if (dlUI) { dlUI.show(); dlUI.indeterminate(true); dlUI.busy(true, '…'); dlUI.status('Вход выполнен. Запускаю загрузку…'); } }
       else if (e.event === 'dl_error') { if (dlUI) { dlUI.indeterminate(false); dlUI.busy(false); } if (dlUI) dlUI.status('Ошибка: ' + (e.message || '')); }
