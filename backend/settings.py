@@ -101,6 +101,8 @@ class Settings:
             if "model_id" in values:
                 model_id = str(values["model_id"] or "").strip()
                 if model_id:
+                    if model_id != self._data["model_id"]:
+                        self._data["model_label"] = model_id.rsplit("/", 1)[-1] or model_id
                     self._data["model_id"] = model_id
             if "theme" in values and values["theme"] in ("light", "dark"):
                 self._data["theme"] = values["theme"]
