@@ -90,6 +90,45 @@ def fetch_bytes(opener: urllib.request.OpenerDirector, url: str) -> bytes:
         return resp.read()
 
 
+def content_length(opener: urllib.request.OpenerDirector, url: str) -> int:
+    """File size in bytes: a HEAD request, or a one-byte range GET. 0 when unknown."""
+    for headers, method in (({}, "HEAD"), ({"Range": "bytes=0-0"}, None)):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA, **headers}, method=method)
+            with opener.open(req, timeout=20) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                if total:
+                    return total
+                cr = resp.headers.get("Content-Range")          # bytes 0-0/123456
+                if cr and "/" in cr:
+                    return int(cr.rsplit("/", 1)[1])
+        except Exception:
+            continue
+    return 0
+
+
+def fetch_bytes_stream(opener: urllib.request.OpenerDirector, url: str,
+                       on_progress: Callable[[int, int], None] | None = None) -> bytes:
+    """Download a file into memory, reporting (done, total) bytes as it goes."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with opener.open(req, timeout=180) as resp:
+        total = int(resp.headers.get("Content-Length") or 0)
+        parts: list[bytes] = []
+        done = 0
+        while True:
+            block = resp.read(262144)
+            if not block:
+                break
+            parts.append(block)
+            done += len(block)
+            if on_progress:
+                try:
+                    on_progress(done, total)
+                except Exception:
+                    pass
+        return b"".join(parts)
+
+
 def _article(page: str) -> str:
     m = _ARTICLE_RE.search(page or "")
     return m.group(1) if m else (page or "")
