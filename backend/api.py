@@ -1234,24 +1234,48 @@ class Api:
         folder_id = self._dl_folder_id(self._dl_course_title or "edpro")
         tasks = [t for t in self._dl_tasks if t.kind == "file"]
         total = len(tasks)
+        # File sizes for the remaining-time estimate (queried up front, in parallel).
+        sizes: list[int] = []
+        if tasks:
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                sizes = list(pool.map(lambda t: downloader.content_length(opener, t.url), tasks))
+        total_bytes = sum(sizes)
+        started = time.time()
         done = 0
-        for t in tasks:
+        done_bytes = 0
+        for i, t in enumerate(tasks):
             if job["stop"].is_set():
                 break
+            base = done_bytes
+            last = {"t": 0.0}
+
+            def report(b: int, ft: int, base: int = base, i: int = i, t: Any = t) -> None:
+                now = time.time()
+                if b < ft and now - last["t"] < 0.2:          # at most ~5 events a second
+                    return
+                last["t"] = now
+                self._emit("dl_progress", name=t.name, index=i, count=total, file_done=b,
+                           file_total=ft, done_bytes=base + b, total_bytes=total_bytes,
+                           elapsed=now - started)
+
             try:
                 ext = os.path.splitext(t.name)[1].lower()
                 if ext not in SUPPORTED_IMPORT_EXT:
                     raise err("parse_failed", "Формат файла пока не поддерживается приложением")
-                data = downloader.fetch_bytes(opener, t.url)
+                data = downloader.fetch_bytes_stream(opener, t.url, report)
+                done_bytes = base + len(data)
                 self._load(t.name, data, None, folder_id)
                 t.status = "done"
             except AppError as exc:
                 t.status, t.error = "error", exc.message
+                done_bytes = base
             except Exception as exc:
                 t.status, t.error = "error", str(exc)
+                done_bytes = base
             done += 1
             self._emit("dl_item", url=t.url, name=t.name, status=t.status, path="",
-                       done=done, total=total)
+                       done=done, total=total, done_bytes=done_bytes, total_bytes=total_bytes,
+                       elapsed=time.time() - started)
         self._emit("dl_done", done=done, total=total, folder_id=folder_id)
 
     @_safe
