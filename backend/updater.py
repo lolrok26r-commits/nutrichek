@@ -85,6 +85,8 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
     else:
         install_asset = dmg_asset or exe_asset or setup_asset
     install_url = api_of(install_asset)
+    if not getattr(sys, "frozen", False):
+        install_url = None      # running from source: there is no app file to replace, so no button
     page = data.get("html_url")
     return {
         "current": current,
