@@ -30,6 +30,7 @@ from .log import setup_logging
 from .paths import app_data_dir
 from .settings import Settings
 from .storage import DEFAULT_TITLE, Storage
+from .usage import UsageLedger
 
 MAX_QUESTION = 2000
 MAX_PARALLEL_CALLS = 3     # simultaneous model calls across all sessions
@@ -109,6 +110,8 @@ class Api:
         self._log = setup_logging(lambda: self._settings.api_key)
         self._storage = Storage(os.path.join(base, "nutrichek.db"))
         self._ai = AiClient(self._settings)
+        self._usage = UsageLedger(os.path.join(base, "usage.json"))
+        self._ai.on_usage = self._usage.add
         self._window: Any = None
         self._gate = threading.BoundedSemaphore(MAX_PARALLEL_CALLS)
         self._indexes: dict[tuple, LibraryIndex] = {}
@@ -328,6 +331,11 @@ class Api:
     @_safe
     def get_stats(self) -> dict[str, Any]:
         return self._storage.stats()
+
+    @_safe
+    def usage_stats(self) -> dict[str, Any]:
+        """Tokens spent by the model, by day, across everything (not tied to sessions)."""
+        return self._usage.data()
 
     # ------------------------------------------------------ document library
     @_safe
