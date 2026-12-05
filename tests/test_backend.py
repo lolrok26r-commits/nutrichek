@@ -246,6 +246,7 @@ class ApiTests(unittest.TestCase):
 
         self.assertEqual(map_api_error(E(401)).code, "invalid_key")
         self.assertEqual(map_api_error(E(429)).code, "rate_limit")
+        self.assertEqual(map_api_error(E(402)).code, "insufficient_funds")
         self.assertEqual(map_api_error(E(503)).code, "server")
         self.assertEqual(map_api_error(type("APIConnectionError", (Exception,), {})()).code, "network")
 
