@@ -44,7 +44,7 @@
   const ICONS = {
     plus: svg('<path d="M12 5v14M5 12h14"/>'),
     pencil: svg('<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>'),
-    trash: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>'),
+    trash: svg('<g class="tr-lid"><path d="M4 7h16"/><path d="M9 7V4h6v3"/></g><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/>'),
     check: svg('<path d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"/>'),
     x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
     file: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>'),
@@ -58,14 +58,14 @@
     word: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11l1.2 6 1.8-5 1.8 5 1.2-6"/>'),
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
     star: svg('<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z"/>'),
-    chart: svg('<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>'),
-    download: svg('<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>'),
+    chart: svg('<path class="ch-1" d="M4 20V10"/><path class="ch-2" d="M10 20V4"/><path class="ch-3" d="M16 20v-7"/><path d="M21 20H3"/>'),
+    download: svg('<path class="dl-arrow" d="M12 4v11M7 11l5 5 5-5"/><path class="dl-tray" d="M5 20h14"/>'),
     globe: svg('<circle cx="12" cy="12" r="9"/><path class="gl-m" d="M12 3c2.5 2.6 3.8 5.6 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/><path d="M3.6 9h16.8M3.6 15h16.8"/>'),
-    copy: svg('<rect x="8" y="8" width="11" height="12"/><path d="M5 16V4h10"/>'),
+    copy: svg('<rect class="cp-f" x="8" y="8" width="11" height="12"/><path class="cp-b" d="M5 16V4h10"/>'),
     note: svg('<path d="M5 4h14v13l-4 4H5z"/><path d="M15 21v-4h4M8 9h8M8 13h5"/>'),
     book: svg('<path d="M4 5h6a2 2 0 0 1 2 2v13a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v13a2 2 0 0 1 2-2h6z"/>'),
     pin: svg('<path d="M9 4h6l-1 5 3 3v2H7v-2l3-3zM12 14v6"/>'),
-    upload: svg('<path d="M12 16V5M7 9l5-5 5 5M5 20h14"/>'),
+    upload: svg('<path class="up-arrow" d="M12 16V5M7 9l5-5 5 5"/><path class="dl-tray" d="M5 20h14"/>'),
     eye: svg('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
     eyeOff: svg('<path d="M3 11c2 3.4 5.2 5.4 9 5.4s7-2 9-5.4M6.2 14.9l-1.8 2.4M12 16.6V20M17.8 14.9l1.8 2.4"/>'),
     folder: svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
@@ -76,11 +76,29 @@
     mkNone: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
     gear: svg(gearPath()),
   };
+  Object.keys(ICONS).forEach((k) => { ICONS[k] = ICONS[k].replace('<svg ', `<svg class="ic ic-${k}" `); });   // a hook per icon
   /* one eye for both states: the lid closes and opens (see .kb-eye in fx.css) */
   const EYE = '<svg class="eye" viewBox="0 0 24 24" aria-hidden="true"><path class="eye-o" d="M2 12C2 12 5.6 5 12 5S22 12 22 12S18.4 19 12 19S2 12 2 12Z"/>' +
     '<g class="eye-iris"><circle cx="12" cy="12" r="3"/></g><path class="eye-lash" d="M7 15.8l-1.4 2.2M12 17v2.8M17 15.8l1.4 2.2"/></svg>';
-  const FOLDER = '<svg class="fi" viewBox="0 0 24 24" aria-hidden="true"><path class="fi-back" d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>' +
-    '<path class="fi-front" d="M2.6 11h18.8l-1.3 7.5a2 2 0 0 1-2 1.6H5.9a2 2 0 0 1-2-1.6z"/></svg>';
+  function folderSvg(ext) {
+    const t = (ext || '').toUpperCase().slice(0, 4);
+    const paper = t
+      ? `<g class="fi-paper e-${t.toLowerCase()}"><rect x="8" y="1.5" width="16" height="17" rx="2.2"/><text x="16" y="12.6" text-anchor="middle" font-size="${t.length > 3 ? 5.1 : 6.3}">${t}</text></g>`
+      : '';
+    return '<svg class="fi" viewBox="0 0 32 28" aria-hidden="true">' +
+      '<path class="fi-back" d="M3 6.5A2.5 2.5 0 0 1 5.5 4h6.2l2.6 3H26.5A2.5 2.5 0 0 1 29 9.5v13A2.5 2.5 0 0 1 26.5 25h-21A2.5 2.5 0 0 1 3 22.5z"/>' +
+      paper + '<path class="fi-front" d="M2.6 12.5h26.8l-1.5 10.4a2.5 2.5 0 0 1-2.5 2.1H6.6a2.5 2.5 0 0 1-2.5-2.1z"/></svg>';
+  }
+  function dominantExt(f) {                           // the file type there is most of in the folder
+    const n = {};
+    (f.documents || []).forEach((d) => {
+      const m = /\.([A-Za-z0-9]{2,5})$/.exec(d.name || '');
+      if (m) n[m[1].toLowerCase()] = (n[m[1].toLowerCase()] || 0) + 1;
+    });
+    let best = '', c = 0;
+    Object.keys(n).forEach((k) => { if (n[k] > c) { c = n[k]; best = k; } });
+    return best;
+  }
   function fillIcons(root = document) {
     root.querySelectorAll('[data-icon]').forEach((n) => {
       if (!n.firstElementChild) n.innerHTML = ICONS[n.dataset.icon] || '';
@@ -96,6 +114,7 @@
     sessions: [],
     documents: [],       // every file of the library (flat)
     folders: [],         // folders with their files; `visible` is the eye of the active session
+    usage: null,         // tokens by day, from the backend (all model calls, not tied to sessions)
     marks: {},           // file id -> 'hit' | 'weak' | 'none' for the last answer
     cited: null,         // the file the last answer quotes
     scanShown: null,
@@ -219,6 +238,7 @@
   }
 
   /* ----------------------------------------------------------- sessions */
+  const DRAG = { active: false };
   const LIVE = {};                                    // sessionId -> text typed so far as the question (shown as the title)
   const titleOf = (s) => LIVE[s.id] || s.title;
   const sizeTitle = (box, text) => { if (box) box.dataset.len = text.length > 70 ? 'xl' : text.length > 38 ? 'l' : 's'; };
@@ -294,13 +314,35 @@
     li.classList.toggle('running', !!S.runs[s.id]);
     li.classList.toggle('unread', S.unread.has(s.id) && s.id !== S.activeId);
   }
+  function sortedSessions() {                           // the order the user dragged the sessions into (pinned ones stay on top)
+    let order = [];
+    try { order = JSON.parse(store.get('nc-session-order', '[]')) || []; } catch (e) { order = []; }
+    if (!order.length) return S.sessions;
+    const idx = new Map(order.map((id, i) => [id, i]));
+    return S.sessions.map((x, i) => ({ x, i })).sort((a, b) => {
+      const pa = a.x.pinned ? 0 : 1, pb = b.x.pinned ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      const ia = idx.has(a.x.id) ? idx.get(a.x.id) : -1, ib = idx.has(b.x.id) ? idx.get(b.x.id) : -1;
+      return ia !== ib ? ia - ib : a.i - b.i;
+    }).map((o) => o.x);
+  }
   function renderSessions() {
     pruneLive();
     const list = $('#session-list');
     const existing = new Map();
     [...list.children].forEach((li) => { if (!li.classList.contains('removing')) existing.set(li.dataset.id, li); });
+    if (DRAG.active) {                                   // while a session is dragged only the texts are refreshed
+      S.sessions.forEach((s) => { const li = existing.get(s.id); if (li) updateSessionEl(li, s); });
+      return;
+    }
+    const keep = new Set(S.sessions.map((x) => x.id));
+    existing.forEach((li, id) => {                       // the leaving ones are marked first, so the reordering below leaves them where they are
+      if (!keep.has(id)) { existing.delete(id); removeSessionEl(li); }
+    });
     let prev = null;
-    S.sessions.forEach((s) => {
+    // a session that is still flying away is skipped, so a second render cannot throw it to the bottom of the list
+    const nextLive = (n) => { while (n && n.classList.contains('removing')) n = n.nextElementSibling; return n; };
+    sortedSessions().forEach((s) => {
       let li = existing.get(s.id);
       if (!li) {
         li = sessionEl(s);
@@ -309,20 +351,144 @@
       }
       existing.delete(s.id);
       updateSessionEl(li, s);
-      const ref = prev ? prev.nextElementSibling : list.firstElementChild;
+      const ref = nextLive(prev ? prev.nextElementSibling : list.firstElementChild);
       if (ref !== li) list.insertBefore(li, ref);
       prev = li;
     });
-    existing.forEach((li) => removeSessionEl(li));
   }
   function removeSessionEl(li) {
     if (reduced) { li.remove(); return; }
-    li.style.height = li.offsetHeight + 'px';
-    li.style.overflow = 'hidden';
-    void li.offsetHeight;
-    li.classList.add('removing');                 // slides left
-    setTimeout(() => li.classList.add('collapsing'), 260);  // then the list closes the gap
-    setTimeout(() => li.remove(), 560);
+    li.classList.add('removing');
+    li.style.pointerEvents = 'none';
+    const cs = getComputedStyle(li);
+    const h = li.offsetHeight, f = (p) => parseFloat(cs[p]) || 0;
+    const box = { h, mt: f('marginTop'), mb: f('marginBottom'), pt: f('paddingTop'), pb: f('paddingBottom'), bt: f('borderTopWidth'), bb: f('borderBottomWidth') };
+    li.style.height = h + 'px';
+    li.style.zIndex = '3';
+    // a step forward, as if it gathers speed, then it rushes away into the depth
+    li.animate([
+      { transform: 'perspective(700px) translate3d(0,0,0) scale(1)', opacity: 1, filter: 'blur(0px)', offset: 0, easing: 'cubic-bezier(.2,.8,.3,1)' },
+      { transform: 'perspective(700px) translate3d(10px,0,90px) scale(1.06)', opacity: 1, filter: 'blur(0px)', offset: 0.28, easing: 'cubic-bezier(.6,0,1,.5)' },
+      { transform: 'perspective(700px) translate3d(-40px,0,-380px) scale(.4)', opacity: 0, filter: 'blur(8px)', offset: 1 },
+    ], { duration: 760, fill: 'forwards' });
+    // the sessions around close the gap smoothly while it is still leaving
+    const neighbours = [];
+    for (let n = li.nextElementSibling; n; n = n.nextElementSibling) if (!n.classList.contains('removing')) neighbours.push(n);
+    setTimeout(() => {
+      li.style.overflow = 'hidden';
+      li.animate([
+        { height: box.h + 'px', marginTop: box.mt + 'px', marginBottom: box.mb + 'px', paddingTop: box.pt + 'px', paddingBottom: box.pb + 'px', borderTopWidth: box.bt + 'px', borderBottomWidth: box.bb + 'px' },
+        { height: '0px', marginTop: '0px', marginBottom: '0px', paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px' },
+      ], { duration: 560, easing: 'cubic-bezier(.3,.9,.2,1)', fill: 'forwards' });
+      neighbours.forEach((n, i) => {                      // a small follow-through, one after another
+        if (n.classList.contains('dragging') || n.style.transform) return;
+        n.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(-5px)', offset: 0.5 }, { transform: 'translateY(0)' }],
+          { duration: 640, delay: i * 34, easing: 'ease-in-out' });
+      });
+    }, 300);
+    setTimeout(() => li.remove(), 980);
+  }
+
+  /* Sessions can be dragged to a new place. The others make room smoothly, the dragged one settles into its slot. */
+  function bindSessionDrag() {
+    const list = $('#session-list');
+    if (!list || list._drag) return;
+    list._drag = true;
+    const scroller = list.closest('.scroller');
+    let st = null, suppress = false;
+    const items = () => [...list.children].filter((n) => !n.classList.contains('removing'));
+    list.addEventListener('click', (e) => { if (suppress) { suppress = false; e.stopPropagation(); e.preventDefault(); } }, true);
+    list.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      const li = e.target.closest('.session');
+      if (!li || e.target.closest('button, input, .s-rename, .s-confirm')) return;
+      if (li.classList.contains('renaming') || li.classList.contains('confirming') || list.classList.contains('locked')) return;
+      st = { li, x0: e.clientX, y0: e.clientY, cy: e.clientY, started: false, pid: e.pointerId };
+    });
+    function begin() {
+      const arr = items();
+      st.arr = arr; st.i0 = arr.indexOf(st.li); st.j = st.i0;
+      st.sc0 = scroller ? scroller.scrollTop : 0;
+      st.tops = arr.map((n) => n.offsetTop); st.hs = arr.map((n) => n.offsetHeight);
+      st.gap = arr.length > 1 ? Math.max(0, st.tops[1] - st.tops[0] - st.hs[0]) : 6;
+      st.shift = st.hs[st.i0] + st.gap;
+      const pin = st.li.classList.contains('pinned');
+      st.lo = arr.findIndex((n) => n.classList.contains('pinned') === pin);
+      st.hi = arr.length - 1 - [...arr].reverse().findIndex((n) => n.classList.contains('pinned') === pin);   // pinned and normal ones stay apart
+      arr.forEach((n) => { if (n !== st.li) n.style.transition = 'transform .4s cubic-bezier(.2,.9,.25,1.06)'; });
+      st.li.style.transition = 'none';
+      st.li.classList.add('dragging');
+      list.classList.add('is-dragging');
+      DRAG.active = true;
+      try { st.li.setPointerCapture(st.pid); } catch (err) { /* optional */ }
+      const tick = () => {
+        if (!st || !st.started) return;
+        if (scroller) {
+          const r = scroller.getBoundingClientRect();
+          if (st.cy < r.top + 38) scroller.scrollTop -= 9; else if (st.cy > r.bottom - 38) scroller.scrollTop += 9;
+        }
+        place();
+        st.raf = requestAnimationFrame(tick);
+      };
+      st.raf = requestAnimationFrame(tick);
+    }
+    function place() {
+      const k = S.scale || 1;
+      const dy = (st.cy - st.y0) / k + ((scroller ? scroller.scrollTop : 0) - st.sc0);
+      st.li.style.transform = `translate3d(0,${dy}px,0) scale(1.035)`;
+      const centre = st.tops[st.i0] + st.hs[st.i0] / 2 + dy;
+      let j = 0;
+      st.arr.forEach((n, q) => { if (q !== st.i0 && st.tops[q] + st.hs[q] / 2 < centre) j++; });
+      j = Math.max(st.lo, Math.min(st.hi, j));
+      st.j = j;
+      st.arr.forEach((n, q) => {
+        if (q === st.i0) return;
+        let t = 0;
+        if (st.i0 < j && q > st.i0 && q <= j) t = -st.shift;
+        else if (j < st.i0 && q >= j && q < st.i0) t = st.shift;
+        n.style.transform = t ? `translate3d(0,${t}px,0)` : '';
+      });
+    }
+    window.addEventListener('pointermove', (e) => {
+      if (!st || e.pointerId !== st.pid) return;
+      st.cy = e.clientY;
+      if (!st.started) {
+        if (Math.hypot(e.clientX - st.x0, e.clientY - st.y0) < 7) return;
+        st.started = true;
+        begin();
+      }
+      place();
+    });
+    function end(e) {
+      if (!st || (e && e.pointerId !== st.pid)) return;
+      const s = st;
+      st = null;
+      cancelAnimationFrame(s.raf);
+      if (!s.started) return;
+      suppress = true;
+      setTimeout(() => { suppress = false; }, 120);
+      let off = 0;
+      if (s.j > s.i0) for (let q = s.i0 + 1; q <= s.j; q++) off += s.hs[q] + s.gap;
+      else if (s.j < s.i0) for (let q = s.j; q < s.i0; q++) off -= s.hs[q] + s.gap;
+      s.li.classList.remove('dragging');
+      s.li.classList.add('settling');
+      s.li.style.transition = 'transform .46s cubic-bezier(.2,.9,.25,1.12), box-shadow .46s var(--ease)';
+      s.li.style.transform = `translate3d(0,${off}px,0) scale(1)`;
+      setTimeout(() => {                                 // the glide is over: the real order replaces the transforms
+        s.arr.forEach((n) => { n.style.transition = 'none'; n.style.transform = ''; });
+        const rest = s.arr.filter((n) => n !== s.li);
+        rest.splice(s.j, 0, s.li);
+        rest.forEach((n) => list.appendChild(n));
+        store.set('nc-session-order', JSON.stringify(rest.map((n) => n.dataset.id)));
+        s.li.classList.remove('settling');
+        void list.offsetHeight;
+        s.arr.forEach((n) => { n.style.transition = ''; });
+        list.classList.remove('is-dragging');
+        DRAG.active = false;
+      }, 480);
+    }
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
   }
   function setTopbarTitle(text, opts) {
     const box = $('.session-name');
@@ -483,15 +649,27 @@
     });
     window.addEventListener('resize', closeTrash);
   }
-  function closeTrash() { const m = $('#trash-menu'); if (m) m.hidden = true; }
+  function closeTrash() {
+    const m = $('#trash-menu'), b = $('#session-trash');
+    if (b) b.classList.remove('open');
+    if (!m || m.hidden) return;
+    if (reduced) { m.hidden = true; return; }
+    m.classList.add('closing');
+    clearTimeout(m._ct);
+    m._ct = setTimeout(() => { m.hidden = true; m.classList.remove('closing'); }, 260);
+  }
   function openTrash() {
     const menu = $('#trash-menu'), btn = $('#session-trash');
     if (!menu || !btn) return;
+    clearTimeout(menu._ct);
+    menu.classList.remove('closing');
+    btn.classList.add('open');                      // the lid lifts while the list is open
     menu.replaceChildren();
-    (S.trash || []).forEach((t) => {
+    (S.trash || []).forEach((t, idx) => {
       const item = el('button', 'trash-item');
       item.type = 'button';
       item.title = 'Восстановить: ' + t.title;
+      item.style.setProperty('--i', idx);
       const name = el('span', 'trash-name'); name.textContent = t.title;
       const cnt = el('span', 'trash-count'); cnt.textContent = String(t.count);
       item.append(name, cnt);
@@ -506,9 +684,17 @@
   async function refreshTrash() {
     const r = await call('list_trash');
     if (!r.ok) return;
+    const before = (S.trash || []).length;
     S.trash = r.data || [];
     const btn = $('#session-trash');
-    if (btn) btn.hidden = S.trash.length === 0;
+    if (btn) {
+      const was = btn.hidden;
+      btn.hidden = S.trash.length === 0;
+      if (was && !btn.hidden) { btn.classList.remove('pop'); void btn.offsetWidth; btn.classList.add('pop'); }
+      if (S.trash.length > before) {                // a session has just been thrown in: the lid opens and shuts
+        setTimeout(() => { btn.classList.remove('catch'); void btn.offsetWidth; btn.classList.add('catch'); }, 420);
+      }
+    }
     const menu = $('#trash-menu');
     if (menu && !menu.hidden) { if (S.trash.length) openTrash(); else closeTrash(); }
   }
@@ -531,10 +717,41 @@
       ? 'Откройте глаз у нужной папки слева, чтобы я мог искать в её файлах.'
       : 'Сначала создайте папку слева и добавьте в неё файлы. Затем задайте вопрос.';
   }
+  /* The greeting: a different headline, icon and way of appearing each time. */
+  const GI = (inner, cls) => `<svg class="gi ${cls}" viewBox="0 0 74 74" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  const RINGS3 = '<circle cx="37" cy="37" r="12"/><circle class="r2" cx="37" cy="37" r="22"/><circle class="r3" cx="37" cy="37" r="33"/>';
+  const GREET_ICONS = {
+    rings: () => ringSvg(),
+    radar: () => GI(RINGS3 + '<path class="wedge" d="M37 37V4A33 33 0 0 1 65.6 20.5Z" fill="currentColor" stroke="none"/>', 'gi-radar'),
+    orbit: () => GI(RINGS3 + '<g class="orbit"><circle cx="37" cy="4" r="4.4"/><path d="M40.2 7.2l3.6 3.6"/></g>', 'gi-orbit'),
+    sheets: () => GI('<rect class="s1" x="22" y="14" width="30" height="40" rx="4"/><rect class="s2" x="18" y="19" width="30" height="40" rx="4"/><rect class="s3" x="14" y="24" width="30" height="40" rx="4"/><path class="tick" d="M23 44l5 5 10-11" pathLength="1"/>', 'gi-sheets'),
+    scan: () => GI('<path d="M24 12h20l8 8v42H24z"/><path d="M44 12v8h8M31 32h14M31 40h14M31 48h9"/><path class="beam" d="M16 37h42" stroke-width="2.4"/>', 'gi-scan'),
+    eye: () => GI('<path class="lid" d="M6 37C6 37 18 17 37 17s31 20 31 20-12 20-31 20S6 37 6 37Z"/><g class="iris"><circle cx="37" cy="37" r="9"/><circle cx="37" cy="37" r="3" fill="currentColor" stroke="none"/></g>', 'gi-eye'),
+  };
+  const GREET_FX = ['rise', 'blur', 'slide', 'letters', 'zoom'];
+  const GREET_TITLES = [
+    'Что проверим сегодня?', 'С чего начнём проверку?', 'Какую догадку проверим?', 'Что ищем в ваших файлах?',
+    'Готов сверять с документами', 'Что хотите уточнить по файлам?', 'Задайте вопрос, ответ найдётся в документах',
+  ];
+  let lastGreet = { icon: '', title: '' };
+  function pickGreeting() {
+    const h = new Date().getHours();
+    const timed = h < 5 ? 'Не спится? Проверим что-нибудь' : h < 12 ? 'Доброе утро! Что проверим?' : h < 18 ? 'Добрый день! Что проверим?' : h < 23 ? 'Добрый вечер! Что проверим?' : 'Поздний час, а мысли бодры. Что проверим?';
+    const titles = GREET_TITLES.concat([timed, timed]);
+    const pick = (arr, not) => { const p = arr.filter((x) => x !== not); return p[Math.floor(Math.random() * p.length)]; };
+    const icon = pick(Object.keys(GREET_ICONS), lastGreet.icon);
+    const title = pick(titles, lastGreet.title);
+    lastGreet = { icon, title };
+    return { icon: GREET_ICONS[icon](), title, fx: pick(GREET_FX) };
+  }
   function emptyState() {
+    const g = pickGreeting();
     const box = el('div', 'empty-state');
-    box.innerHTML = `${ringSvg()}<h3>Что проверим сегодня?</h3><p></p>`;
+    box.innerHTML = `${g.icon}<h3></h3><p></p>`;
+    $('h3', box).textContent = g.title;
     $('p', box).textContent = emptyText();
+    revealWords($('h3', box), { effect: g.fx, delay: 260 });
+    revealWords($('p', box), { effect: 'blur', delay: 900, step: 16 });
     return box;
   }
   function questionEl(text) {
@@ -846,7 +1063,7 @@
     }
   }
   function spendSummary() {
-    const L = ledger(), p = price(), now = new Date();
+    const L = (S.usage && typeof S.usage === 'object' && Object.keys(S.usage).length) ? S.usage : ledger(), p = price(), now = new Date();
     const cost = (d) => rubOf(d.inn, d.out, d.unsplit, p);
     const sum = (days) => {
       const t = { total: 0, rub: 0 };
@@ -1069,8 +1286,57 @@
     const w = $('#thread-wrap');
     w.scrollTo({ top: w.scrollHeight, behavior: smooth && !reduced ? 'smooth' : 'auto' });
   }
+  /* Words (or letters) fade in one after another. Used for the text of the model and for the greeting. */
+  function revealWords(host, opt = {}) {
+    if (reduced || !host || host._rv) return;
+    host._rv = 1;
+    const effect = opt.effect || 'blur', base = opt.delay || 0, letters = effect === 'letters';
+    const nodes = [];
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeValue.trim() && !(n.parentNode.closest && n.parentNode.closest('button, svg, .mk'))) nodes.push(n);
+    }
+    let total = 0;
+    nodes.forEach((t) => { total += letters ? t.nodeValue.replace(/\s/g, '').length : (t.nodeValue.match(/\S+/g) || []).length; });
+    if (!total) return;
+    const cap = letters ? 140 : 260;
+    const step = opt.step || Math.max(letters ? 14 : 8, Math.min(letters ? 38 : 38, 2600 / Math.min(total, cap)));
+    let i = 0;
+    const spans = [];
+    const mk = (txt) => {
+      const sp = document.createElement('span');
+      sp.className = 'w-in fx-' + effect;
+      sp.textContent = txt;
+      sp.style.setProperty('--d', (base + Math.min(i, cap) * step) + 'ms');
+      i++; spans.push(sp);
+      return sp;
+    };
+    nodes.forEach((t) => {
+      const frag = document.createDocumentFragment();
+      t.nodeValue.split(/(\s+)/).forEach((part) => {
+        if (!part) return;
+        if (/^\s+$/.test(part)) { frag.append(document.createTextNode(part)); return; }
+        if (letters) {
+          const w = document.createElement('span');
+          w.className = 'w-word';
+          [...part].forEach((ch) => w.append(mk(ch)));
+          frag.append(w);
+        } else frag.append(mk(part));
+      });
+      t.parentNode.replaceChild(frag, t);
+    });
+    setTimeout(() => {                                   // the markup is put back to plain text when the show is over
+      spans.forEach((sp) => { if (sp.parentNode) sp.replaceWith(document.createTextNode(sp.textContent)); });
+      host.querySelectorAll('.w-word').forEach((w) => w.replaceWith(...w.childNodes));
+      host.normalize();
+    }, base + Math.min(i, cap) * step + 1100);
+  }
   function appendLive(node) {
     $('#thread').append(node);
+    if (node.classList && node.classList.contains('msg') && !node.classList.contains('q')) {   // an answer arrives: its text appears softly
+      node.querySelectorAll('.x-text, .a-text').forEach((h) => revealWords(h, { effect: 'blur', delay: 140 }));
+    }
     scrollDown();
     return node;
   }
@@ -1760,7 +2026,7 @@
     box.setAttribute('role', 'listitem');
     const head = el('div', 'kb-fhead');
     head.tabIndex = 0;
-    head.innerHTML = `<span class="kb-fold">${ICONS.chevron}</span><span class="kb-ficon">${FOLDER}</span><span class="kb-fname"></span><span class="kb-fcount"></span><span class="kb-fmk"></span>` +
+    head.innerHTML = `<span class="kb-fold">${ICONS.chevron}</span><span class="kb-ficon">${folderSvg(dominantExt(f))}</span><span class="kb-fname"></span><span class="kb-fcount"></span><span class="kb-fmk"></span>` +
       `<button class="kb-eye" type="button" data-act="eye" aria-pressed="${f.visible}" aria-label="${f.visible ? 'Модель видит эту папку' : 'Модель не видит эту папку'}" title="${f.visible ? 'Открыт: модель видит эту папку. Нажмите, чтобы скрыть.' : 'Закрыт: модель не видит эту папку. Нажмите, чтобы открыть.'}">${EYE}</button>` +
       `<button class="icon-btn sm" type="button" data-act="add" aria-label="Добавить файлы" title="Добавить файлы в папку">${ICONS.plus}</button>` +
       `<button class="icon-btn sm" type="button" data-act="more" aria-label="Ещё" title="Ещё">${ICONS.dots}</button>` +
@@ -1861,7 +2127,7 @@
     const live = new Set();
     const layer = () => $('#scan-layer') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'scan-layer' }));
     const extOf = (name) => { const m = /\.([A-Za-z0-9]{2,5})$/.exec(name || ''); return m ? m[1].toUpperCase() : 'ФАЙЛ'; };
-    const T = (x, y, sc) => `translate(${x}px,${y}px) scale(${sc})`;
+    const T = (x, y, sc, rot = 0) => `translate(${x}px,${y}px) scale(${sc}) rotate(${rot}deg)`;
 
     function cancel() {
       token++;
@@ -1896,18 +2162,38 @@
         `<path class="sb-core" d="${pts(cw * 0.3)}" filter="url(#sbf2)" style="transform-origin:${ex}px ${ey}px"/></svg>`;
       const pulse = el('i', 'sb-pulse');
       pulse.style.cssText = `width:${26 * u}px;height:${26 * u}px;left:${-13 * u}px;top:${-13 * u}px`;
-      const fe = el('div', 'fly-eye', EYE + LENS);       // the eye that floats up
+      const fe = el('div', 'fly-eye', '<div class="fe-in">' + EYE + LENS + '</div>');       // the eye that floats up
       fe.style.cssText = `width:${ew}px;height:${ew}px;left:${-ew / 2}px;top:${-ew / 2}px;--ew:${ew}px;transform:${T(ex0, ey0, 0.6)}`;
       wrap.append(pulse, fe);
       layer().append(wrap);
       eye.classList.add('away');
       fb.classList.add('peeking');
-      void fe.offsetWidth;
-      fe.style.setProperty('--ly', (1.8).toFixed(1) + 'px');           // looks down at the folder
-      fe.style.transform = T(ex, ey, 1);
-      await sleep(960);
+      const lens = fe.querySelector('.lens');
+      const dirx = ex >= ex0 ? 1 : -1, apexY = ey - 16 * u;
+      fe.style.setProperty('--ly', '-1.2px');                          // first it looks up where it is going
+      // 1) straight up  2) a sweeping glide toward the files, tilting into the turn  3) it settles above them
+      fe.animate([
+        { transform: T(ex0, ey0, 0.6, 0), offset: 0, easing: 'cubic-bezier(.2,.9,.25,1.08)' },
+        { transform: T(ex0, apexY, 1, -7 * dirx), offset: 0.4, easing: 'cubic-bezier(.45,0,.2,1)' },
+        { transform: T(ex + (ex - ex0) * 0.05, ey - 5 * u, 1, 10 * dirx), offset: 0.8, easing: 'cubic-bezier(.3,.9,.3,1)' },
+        { transform: T(ex, ey, 1, 0), offset: 1 },
+      ], { duration: 1300, fill: 'forwards' });
+      setTimeout(() => fe.style.setProperty('--lx', (dirx * 1.8).toFixed(1) + 'px'), 380);
+      setTimeout(() => { fe.style.setProperty('--lx', '0px'); fe.style.setProperty('--ly', '1.8px'); }, 1000);   // then it looks down at the folder
+      await sleep(1300);
       if (my !== token) return;
+      fe.getAnimations().forEach((an) => an.cancel());
+      fe.style.transform = T(ex, ey, 1);
+      // the magnifying glass is taken out smoothly, handle first
+      const lp = lens.animate([
+        { transform: 'translate(-34%,42%) scale(.15) rotate(-80deg)', opacity: 0, offset: 0 },
+        { transform: 'translate(5%,-7%) scale(1.1) rotate(9deg)', opacity: 1, offset: 0.68 },
+        { transform: 'none', opacity: 1, offset: 1 },
+      ], { duration: 820, easing: 'cubic-bezier(.2,.9,.25,1)', fill: 'forwards' });
       fe.classList.add('read');
+      await sleep(860);
+      if (my !== token) return;
+      lp.cancel();
       wrap.classList.add('on');
       const pa = pulse.animate([{ transform: T(ex, ey, 0.4), opacity: 0 }, { opacity: 0.9, offset: 0.25 }, { transform: T(cx, cy, 1.1), opacity: 0 }],
         { duration: 900, iterations: Infinity, easing: 'ease-in-out' });
@@ -1945,15 +2231,21 @@
       pa.cancel();
       wrap.classList.remove('on');
       fe.classList.remove('read');
-      const lens = fe.querySelector('.lens'); if (lens) lens.classList.add('out');
-      await sleep(420);
+      // the lens goes back, then the eye rises, turns and flies home, looking the way it goes
+      lens.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(-34%,42%) scale(.15) rotate(-80deg)', opacity: 0 }],
+        { duration: 560, easing: 'cubic-bezier(.5,0,.8,.3)', fill: 'forwards' });
+      await sleep(520);
       if (my !== token) return;
-      const dx = ex0 - ex, dy = ey0 - ey, len = Math.hypot(dx, dy) || 1;
-      fe.style.setProperty('--lx', (dx / len * 2.6).toFixed(2) + 'px');   // looks the way it is going
-      fe.style.setProperty('--ly', (dy / len * 2.2).toFixed(2) + 'px');
-      await sleep(260);
-      fe.style.transform = T(ex0, ey0, 0.6);
-      await sleep(1000);
+      const hx = ex0 >= ex ? 1 : -1;
+      fe.style.setProperty('--lx', (hx * 2.6).toFixed(1) + 'px');
+      fe.style.setProperty('--ly', '-1.4px');
+      fe.animate([
+        { transform: T(ex, ey, 1, 0), offset: 0, easing: 'cubic-bezier(.5,0,.3,1)' },
+        { transform: T(ex0 + (ex - ex0) * 0.08, apexY, 1, -9 * hx), offset: 0.52, easing: 'cubic-bezier(.55,0,.9,.55)' },
+        { transform: T(ex0, ey0, 0.6, 0), offset: 1 },
+      ], { duration: 1150, fill: 'forwards' });
+      setTimeout(() => { fe.style.setProperty('--lx', '0px'); fe.style.setProperty('--ly', '2.4px'); }, 640);
+      await sleep(1150);
       if (my !== token) return;
       live.delete(rec);
       wrap.remove();
@@ -1961,6 +2253,7 @@
       fb.classList.remove('peeking');
       if (!fb.classList.contains('open')) paintRowMark(head);
     }
+
     async function run() {
       cancel();
       const my = ++token;
@@ -2642,8 +2935,10 @@
     const r = await call('get_stats');
     body.replaceChildren();
     if (!r.ok) { body.append(emptyNote(r.error)); return; }
+    const ur = await call('usage_stats');                 // tokens of every model call, not tied to sessions
+    if (ur && ur.ok && ur.data) S.usage = ur.data;
     const d = r.data;
-    if (!d.checks && !d.explain) { body.append(emptyNote('Пока нет данных. Задайте несколько вопросов, и здесь появится статистика.')); return; }
+    if (!d.checks && !d.explain && !(S.usage && Object.keys(S.usage).length)) { body.append(emptyNote('Пока нет данных. Задайте несколько вопросов, и здесь появится статистика.')); return; }
     const grid = el('div', 'stat-grid');
     [['Проверок', d.checks], ['Подтверждено', d.yes_share == null ? '—' : d.yes_share + '%'], ['Сессий', d.sessions]].forEach(([label, val]) => {
       const c = el('div', 'stat-card', '<b></b><span></span>');
@@ -3441,6 +3736,7 @@
     qInput.focus();
     setupDownloads();
     setupTrash();
+    bindSessionDrag();
     setTimeout(backfillSpend, 4000);
     refreshTrash();
     setTimeout(autoCheckUpdate, 1000);   // one silent check on open; a top button appears if an update is ready
