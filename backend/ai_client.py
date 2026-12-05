@@ -5,6 +5,7 @@ import contextlib
 import logging
 import threading
 from typing import Any, Callable
+from urllib.parse import urlparse
 
 from .errors import AppError, err
 from .settings import Settings
@@ -25,6 +26,8 @@ def map_api_error(exc: Exception) -> AppError:
         return err("invalid_key")
     if status == 429 or name == "RateLimitError":
         return err("rate_limit")
+    if status == 402:
+        return err("insufficient_funds")
     if status == 404 or name == "NotFoundError":
         return err("model_not_found")
     if status in (400, 413, 422) and any(
@@ -105,6 +108,14 @@ class AiClient:
         self._cache = (sig, client)
         return client
 
+    def _native_reasoning(self) -> bool:
+        """polza.ai takes a `reasoning: {effort}` object instead of OpenAI's `reasoning_effort`."""
+        try:
+            host = (urlparse(str(self.settings.get("base_url") or "")).hostname or "").lower()
+        except Exception:
+            return False
+        return host == "polza.ai" or host.endswith(".polza.ai")
+
     def _create(self, client: Any, kwargs: dict[str, Any]) -> Any:
         try:
             return client.chat.completions.create(**kwargs)
@@ -136,7 +147,11 @@ class AiClient:
             max_tokens=max_tokens,
         )
         if not self._no_effort:
-            kwargs["extra_body"] = {"reasoning_effort": "high" if reasoning else "low"}
+            effort = "high" if reasoning else "low"
+            if self._native_reasoning():
+                kwargs["extra_body"] = {"reasoning": {"effort": effort}}
+            else:
+                kwargs["extra_body"] = {"reasoning_effort": effort}
         response = self._create(client, kwargs)
         info = _read_usage(response)
         if usage is not None:
