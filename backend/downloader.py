@@ -22,18 +22,19 @@ from .net import ssl_context
 
 BASE = "https://my.edprodpo.ru"
 LOGIN_URL = "https://my.edprodpo.ru/"
-DEFAULT_COURSE = "https://my.edprodpo.ru/course/view/199823"
+DEFAULT_COURSE = "https://my.edprodpo.ru/course/view/257301"
 DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Downloads", "edpro")
 FILE_EXT = (".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".zip", ".rar", ".txt", ".csv")
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) NutriChek-Downloader"
 
 _LESSON_RE = re.compile(r"/lesson/view/(\d+)")
-_HREF_RE = re.compile(r'href="([^"]+)"', re.I)
+_A_RE = re.compile(r'<a\b[^>]*?href="([^"]+)"[^>]*>(.*?)</a>', re.I | re.S)
 _IFRAME_RE = re.compile(r'<iframe[^>]+src="([^"]+)"', re.I)
 _VIDEO_HINT = re.compile(r"(video|player|show\?id=)", re.I)
 _ARTICLE_RE = re.compile(r'<div class="main-article">(.*?)</div>', re.I | re.S)
 _TITLE_RE = re.compile(r"<h2[^>]*>(.*?)</h2>", re.I | re.S)
 _TAGS_RE = re.compile(r"<[^>]+>")
+_KONSPEKT_RE = re.compile(r"конспект", re.I)
 
 
 @dataclass
@@ -46,6 +47,7 @@ class Task:
     status: str = "pending"   # pending | done | error | skipped
     error: str = ""
     path: str = ""
+    konspekt: bool = False    # the lesson summary under the video (link text or file name says «конспект»)
 
 
 def clean(text: str) -> str:
@@ -93,18 +95,36 @@ def _article(page: str) -> str:
     return m.group(1) if m else (page or "")
 
 
+def parse_file_links(page: str) -> list[dict[str, str]]:
+    """File links in a lesson article: [{url, text}] in document order, unique by URL."""
+    body = _article(page)
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for m in _A_RE.finditer(body):
+        href = (m.group(1) or "").replace("&amp;", "&").strip()
+        path = urllib.parse.urlparse(href).path.lower()
+        if not path.endswith(FILE_EXT):
+            continue
+        url = urllib.parse.urljoin(BASE, href)
+        if url in seen:
+            continue
+        seen.add(url)
+        out.append({"url": url, "text": clean(m.group(2) or "")})
+    return out
+
+
 def parse_files(page: str) -> list[str]:
     """Absolute file URLs (pdf/docx/…) found in a lesson page, unique, in order."""
-    body = _article(page)
-    out: list[str] = []
-    for href in _HREF_RE.findall(body):
-        href = href.replace("&amp;", "&").strip()
-        path = urllib.parse.urlparse(href).path.lower()
-        if path.endswith(FILE_EXT):
-            url = urllib.parse.urljoin(BASE, href)
-            if url not in out:
-                out.append(url)
-    return out
+    return [link["url"] for link in parse_file_links(page)]
+
+
+def is_konspekt(url: str, text: str = "") -> bool:
+    """True for a lesson summary: the link text or the file name mentions «конспект».
+
+    On edpro the summary button says «Конспект» even when the file itself is
+    called «М3 урок 11.pdf», so the link text matters as much as the file name.
+    """
+    return bool(_KONSPEKT_RE.search(text or "") or _KONSPEKT_RE.search(urllib.parse.unquote(url or "")))
 
 
 def parse_videos(page: str) -> list[str]:
@@ -181,8 +201,13 @@ def fetch(opener: urllib.request.OpenerDirector, url: str) -> str:
 
 
 def collect_course(opener: urllib.request.OpenerDirector, course_url: str,
-                   progress: Callable[[int, int, str], None] | None = None) -> list[Task]:
-    """Every file in every lesson of the course, as a list of Tasks (deduplicated by URL)."""
+                   progress: Callable[[int, int, str], None] | None = None,
+                   only_konspekt: bool = True) -> list[Task]:
+    """Files of every lesson of the course, as a list of Tasks (deduplicated by URL).
+
+    With `only_konspekt` (the default) it keeps just the lesson summaries under the videos
+    («Конспект»), skipping the other materials and the videos themselves.
+    """
     course = fetch(opener, course_url)
     ids = parse_lesson_ids(course)
     tasks: list[Task] = []
@@ -195,17 +220,22 @@ def collect_course(opener: urllib.request.OpenerDirector, course_url: str,
                 progress(i, len(ids), "")
             continue
         title = parse_lesson_title(page) or f"Урок {lid}"
-        for url in parse_files(page):
+        for link in parse_file_links(page):
+            url = link["url"]
+            kons = is_konspekt(url, link["text"])
+            if only_konspekt and not kons:
+                continue
             if url in seen:
                 continue
             seen.add(url)
             tasks.append(Task(url=url, name=safe_name(os.path.basename(urllib.parse.urlparse(url).path)),
-                              lesson=title, kind="file"))
-        for url in parse_videos(page):
-            if url in seen:
-                continue
-            seen.add(url)
-            tasks.append(Task(url=url, name=title or "video", lesson=title, kind="video"))
+                              lesson=title, kind="file", konspekt=kons))
+        if not only_konspekt:
+            for url in parse_videos(page):
+                if url in seen:
+                    continue
+                seen.add(url)
+                tasks.append(Task(url=url, name=title or "video", lesson=title, kind="video"))
         if progress:
             progress(i, len(ids), title)
     return tasks
