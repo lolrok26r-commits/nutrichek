@@ -1018,6 +1018,9 @@ class Api:
             updater.self_replace(path, sys.executable)
             if self._window is not None:        # exit so the helper can overwrite the running exe
                 threading.Timer(2.5, self._window.destroy).start()
+            # PyInstaller keeps the exe locked until the process is really gone; close the window is not
+            # always enough (WebView2 + helper threads), so force the exit like we do on macOS.
+            threading.Timer(6.0, lambda: os._exit(0)).start()
             return {"started": True, **info}
         if sys.platform == "darwin" and (info.get("install_url") or info.get("dmg_url")) and getattr(sys, "frozen", False):
             # macOS: download the .dmg, then a helper swaps the whole .app bundle after we quit
