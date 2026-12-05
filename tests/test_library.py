@@ -82,6 +82,14 @@ class AiClientTests(unittest.TestCase):
         self.assertEqual(comp.calls[1]["extra_body"], {"reasoning_effort": "high"})
         self.assertEqual(usage.as_dict(), {"prompt": 200, "completion": 80, "reasoning": 50, "total": 280})
 
+    def test_polza_uses_native_reasoning_object(self):
+        ai, comp = make_ai(lambda kw: fake_response("{}"))
+        ai.settings.update({"base_url": "https://polza.ai/api/v1"})
+        ai.chat([{"role": "user", "content": "x"}], reasoning=False)
+        ai.chat([{"role": "user", "content": "x"}], reasoning=True)
+        self.assertEqual(comp.calls[0]["extra_body"], {"reasoning": {"effort": "low"}})
+        self.assertEqual(comp.calls[1]["extra_body"], {"reasoning": {"effort": "high"}})
+
     def test_falls_back_when_service_rejects_the_parameter(self):
         def handler(kw):
             if "extra_body" in kw:
