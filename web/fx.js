@@ -183,4 +183,21 @@
       setTimeout(function () { dot.remove(); h.style.position = oldPos; h.style.overflow = oldOv; }, 720);
     }, true);
   }
+
+  /* a soft wave of the new theme spreads from the toggle while the background and the colours change */
+  var tt = document.getElementById('theme-toggle'), ttClick = 0;
+  if (tt && !reduced) {
+    tt.addEventListener('click', function () { ttClick = performance.now(); }, true);   // capture: runs before the app switches the theme
+    new MutationObserver(function () {
+      if (performance.now() - ttClick > 800) return;
+      var r = tt.getBoundingClientRect(), dark = document.documentElement.dataset.theme === 'dark';
+      var w = document.createElement('div');
+      w.className = 'theme-wave';
+      w.style.cssText = 'left:' + (r.left + r.width / 2) + 'px;top:' + (r.top + r.height / 2) + 'px;--s:' +
+        (Math.max(innerWidth, innerHeight) * 1.5 / 30).toFixed(1) + ';background:radial-gradient(circle,' +
+        (dark ? 'rgba(14,26,52,.9)' : 'rgba(240,247,243,.9)') + ' 0 45%,transparent 72%)';
+      document.body.appendChild(w);
+      setTimeout(function () { w.remove(); }, 1400);
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
 })();
