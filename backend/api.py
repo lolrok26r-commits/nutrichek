@@ -125,6 +125,7 @@ class Api:
         self._dl_tasks: list[Any] = []
         self._dl_job: dict[str, Any] | None = None
         self._pending_download: str | None = None
+        self._pending_only: bool = True        # «только конспекты» remembered while the login window is open
         self._watching = False
         self._dl_course_title: str = ""
 
@@ -1083,8 +1084,9 @@ class Api:
             pass
         pending = self._pending_download
         if pending:
+            only = self._pending_only
             self._pending_download = None
-            self._start_course_download(pending)
+            self._start_course_download(pending, only)
         return {"cookies": len(self._dl_cookies)}
 
     def _grab_cookies(self) -> bool:
@@ -1128,8 +1130,9 @@ class Api:
                         return
                     if self._grab_cookies() and self._logged_in():
                         url, self._pending_download = self._pending_download, None
+                        only = self._pending_only
                         self._emit("dl_logged")
-                        self._start_course_download(url)
+                        self._start_course_download(url, only)
                         return
             finally:
                 self._watching = False
@@ -1137,26 +1140,27 @@ class Api:
         threading.Thread(target=loop, daemon=True).start()
 
     @_safe
-    def chat_download(self, course_url: str = "") -> dict[str, Any]:
+    def chat_download(self, course_url: str = "", only_konspekt: bool = True) -> dict[str, Any]:
         """Start downloading a course right away (used by the chat command)."""
         url = (course_url or "").strip() or downloader.DEFAULT_COURSE
         if not url.lower().startswith("http"):
             url = downloader.BASE + ("/" + url.lstrip("/") if url else "")
         self._grab_cookies()
         if self._logged_in():
-            self._start_course_download(url)
+            self._start_course_download(url, only_konspekt)
             return {"started": True}
         self._pending_download = url
+        self._pending_only = bool(only_konspekt)
         self.open_login()
         self._watch_login()
         return {"need_login": True}
 
-    def _start_course_download(self, url: str) -> None:
+    def _start_course_download(self, url: str, only_konspekt: bool = True) -> None:
         job = {"stop": threading.Event()}
         self._dl_job = job
-        threading.Thread(target=self._dl_course_worker, args=(url, job), daemon=True).start()
+        threading.Thread(target=self._dl_course_worker, args=(url, job, only_konspekt), daemon=True).start()
 
-    def _dl_course_worker(self, url: str, job: dict[str, Any]) -> None:
+    def _dl_course_worker(self, url: str, job: dict[str, Any], only_konspekt: bool = True) -> None:
         try:
             opener = downloader.make_opener(self._dl_cookies)
             course = downloader.fetch(opener, url)
@@ -1164,6 +1168,7 @@ class Api:
             tasks = downloader.collect_course(
                 opener, url,
                 lambda i, n, title: self._emit("dl_scan", done=i, total=n, lesson=title),
+                only_konspekt=only_konspekt,
             )
             self._dl_tasks = tasks
             self._emit("dl_tasks", tasks=[self._dl_task(t) for t in tasks])
@@ -1173,7 +1178,7 @@ class Api:
         self._dl_download_worker(job)
 
     @_safe
-    def dl_scan(self, course_url: str) -> dict[str, Any]:
+    def dl_scan(self, course_url: str, only_konspekt: bool = True) -> dict[str, Any]:
         """Walk the course and collect its files (background; progress arrives as events)."""
         self._grab_cookies()
         if not self._dl_cookies:
@@ -1183,10 +1188,10 @@ class Api:
             url = downloader.BASE + ("/" + url.lstrip("/") if url else "")
         job = {"stop": threading.Event()}
         self._dl_job = job
-        threading.Thread(target=self._dl_scan_worker, args=(url, job), daemon=True).start()
+        threading.Thread(target=self._dl_scan_worker, args=(url, job, only_konspekt), daemon=True).start()
         return {"started": True}
 
-    def _dl_scan_worker(self, url: str, job: dict[str, Any]) -> None:
+    def _dl_scan_worker(self, url: str, job: dict[str, Any], only_konspekt: bool = True) -> None:
         try:
             opener = downloader.make_opener(self._dl_cookies)
             course = downloader.fetch(opener, url)
@@ -1194,6 +1199,7 @@ class Api:
             tasks = downloader.collect_course(
                 opener, url,
                 lambda i, n, title: self._emit("dl_scan", done=i, total=n, lesson=title),
+                only_konspekt=only_konspekt,
             )
             self._dl_tasks = tasks
             self._emit("dl_tasks", tasks=[self._dl_task(t) for t in tasks])
@@ -1202,7 +1208,8 @@ class Api:
 
     @staticmethod
     def _dl_task(t: Any) -> dict[str, Any]:
-        return {"url": t.url, "name": t.name, "lesson": t.lesson, "kind": t.kind, "status": t.status}
+        return {"url": t.url, "name": t.name, "lesson": t.lesson, "kind": t.kind, "status": t.status,
+                "konspekt": bool(getattr(t, "konspekt", False))}
 
     @_safe
     def dl_start(self) -> dict[str, Any]:
