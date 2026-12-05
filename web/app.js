@@ -3139,9 +3139,18 @@
   }
   /* The changelog saved when the app was updated, shown once after the restart. */
   async function checkWhatsNew() {
+    const cur = String(S.version || '');
+    const seen = store.get('nc-seen-version', '');
     const r = await call('whats_new');
-    if (!r.ok || !r.data) return;
-    showWhatsNew(r.data);
+    store.set('nc-seen-version', cur);
+    if (r.ok && r.data) {                       // notes saved by an in-app update
+      showWhatsNew(r.data);
+      return;
+    }
+    if (seen !== cur) {                         // the app was updated another way (installer, manual, first run)
+      const c = await call('changelog');
+      if (c.ok && c.data) showWhatsNew(c.data);
+    }
   }
   function showWhatsNew(d) {
     if ($('#whats-new')) return;
