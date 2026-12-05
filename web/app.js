@@ -3318,25 +3318,28 @@
     style.textContent = `
       #dl-btn.on { color: var(--accent); }
       #dl-panel { position: fixed; z-index: 60; top: 0; right: 0; height: 100vh; width: 460px; max-width: 94vw;
-        display: none; flex-direction: column; background: #143a25 url("bg-downloads.png") center / cover no-repeat;
+        display: flex; flex-direction: column; background: #143a25 url("bg-downloads.png") center / cover no-repeat;
         border-left: 1px solid rgba(255,255,255,.18); box-shadow: -24px 0 70px -34px rgba(0,0,0,.6);
-        --text: #EAF5EC; --text-2: #A9C8B5; --border: rgba(255,255,255,.16);
+        transform: translateX(102%); pointer-events: none; will-change: transform;
+        transition: transform .62s cubic-bezier(.16,1,.3,1);
+        --text: #EAF5EC; --text-2: #CFE7DA; --border: rgba(255,255,255,.16);
         --surface: rgba(255,255,255,.08); --surface-2: rgba(255,255,255,.14);
         --accent: #9BE3AE; --glow: rgba(155,227,174,.28); --on-accent: #0F2E1B; }
-      #dl-panel.open { display: flex; }
+      #dl-panel.open { transform: none; pointer-events: auto; }
+      @media (prefers-reduced-motion: reduce) { #dl-panel { transition: none; } }
       .dl-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--border); }
       .dl-head h2 { font-size: 18px; }
       .dl-body { padding: 16px 20px 24px; overflow: auto; flex: 1; }
       .dl-row { display: flex; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; align-items: center; }
       .dl-row .field { flex: 1; min-width: 0; }
-      .dl-status { font-size: 13px; color: var(--text-2); margin: 4px 0 10px; min-height: 18px; line-height: 1.5; }
+      .dl-status { font-size: 13px; color: var(--text); margin: 4px 0 10px; min-height: 18px; line-height: 1.5; }
       .dl-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: 6px; }
       .dl-list:empty { display: none; }
       .dl-item { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; border-top: 1px solid var(--border); font-size: 12.5px; }
       .dl-item:first-child { border-top: 0; }
       .dl-item .dl-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dl-item .dl-s { flex: none; font-size: 11.5px; }
-      .dl-item.pending { color: var(--text-2); }
+      .dl-item.pending { color: var(--text); opacity: .82; }
       .dl-item.done { color: var(--text); }
       .dl-item.error { color: var(--no); }
       .dl-progress { height: 6px; border-radius: 6px; background: var(--border); overflow: hidden; margin: 4px 0 12px; }
