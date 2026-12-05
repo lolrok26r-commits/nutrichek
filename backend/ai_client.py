@@ -82,6 +82,7 @@ class AiClient:
         self.settings = settings
         self._cache: tuple[tuple[str, str], Any] | None = None
         self._no_effort = False  # set when the service rejects the reasoning_effort parameter
+        self.on_usage: Any = None  # optional callback(prompt, completion, reasoning) for the global ledger
 
     def _client(self, api_key: str | None = None, base_url: str | None = None):
         key = api_key if api_key is not None else self.settings.api_key
@@ -137,8 +138,14 @@ class AiClient:
         if not self._no_effort:
             kwargs["extra_body"] = {"reasoning_effort": "high" if reasoning else "low"}
         response = self._create(client, kwargs)
+        info = _read_usage(response)
         if usage is not None:
-            usage.add(*_read_usage(response))
+            usage.add(*info)
+        if self.on_usage is not None:
+            try:
+                self.on_usage(*info)
+            except Exception:
+                pass
         choice = response.choices[0]
         text = choice.message.content or ""
         # Reasoning models can spend the whole token budget on thinking and return nothing.
