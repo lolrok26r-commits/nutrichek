@@ -91,7 +91,7 @@ if IS_MAC:
         bundle_identifier="app.nutrichek.desktop",
         info_plist={
             "CFBundleDisplayName": "NutriChek",
-            "CFBundleShortVersionString": "1.3.54",
+            "CFBundleShortVersionString": "1.3.55",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
             "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": False},
