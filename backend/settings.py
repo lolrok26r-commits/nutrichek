@@ -26,6 +26,8 @@ DEFAULTS: dict[str, Any] = {
     "request_timeout": 120,
     "explain": True,             # short plain-language explanation under each Да/Нет (switch in Settings)
     "memory_turns": 3,           # how many earlier exchanges the model sees, so follow-ups are understood (0 = none)
+    "price_in": 0.0,             # rubles per 1M input tokens (used to record the cost of each call)
+    "price_out": 0.0,            # rubles per 1M output tokens
     "whats_new": None,           # {version, notes} saved when an update is installed, shown once after restart
 }
 
@@ -123,6 +125,13 @@ class Settings:
             key = values.get("api_key")
             if isinstance(key, str) and key.strip():
                 self._data["api_key"] = key.strip()
+            for pk in ("price_in", "price_out"):
+                if pk in values:
+                    try:
+                        pv = float(values[pk])
+                    except (TypeError, ValueError):
+                        pv = 0.0
+                    self._data[pk] = max(0.0, pv)
             self._save()
 
     # ---- UI view (the key is never sent in full) ----------------------
@@ -137,6 +146,8 @@ class Settings:
                 "explain": bool(self._data["explain"]),
                 "memory_turns": int(self._data.get("memory_turns", 3)),
                 "scale": float(self._data.get("scale") or 1.0),
+                "price_in": float(self._data.get("price_in") or 0.0),
+                "price_out": float(self._data.get("price_out") or 0.0),
                 "key_protected": bool(self._vault),
                 "has_key": bool(key),
                 "key_mask": mask_key(key),
