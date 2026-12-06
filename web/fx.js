@@ -189,6 +189,7 @@
   if (tt && !reduced) {
     tt.addEventListener('click', function () { ttClick = performance.now(); }, true);   // capture: runs before the app switches the theme
     new MutationObserver(function () {
+      document.querySelectorAll('.empty-state').forEach(function (e) { e.classList.add('reveal-skip'); });   // one big animation at a time
       if (performance.now() - ttClick > 800) return;
       var r = tt.getBoundingClientRect(), dark = document.documentElement.dataset.theme === 'dark';
       var w = document.createElement('div');
@@ -199,5 +200,25 @@
       document.body.appendChild(w);
       setTimeout(function () { w.remove(); }, 1400);
     }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+
+  /* the first time, the eye of a folder pulses softly, so that one notices it can be pressed */
+  var kbl = document.getElementById('kb-list');
+  if (kbl && !reduced) {
+    var hinted = false;
+    try { hinted = !!localStorage.getItem('nc-eye-hint'); } catch (e) { /* storage is optional */ }
+    if (!hinted) {
+      var tryHint = function () {
+        var eye = kbl.querySelector('.kb-eye');
+        if (!eye || eye._hint) return;
+        eye._hint = true;
+        eye.classList.add('hint');
+        var stop = function () { eye.classList.remove('hint'); try { localStorage.setItem('nc-eye-hint', '1'); } catch (e) { /* optional */ } };
+        eye.addEventListener('pointerenter', stop, { once: true });
+        setTimeout(stop, 6000);
+      };
+      new MutationObserver(tryHint).observe(kbl, { childList: true });
+      tryHint();
+    }
   }
 })();
