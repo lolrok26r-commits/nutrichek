@@ -111,7 +111,10 @@ class Api:
         self._storage = Storage(os.path.join(base, "nutrichek.db"))
         self._ai = AiClient(self._settings)
         self._usage = UsageLedger(os.path.join(base, "usage.json"))
-        self._ai.on_usage = self._usage.add
+        self._ai.on_usage = self._record_usage
+        _pin, _pout = self._settings.get("price_in") or 0, self._settings.get("price_out") or 0
+        if _pin or _pout:
+            self._usage.stamp(_pin, _pout)      # freeze the already-counted days at the current prices
         self._window: Any = None
         self._gate = threading.BoundedSemaphore(MAX_PARALLEL_CALLS)
         self._indexes: dict[tuple, LibraryIndex] = {}
@@ -227,7 +230,12 @@ class Api:
 
     @_safe
     def save_settings(self, values: dict[str, Any]) -> dict[str, Any]:
-        self._settings.update(values or {})
+        values = values or {}
+        if values.get("price_in") is not None or values.get("price_out") is not None:
+            # Freeze the days counted so far at the prices being saved, so a later provider change
+            # does not rewrite the money already spent.
+            self._usage.stamp(float(values.get("price_in") or 0), float(values.get("price_out") or 0))
+        self._settings.update(values)
         return self._settings.public()
 
     @_safe
@@ -251,6 +259,26 @@ class Api:
             base_url,
             str(values.get("model_id") or "").strip() or None,
         )
+
+    @_safe
+    def model_prices(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Auto-fill the price fields: ask the service for this model's per-million prices."""
+        values = values or {}
+        base_url = str(values.get("base_url") or "").strip().rstrip("/") or None
+        if base_url and not base_url.lower().startswith(("http://", "https://")):
+            raise err("bad_settings")
+        return self._ai.model_prices(
+            str(values.get("api_key") or "").strip() or None,
+            base_url,
+            str(values.get("model_id") or "").strip() or None,
+        )
+
+    @_safe
+    def detect_provider(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Find the service address from the API key (prefix, then probing the known services)."""
+        values = values or {}
+        key = str(values.get("api_key") or "").strip() or self._settings.api_key
+        return self._ai.detect_base_url(key)
 
     # ------------------------------------------------------------ sessions
     @_safe
@@ -332,6 +360,11 @@ class Api:
     @_safe
     def get_stats(self) -> dict[str, Any]:
         return self._storage.stats()
+
+    def _record_usage(self, prompt: int = 0, completion: int = 0, reasoning: int = 0) -> None:
+        """Every model call: count its tokens and its rouble cost at the prices in effect right now."""
+        self._usage.add(prompt, completion, reasoning,
+                        self._settings.get("price_in") or 0, self._settings.get("price_out") or 0)
 
     @_safe
     def usage_stats(self) -> dict[str, Any]:
@@ -1299,3 +1332,4 @@ class Api:
         if not chosen:
             return {"cancelled": True}
         return {"cancelled": False, "path": str(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)}
+
