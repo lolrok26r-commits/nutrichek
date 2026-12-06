@@ -1,16 +1,37 @@
-"""Thin OpenAI-compatible client (ZvenoAI by default) with friendly Russian errors."""
+﻿"""Thin OpenAI-compatible client (ZvenoAI by default) with friendly Russian errors."""
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import threading
+import urllib.request
 from typing import Any, Callable
 from urllib.parse import urlparse
 
 from .errors import AppError, err
+from .net import ssl_context
 from .settings import Settings
 
 log = logging.getLogger("nutrichek")
+
+# Known OpenAI-compatible services: a key prefix that is unique is trusted right away; the rest are
+# probed in parallel (the endpoint must exist and accept the key).
+_PROVIDERS: list[tuple[str, str, str]] = [
+    ("polza.ai", "pza_", "https://polza.ai/api/v1"),
+    ("OpenRouter", "sk-or-", "https://openrouter.ai/api/v1"),
+    ("Groq", "gsk_", "https://api.groq.com/openai/v1"),
+    ("xAI", "xai-", "https://api.x.ai/v1"),
+    ("ZvenoAI", "", "https://api.zveno.ai/v1"),
+    ("OpenAI", "", "https://api.openai.com/v1"),
+    ("OpenRouter", "", "https://openrouter.ai/api/v1"),
+    ("DeepSeek", "", "https://api.deepseek.com/v1"),
+    ("Groq", "", "https://api.groq.com/openai/v1"),
+    ("Mistral", "", "https://api.mistral.ai/v1"),
+    ("Together", "", "https://api.together.xyz/v1"),
+    ("xAI", "", "https://api.x.ai/v1"),
+    ("polza.ai", "", "https://polza.ai/api/v1"),
+]
 
 
 def map_api_error(exc: Exception) -> AppError:
@@ -186,6 +207,123 @@ class AiClient:
 
         return chat
 
+    @staticmethod
+    def _probe_provider(base: str, key: str) -> bool:
+        """True when `base` is an OpenAI-compatible service that accepts `key`."""
+        headers = {"Authorization": "Bearer " + key, "User-Agent": "NutriChek", "Accept": "application/json"}
+        try:                                            # 1) the endpoint must exist and answer
+            with urllib.request.urlopen(urllib.request.Request(base + "/models", headers=headers),
+                                        timeout=8, context=ssl_context()) as resp:
+                if resp.status != 200:
+                    return False
+        except urllib.error.HTTPError:
+            return False                                # 401 (wrong key) or 404 (not this service)
+        except Exception:
+            return False
+        try:                                            # 2) the key must be accepted (some model lists are public)
+            payload = json.dumps({"model": "nutrichek-probe", "max_tokens": 1,
+                                  "messages": [{"role": "user", "content": "hi"}]}).encode("utf-8")
+            h = dict(headers, **{"Content-Type": "application/json"})
+            with urllib.request.urlopen(urllib.request.Request(base + "/chat/completions", data=payload,
+                                                               method="POST", headers=h),
+                                        timeout=8, context=ssl_context()):
+                return True
+        except urllib.error.HTTPError as exc:
+            return exc.code not in (401, 403)           # model may be unknown; that still means the key works
+        except Exception:
+            return False
+
+    def detect_base_url(self, api_key: str) -> dict[str, Any]:
+        """Find the service by the API key: a unique prefix decides right away, otherwise probe in parallel."""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        key = (api_key or "").strip()
+        if not key:
+            raise err("no_key")
+        for name, prefix, base in _PROVIDERS:
+            if prefix and key.startswith(prefix):
+                return {"base_url": base, "provider": name}
+        seen: set[str] = set()
+        cands: list[tuple[str, str]] = []
+        for name, _prefix, base in _PROVIDERS:
+            if base not in seen:
+                seen.add(base)
+                cands.append((name, base))
+        with ThreadPoolExecutor(max_workers=len(cands)) as pool:
+            futures = {pool.submit(self._probe_provider, base, key): (name, base) for name, base in cands}
+            for fut in as_completed(futures):
+                try:
+                    ok = fut.result()
+                except Exception:
+                    ok = False
+                if ok:
+                    name, base = futures[fut]
+                    for f in futures:
+                        f.cancel()
+                    return {"base_url": base, "provider": name}
+        raise err("provider_unknown")
+
+    def model_prices(self, api_key: str | None = None, base_url: str | None = None,
+                     model_id: str | None = None) -> dict[str, Any]:
+        """Per-million prices of the configured model, taken from the provider's catalogue (polza.ai and alike)."""
+        base = str(base_url or self.settings.get("base_url") or "").rstrip("/")
+        key = (api_key if api_key is not None else self.settings.api_key)
+        model = str(model_id or self.settings.get("model_id") or "")
+        if not base:
+            raise err("bad_settings")
+        if not key:
+            raise err("no_key")
+        req = urllib.request.Request(base + "/models", headers={
+            "Authorization": "Bearer " + key, "User-Agent": "NutriChek", "Accept": "application/json",
+        })
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=ssl_context()) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            raise map_api_error(exc) from exc
+        items = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise err("no_prices")
+        found = next((m for m in items if str(m.get("id")) == model), None)
+        if not found:
+            raise err("model_not_found")
+
+        def num(*vals: Any) -> float | None:
+            for v in vals:
+                try:
+                    return float(str(v).replace(",", "."))
+                except (TypeError, ValueError):
+                    continue
+            return None
+
+        def per_million(pr: dict[str, Any], million: tuple, per_1k: tuple, per_token: tuple) -> float | None:
+            v = num(*[pr.get(k) for k in million])          # already rubles per 1M (polza)
+            if v is not None:
+                return v
+            v = num(*[pr.get(k) for k in per_1k])           # rubles per 1000 (zveno)
+            if v is not None:
+                return v * 1000.0
+            v = num(*[pr.get(k) for k in per_token])        # rubles per single token
+            if v is not None:
+                return v * 1_000_000.0
+            return None
+
+        pr = (found.get("top_provider") or {}).get("pricing") or found.get("pricing") or {}
+        price_in = per_million(pr, ("prompt_per_million", "input_per_million"),
+                               ("price_in_per_1k", "input_per_1k"),
+                               ("prompt", "input", "prompt_price", "input_price"))
+        price_out = per_million(pr, ("completion_per_million", "output_per_million"),
+                                ("price_out_per_1k", "output_per_1k"),
+                                ("completion", "output", "completion_price", "output_price"))
+        if price_in is None and price_out is None:
+            raise err("no_prices")
+        return {
+            "in": price_in or 0.0,
+            "out": price_out or 0.0,
+            "currency": str(pr.get("currency") or "RUB").upper(),
+            "model": model,
+        }
+
     def test_connection(self, api_key: str | None, base_url: str | None, model_id: str | None) -> str:
         client = self._client(api_key or None, base_url or None)
         try:
@@ -198,3 +336,4 @@ class AiClient:
         except Exception as exc:
             raise map_api_error(exc) from exc
         return "Соединение работает."
+
