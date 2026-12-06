@@ -1,4 +1,4 @@
-# -*- mode: python ; coding: utf-8 -*-
+﻿# -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for NutriChek.
 #   Windows: pyinstaller NutriChek.spec   -> dist/NutriChek.exe
 #   macOS:   pyinstaller NutriChek.spec   -> dist/NutriChek.app
@@ -91,9 +91,10 @@ if IS_MAC:
         bundle_identifier="app.nutrichek.desktop",
         info_plist={
             "CFBundleDisplayName": "NutriChek",
-            "CFBundleShortVersionString": "1.3.55",
+            "CFBundleShortVersionString": "1.3.56",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
             "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": False},
         },
     )
+
