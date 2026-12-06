@@ -79,7 +79,7 @@
   Object.keys(ICONS).forEach((k) => { ICONS[k] = ICONS[k].replace('<svg ', `<svg class="ic ic-${k}" `); });   // a hook per icon
   /* one eye for both states: the lid closes and opens (see .kb-eye in fx.css) */
   const EYE = '<svg class="eye" viewBox="0 0 24 24" aria-hidden="true"><path class="eye-o" d="M2 12C2 12 5.6 5 12 5S22 12 22 12S18.4 19 12 19S2 12 2 12Z"/>' +
-    '<g class="eye-iris"><circle cx="12" cy="12" r="3"/></g><path class="eye-lash" d="M7 15.8l-1.4 2.2M12 17v2.8M17 15.8l1.4 2.2"/></svg>';
+    '<g class="eye-iris"><circle cx="12" cy="12" r="3"/></g><path class="eye-lash" d="M8.2 15.7l-1.3 2.3M15.8 15.7l1.3 2.3"/></svg>';
   function folderSvg(ext) {
     const t = (ext || '').toUpperCase().slice(0, 4);
     const paper = t
@@ -208,6 +208,20 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
   }
+  function announce(text) {                              // read aloud by screen readers: «answer is ready»
+    let r = $('#sr-live');
+    if (!r) {
+      r = el('div', 'sr-only');
+      r.id = 'sr-live';
+      r.setAttribute('aria-live', 'polite');
+      r.setAttribute('role', 'status');
+      document.body.append(r);
+    }
+    r.textContent = '';
+    setTimeout(() => { r.textContent = text; }, 40);
+  }
+  const PENDING_NOTES = new Set();                       // notes typed but not yet saved
+  function flushNotes() { [...PENDING_NOTES].forEach((fn) => fn()); }
   async function copyText(text) {
     try {
       await navigator.clipboard.writeText(text);
@@ -265,13 +279,21 @@
     if (eligible && text) { if (LIVE[sess.id] === text) return; LIVE[sess.id] = text; }
     else if (LIVE[sess.id] && !S.runs[sess.id]) delete LIVE[sess.id];
     else return;
-    renderSessions();
+    renderSessions();                                    // the list shows the letters at once, the top bar follows after a pause
+    clearTimeout(liveTop);
+    if (LIVE[sess.id]) { liveTop = setTimeout(applyLiveTop, 900); return; }
+    const span = $('#topbar-title');
+    span.classList.remove('typing');
+    setTopbarTitle(sess.title, { type: true });
+  }
+  let liveTop = 0;
+  function applyLiveTop() {
+    const sess = activeSession();
+    if (!sess || !LIVE[sess.id]) return;
     const span = $('#topbar-title'), box = $('.session-name');
-    if (LIVE[sess.id]) {
-      clearInterval(span._tt); span._target = null;
-      span.textContent = LIVE[sess.id]; span.title = LIVE[sess.id];
-      span.classList.add('typing'); sizeTitle(box, LIVE[sess.id]);
-    } else { span.classList.remove('typing'); setTopbarTitle(sess.title); }
+    clearInterval(span._tt); span._target = null;
+    span.textContent = LIVE[sess.id]; span.title = LIVE[sess.id];
+    span.classList.add('typing'); sizeTitle(box, LIVE[sess.id]);
   }
   function sessionEl(s) {
     const li = el('li', 'session');
@@ -325,6 +347,15 @@
       const ia = idx.has(a.x.id) ? idx.get(a.x.id) : -1, ib = idx.has(b.x.id) ? idx.get(b.x.id) : -1;
       return ia !== ib ? ia - ib : a.i - b.i;
     }).map((o) => o.x);
+  }
+  function countUp(node, to, fmt) {
+    if (reduced || !isFinite(to)) { node.textContent = fmt(to); return; }
+    const t0 = performance.now();
+    (function step(now) {
+      const k = Math.min(1, (now - t0) / 800), e = 1 - Math.pow(1 - k, 3);
+      node.textContent = fmt(to * e);
+      if (k < 1 && node.isConnected) requestAnimationFrame(step); else node.textContent = fmt(to);
+    })(t0);
   }
   function renderSessions() {
     pruneLive();
@@ -458,7 +489,7 @@
         begin();
       }
       place();
-    });
+    }, { passive: true });
     function end(e) {
       if (!st || (e && e.pointerId !== st.pid)) return;
       const s = st;
@@ -543,18 +574,23 @@
     if (sess) setTopbarTitle(titleOf(sess));
     loadLibrary();
     const thread = $('#thread');
+    const hadGreeting = thread.children.length === 1 && thread.firstElementChild.classList.contains('empty-state');
     thread.classList.remove('entering');
-    thread.classList.add('leaving');
-    const [res] = await Promise.all([call('get_messages', id), sleep(reduced ? 0 : 250)]);
+    if (!hadGreeting) thread.classList.add('leaving');            // a greeting is not faded out, it would blink
+    const [res] = await Promise.all([call('get_messages', id), sleep(reduced || hadGreeting ? 0 : 250)]);
     if (token !== S.switching) return;
-    renderThread(res.ok ? res.data : []);
-    setMarksFromMessages(res.ok ? res.data : []);
+    const msgs = res.ok ? res.data : [];
+    const keep = hadGreeting && !msgs.length;                     // empty after empty: the greeting stays exactly as it is
+    if (!keep) renderThread(msgs);
+    setMarksFromMessages(msgs);
     restoreRunView(id);
     resumeBatch(id);
     thread.classList.remove('leaving');
-    thread.classList.add('entering');
+    if (!keep) {
+      thread.classList.add('entering');
+      setTimeout(() => thread.classList.remove('entering'), 900);
+    }
     $('#thread-wrap').scrollTop = $('#thread-wrap').scrollHeight;
-    setTimeout(() => thread.classList.remove('entering'), 900);
     qInput.value = S.drafts[id] || '';
     autosize();
     updateHasText();
@@ -608,8 +644,9 @@
   }
   async function deleteSession(li) {
     const id = li.dataset.id;
+    const delTitle = ($('.s-title', li) || {}).textContent || '';
     if (S.picker && id === S.activeId) await cancelPicker();
-    await absorbSession(id);                       // its tokens and roubles stay in the statistics
+    await Promise.race([absorbSession(id), sleep(1500)]);   // its tokens and roubles stay in the statistics; a huge session never freezes the window
     const r = await call('delete_session', id);
     if (!r.ok) return showToastError(r.error);
     const wasActive = id === S.activeId;
@@ -626,7 +663,30 @@
       renderSessions();
     }
     refreshTrash();
+    showUndo(id, delTitle);
   }
+  let undoTimer = 0, undoId = null;
+  function showUndo(id, title) {                         // «session deleted · Undo» for 5 seconds
+    undoId = id;
+    let bar = $('#undo-bar');
+    if (!bar) {
+      bar = el('div', 'undo-bar', '<span class="undo-text"></span><button class="btn btn-soft sm undo-btn" type="button">Отменить</button><i class="undo-timer"></i>');
+      bar.id = 'undo-bar';
+      bar.setAttribute('role', 'status');
+      document.body.append(bar);
+      $('.undo-btn', bar).addEventListener('click', undoDelete);
+    }
+    $('.undo-text', bar).textContent = 'Сессия «' + (title.length > 38 ? title.slice(0, 37) + '…' : title) + '» удалена';
+    bar.classList.remove('on');
+    void bar.offsetWidth;
+    bar.classList.add('on');
+    const t = $('.undo-timer', bar);
+    t.style.animation = 'none'; void t.offsetWidth; t.style.animation = '';
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(hideUndo, 5000);
+  }
+  function hideUndo() { clearTimeout(undoTimer); undoId = null; const b = $('#undo-bar'); if (b) b.classList.remove('on'); }
+  async function undoDelete() { const id = undoId; if (!id) return; hideUndo(); await restoreSession(id); }
 
   /* ------------------------------------------------------- session trash */
   function setupTrash() {
@@ -635,7 +695,7 @@
     const btn = el('button', 'icon-btn trash-btn', ICONS.trash);
     btn.id = 'session-trash';
     btn.type = 'button';
-    btn.title = 'Удалённые сессии';
+    btn.title = 'Удалённые сессии (хранятся до закрытия приложения)';
     btn.setAttribute('aria-label', 'Удалённые сессии');
     btn.hidden = true;
     brand.append(btn);
@@ -647,7 +707,8 @@
     document.addEventListener('click', (e) => {
       if (!menu.hidden && !menu.contains(e.target) && !btn.contains(e.target)) closeTrash();
     });
-    window.addEventListener('resize', closeTrash);
+    window.addEventListener('resize', positionTrash);
+    window.addEventListener('scroll', positionTrash, true);
   }
   function closeTrash() {
     const m = $('#trash-menu'), b = $('#session-trash');
@@ -665,6 +726,7 @@
     menu.classList.remove('closing');
     btn.classList.add('open');                      // the lid lifts while the list is open
     menu.replaceChildren();
+    menu.append(el('p', 'trash-note', 'Восстановить можно, пока приложение не закрыто'));
     (S.trash || []).forEach((t, idx) => {
       const item = el('button', 'trash-item');
       item.type = 'button';
@@ -676,9 +738,14 @@
       item.addEventListener('click', () => { closeTrash(); restoreSession(t.id); });
       menu.append(item);
     });
-    const r = btn.getBoundingClientRect();
     menu.hidden = false;
-    menu.style.left = Math.max(8, r.left) + 'px';
+    positionTrash();
+  }
+  function positionTrash() {
+    const menu = $('#trash-menu'), btn = $('#session-trash');
+    if (!menu || menu.hidden || !btn) return;
+    const r = btn.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(r.left, innerWidth - menu.offsetWidth - 8)) + 'px';
     menu.style.top = (r.bottom + 6) + 'px';
   }
   async function refreshTrash() {
@@ -728,30 +795,48 @@
     scan: () => GI('<path d="M24 12h20l8 8v42H24z"/><path d="M44 12v8h8M31 32h14M31 40h14M31 48h9"/><path class="beam" d="M16 37h42" stroke-width="2.4"/>', 'gi-scan'),
     eye: () => GI('<path class="lid" d="M6 37C6 37 18 17 37 17s31 20 31 20-12 20-31 20S6 37 6 37Z"/><g class="iris"><circle cx="37" cy="37" r="9"/><circle cx="37" cy="37" r="3" fill="currentColor" stroke="none"/></g>', 'gi-eye'),
   };
-  const GREET_FX = ['rise', 'blur', 'slide', 'letters', 'zoom'];
   const GREET_TITLES = [
     'Что проверим сегодня?', 'С чего начнём проверку?', 'Какую догадку проверим?', 'Что ищем в ваших файлах?',
     'Готов сверять с документами', 'Что хотите уточнить по файлам?', 'Задайте вопрос, ответ найдётся в документах',
   ];
-  let lastGreet = { icon: '', title: '' };
-  function pickGreeting() {
+  const GREET_FX = ['rise', 'blur', 'letters', 'zoom'];   // how the text appears; sliding from the side is gone
+  const timedTitle = () => {
     const h = new Date().getHours();
-    const timed = h < 5 ? 'Не спится? Проверим что-нибудь' : h < 12 ? 'Доброе утро! Что проверим?' : h < 18 ? 'Добрый день! Что проверим?' : h < 23 ? 'Добрый вечер! Что проверим?' : 'Поздний час, а мысли бодры. Что проверим?';
-    const titles = GREET_TITLES.concat([timed, timed]);
-    const pick = (arr, not) => { const p = arr.filter((x) => x !== not); return p[Math.floor(Math.random() * p.length)]; };
-    const icon = pick(Object.keys(GREET_ICONS), lastGreet.icon);
-    const title = pick(titles, lastGreet.title);
-    lastGreet = { icon, title };
-    return { icon: GREET_ICONS[icon](), title, fx: pick(GREET_FX) };
+    return h < 5 ? 'Не спится? Проверим что-нибудь' : h < 12 ? 'Доброе утро! Что проверим?' : h < 18 ? 'Добрый день! Что проверим?' : h < 23 ? 'Добрый вечер! Что проверим?' : 'Поздний час, а мысли бодры. Что проверим?';
+  };
+  function rollGreeting(force) {                         // one icon and headline per day; «another» rolls again
+    const day = dayKey();
+    let saved = null;
+    try { saved = JSON.parse(store.get('nc-greet', 'null')); } catch (e) { saved = null; }
+    if (!force && saved && saved.day === day && GREET_ICONS[saved.icon]) return saved;
+    const icons = Object.keys(GREET_ICONS).filter((k) => !saved || k !== saved.icon);
+    const slots = GREET_TITLES.map((_, i) => i).concat([-1, -1]).filter((i) => !saved || i !== saved.t);   // -1 is the greeting by the time of day
+    const g = { day, icon: icons[Math.floor(Math.random() * icons.length)], t: slots[Math.floor(Math.random() * slots.length)] };
+    store.set('nc-greet', JSON.stringify(g));
+    return g;
   }
-  function emptyState() {
-    const g = pickGreeting();
+  function pickGreeting(force) {
+    const g = rollGreeting(force);
+    return { icon: GREET_ICONS[g.icon](), title: g.t === -1 ? timedTitle() : GREET_TITLES[g.t],
+      fx: GREET_FX[Math.floor(Math.random() * GREET_FX.length)] };
+  }
+  function emptyState(force) {
+    const g = pickGreeting(force);
     const box = el('div', 'empty-state');
     box.innerHTML = `${g.icon}<h3></h3><p></p>`;
     $('h3', box).textContent = g.title;
     $('p', box).textContent = emptyText();
-    revealWords($('h3', box), { effect: g.fx, delay: 260 });
-    revealWords($('p', box), { effect: 'blur', delay: 900, step: 16 });
+    revealWords($('h3', box), { effect: g.fx, delay: 260, keep: true });
+    revealWords($('p', box), { effect: 'blur', delay: 900, step: 16, keep: true });
+    const more = el('button', 'greet-shuffle', ICONS.swap);
+    more.type = 'button';
+    more.title = 'Другое приветствие';
+    more.setAttribute('aria-label', 'Другое приветствие');
+    more.addEventListener('click', () => {
+      box.classList.add('shuffling');
+      setTimeout(() => box.replaceWith(emptyState(true)), reduced ? 0 : 300);
+    });
+    box.append(more);
     return box;
   }
   function questionEl(text) {
@@ -959,10 +1044,11 @@
     let saveTimer = null;
     const saveNote = async () => {
       clearTimeout(saveTimer);
+      PENDING_NOTES.delete(saveNote);
       const r = await call('set_mark', m.id, null, area.value);
       if (r.ok) { m.note = r.data.note; showNote(); } else toast(r.error);
     };
-    area.addEventListener('input', () => { clearTimeout(saveTimer); saveTimer = setTimeout(saveNote, 700); });
+    area.addEventListener('input', () => { clearTimeout(saveTimer); PENDING_NOTES.add(saveNote); saveTimer = setTimeout(saveNote, 700); });
     area.addEventListener('blur', saveNote);
     row.append(noteBtn);
 
@@ -1012,12 +1098,14 @@
      answers are absorbed into the ledger as they arrive, at start-up for the old sessions, and before a session is deleted. */
   const LEDGER = 'nc-spend-ledger', IDS = 'nc-spend-ids', SEEN = 'nc-spend-seen';
   const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const mergeDay = (a, b) => { a.inn += b.inn; a.out += b.out; a.unsplit += b.unsplit; a.total += b.total; };
+  const mergeDay = (a, b) => { a.inn += b.inn; a.out += b.out; a.unsplit += b.unsplit; a.total += b.total; a.rub = (a.rub || 0) + (b.rub || 0); };
   function ledger() { try { return JSON.parse(store.get(LEDGER, '{}')) || {}; } catch (e) { return {}; } }
   function ledgerPut(L, sp, key) {
-    const d = L[key] || (L[key] = { inn: 0, out: 0, unsplit: 0, total: 0 });
+    const d = L[key] || (L[key] = { inn: 0, out: 0, unsplit: 0, total: 0, rub: 0 });
+    const p = price();
     d.total += sp.total;
-    if (sp.inn === null) d.unsplit += sp.total; else { d.inn += sp.inn; d.out += sp.out; }
+    if (sp.inn === null) { d.unsplit += sp.total; d.rub = (d.rub || 0) + rubOf(0, 0, sp.total, p); }
+    else { d.inn += sp.inn; d.out += sp.out; d.rub = (d.rub || 0) + rubOf(sp.inn, sp.out, 0, p); }
   }
   function ledgerSave(L) {
     const cut = dayKey(new Date(Date.now() - 400 * 864e5));       // very old days are folded into «earlier»
@@ -1051,20 +1139,28 @@
   }
   const absorbTimers = {};
   function scheduleAbsorb(sid) { clearTimeout(absorbTimers[sid]); absorbTimers[sid] = setTimeout(() => absorbSession(sid), 1500); }
-  async function backfillSpend() {                                 // old sessions, once, quietly
+  async function backfillSpend() {                                 // old sessions, once, in the background
     let seen = {};
     try { seen = JSON.parse(store.get(SEEN, '{}')) || {}; } catch (e) { seen = {}; }
-    for (const sess of S.sessions.slice()) {
-      if (seen[sess.id] === sess.count) continue;
-      await absorbSession(sess.id);
-      seen[sess.id] = sess.count;
-      store.set(SEEN, JSON.stringify(seen));
-      await sleep(60);
+    const todo = S.sessions.filter((x) => x.count > 0 && seen[x.id] !== x.count);
+    if (!todo.length) return;
+    document.documentElement.dataset.spendSync = '1';              // the chip shows «…» while this runs
+    try {
+      for (const sess of todo) {
+        while (document.hidden) await sleep(1500);                 // not while the window is in the background
+        await absorbSession(sess.id);
+        seen[sess.id] = sess.count;
+        store.set(SEEN, JSON.stringify(seen));
+        await sleep(350);
+      }
+    } finally {
+      delete document.documentElement.dataset.spendSync;
+      renderSpend();
     }
   }
   function spendSummary() {
     const L = (S.usage && typeof S.usage === 'object' && Object.keys(S.usage).length) ? S.usage : ledger(), p = price(), now = new Date();
-    const cost = (d) => rubOf(d.inn, d.out, d.unsplit, p);
+    const cost = (d) => (typeof d.rub === 'number' ? d.rub : rubOf(d.inn, d.out, d.unsplit, p));   // a day already priced keeps its money
     const sum = (days) => {
       const t = { total: 0, rub: 0 };
       for (let i = 0; i < days; i++) {
@@ -1104,7 +1200,13 @@
     renderSpend();
   }
   let spendRaf = 0;
-  function renderSpend() {
+  let spendHold = 0, spendDirty = false;
+  function renderSpend() {                              // many usage events in a row paint once per 250 ms
+    if (spendHold) { spendDirty = true; return; }
+    paintSpend();
+    spendHold = setTimeout(() => { spendHold = 0; if (spendDirty) { spendDirty = false; renderSpend(); } }, 250);
+  }
+  function paintSpend() {
     let chip = $('#spend-chip');
     if (!chip) {
       chip = el('span', 'spend-chip empty', '<span class="sp-tok"></span><span class="sp-rub"></span>');
@@ -1221,7 +1323,7 @@
     const yes = a.verdict === 'yes';
     const n = el('article', 'msg a');
     const head = el('div', 'a-head');
-    head.innerHTML = `<span class="badge ${yes ? 'yes' : 'no'}">${yes ? checkIcon() : crossIcon()}<span>${yes ? 'Да' : 'Нет'}</span></span>`;
+    head.innerHTML = `<span class="badge ${yes ? 'yes' : 'no'} stamp" style="--sd:${delay}ms">${yes ? checkIcon() : crossIcon()}<span>${yes ? 'Да' : 'Нет'}</span></span>`;
     const txt = el('p', 'a-text');
     txt.textContent = yes ? 'Подтверждается документом.' : 'В загруженном документе этого нет.';
     head.append(txt);
@@ -1290,7 +1392,9 @@
   function revealWords(host, opt = {}) {
     if (reduced || !host || host._rv) return;
     host._rv = 1;
-    const effect = opt.effect || 'blur', base = opt.delay || 0, letters = effect === 'letters';
+    let effect = opt.effect || 'blur';
+    if (effect === 'letters' && host.textContent.length > 90) effect = 'rise';   // a long text appears by words: less layout work
+    const base = opt.delay || 0, letters = effect === 'letters';
     const nodes = [];
     const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
     let n;
@@ -1326,6 +1430,7 @@
       });
       t.parentNode.replaceChild(frag, t);
     });
+    if (opt.keep) return;
     setTimeout(() => {                                   // the markup is put back to plain text when the show is over
       spans.forEach((sp) => { if (sp.parentNode) sp.replaceWith(document.createTextNode(sp.textContent)); });
       host.querySelectorAll('.w-word').forEach((w) => w.replaceWith(...w.childNodes));
@@ -1379,6 +1484,8 @@
   function showToastError(text) { showError({ error: text }); }
   function attractDocument() {
     const dz = $('#dropzone');
+    if (sideOpen()) toast('Перетащите файл в левую панель');          // the dropzone is on the left
+    dz.scrollIntoView({ block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
     dz.style.transition = 'box-shadow .5s, transform .5s';
     dz.style.boxShadow = '0 0 34px 4px var(--glow)';
     dz.style.transform = 'scale(1.03)';
@@ -1432,10 +1539,12 @@
     setGear(Object.keys(S.runs).length > 0);
   }
   function setMode(mode) {
+    syncClaimChips();
     if (S.mode === mode) return;
     if (S.mode !== 'chat') S.lastMode = S.mode;
     S.mode = mode;
     store.set('nc-mode', mode);
+    setTimeout(syncClaimChips, 0);
     if (mode !== 'check' && S.batchOpen) S.batchOpen = false;
     syncDock();
   }
@@ -1508,11 +1617,13 @@
       if (clarification) return call('ask_clarified', sid, run.text, clarification, opts);
       return call('ask', sid, run.text, opts);
     };
+    announce('Проверка идёт');
     const [res] = await Promise.all([send(), sleep(reduced ? 0 : 450)]);
     if (S.runs[sid] !== run) return;         // the session was deleted meanwhile
     finishAsk(sid, run, res);
   }
   async function finishAsk(sid, run, res) {
+    announce(res && res.ok ? 'Ответ готов' : 'Не удалось получить ответ');
     const active = sid === S.activeId;
     const wait = run.waitNode;
     run.waitNode = null;
@@ -2053,7 +2164,7 @@
     kbList.append(keep);
     paintMarks();
     const empty = $('#thread .empty-state');
-    if (empty) $('p', empty).textContent = emptyText();   // refresh the wording in place, without replaying the entrance animation
+    if (empty) { const t = emptyText(), p = $('p', empty); if (p.textContent !== t) p.textContent = t; }   // refresh the wording in place; the same text is left alone, so a running reveal is not cut
   }
 
   /* marks ✓ ~ ✗ next to the files that the last answer looked at */
@@ -2955,14 +3066,14 @@
     [['Сегодня', sp.day], ['7 дней', sp.week], ['30 дней', sp.month]].forEach(([label, v], i) => {
       const c = el('div', 'stat-card sm', '<b></b><small></small><span></span>');
       c.style.setProperty('--i', i);
-      $('b', c).textContent = hasPrice ? fmtRub(v.rub) : fmtNum(v.total);
+      countUp($('b', c), hasPrice ? v.rub : v.total, hasPrice ? (x) => fmtRub(x) : (x) => fmtNum(Math.round(x)));
       $('small', c).textContent = hasPrice ? fmtNum(v.total) + ' ток.' : 'токенов';
       $('span', c).textContent = label;
       money.append(c);
     });
     const tot = el('div', 'stat-card sm wide', '<b></b><small></small><span>Всего за всё время</span>');
     tot.style.setProperty('--i', 3);
-    $('b', tot).textContent = hasPrice ? fmtRub(sp.all.rub) : fmtNum(sp.all.total) + ' ток.';
+    countUp($('b', tot), hasPrice ? sp.all.rub : sp.all.total, hasPrice ? (x) => fmtRub(x) : (x) => fmtNum(Math.round(x)) + ' ток.');
     $('small', tot).textContent = (hasPrice ? fmtNum(sp.all.total) + ' ток.' : '') +
       (sp.earlier && sp.earlier.total ? (hasPrice ? ' · ' : '') + 'без даты: ' + fmtNum(sp.earlier.total) + ' ток.' : '');
     money.append(tot);
@@ -3044,7 +3155,7 @@
   /* ----------------------------------------------------- hotkeys, updates */
   const HOTKEYS = [
     ['Ctrl + N', 'Новая сессия'], ['Ctrl + F', 'Поиск по истории'], ['Ctrl + L', 'Поле вопроса'],
-    ['Ctrl + B', 'Проверка списка'], ['Ctrl + 1 / 2', 'Режим «Проверка» / «Объяснение»'],
+    ['Ctrl + K', 'Командная палитра'], ['Ctrl + Z', 'Вернуть удалённую сессию (5 секунд)'], ['Ctrl + B', 'Проверка списка'], ['Ctrl + 1 / 2', 'Режим «Проверка» / «Объяснение»'],
     ['Ctrl + Shift + C', 'Скопировать последний ответ'], ['Ctrl + E', 'Сохранить сессию'],
     ['Alt + ↑ / ↓', 'Предыдущая / следующая сессия'], ['Ctrl + Shift + D', 'Сменить тему'],
     ['Ctrl + + / − / 0', 'Размер интерфейса'], ['Ctrl + ,', 'Настройки'], ['Esc', 'Закрыть панель'],
@@ -3081,6 +3192,8 @@
       case 'KeyF': if (!e.shiftKey) return done(() => openSide('search')); break;
       case 'KeyE': if (!e.shiftKey) return done(() => openSide('export')); break;
       case 'KeyL': if (!e.shiftKey) return done(() => { closeSide(); if (!activeRun()) qInput.focus(); }); break;
+      case 'KeyK': if (!e.shiftKey) return done(openPalette); break;
+      case 'KeyZ': if (!e.shiftKey && undoId && !/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName)) return done(undoDelete); break;
       case 'KeyB': if (!e.shiftKey) return done(() => (S.batchOpen ? closeBatch() : openBatch())); break;
       case 'KeyC': if (e.shiftKey) return done(copyLastAnswer); break;
       case 'KeyD': if (e.shiftKey) return done(toggleTheme); break;
@@ -3093,6 +3206,123 @@
       case 'Digit0': case 'Numpad0': return done(() => nudgeScale(0, true));
       default: break;
     }
+  }
+  /* ------------------------------------------- claim templates and the command palette */
+  const CLAIM_TEMPLATES = [
+    { label: 'Содержит ли …?', text: 'Содержит ли … ?', hint: 'Факт: есть ли вещество или показатель в продукте' },
+    { label: 'Помогает ли … при …?', text: 'Помогает ли … при … ?', hint: 'Эффект: влияет ли X на Y' },
+    { label: 'Безопасна ли доза …?', text: 'Безопасна ли доза … ?', hint: 'Риск: допустима ли доза' },
+  ];
+  function insertTemplate(text) {
+    if (S.mode === 'chat') setMode('check');
+    qInput.value = text;
+    qInput.focus();
+    const i = text.indexOf('…');
+    if (i >= 0) qInput.setSelectionRange(i, i + 1);        // the first gap is selected: type over it
+    qInput.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function syncClaimChips() {
+    const row = $('#claim-chips');
+    if (row) row.classList.toggle('show', S.mode === 'check' && !qInput.value.trim() && !activeRun() && !S.batchOpen);
+  }
+  function setupClaimChips() {
+    const composer = $('#composer');
+    if (!composer || $('#claim-chips')) return;
+    const row = el('div', 'claim-chips');
+    row.id = 'claim-chips';
+    CLAIM_TEMPLATES.forEach((t, i) => {
+      const b = el('button', 'claim-chip');
+      b.type = 'button';
+      b.textContent = t.label;
+      b.title = t.hint;
+      b.style.setProperty('--i', i);
+      b.addEventListener('click', () => insertTemplate(t.text));
+      row.append(b);
+    });
+    composer.before(row);
+    qInput.addEventListener('input', syncClaimChips);
+    qInput.addEventListener('focus', syncClaimChips);
+    setInterval(syncClaimChips, 700);
+    syncClaimChips();
+  }
+  function paletteItems() {
+    const items = [];
+    const add = (group, label, hint, run, icon) => items.push({ group, label, hint, run, icon });
+    add('Действие', 'Новая сессия', 'Ctrl+N', newSession, 'plus');
+    add('Действие', 'Режим «Проверка»', 'Ctrl+1', () => setMode('check'), 'check');
+    add('Действие', 'Режим «Объяснение»', 'Ctrl+2', () => setMode('explain'), 'book');
+    add('Действие', 'Чат без файлов', 'Ctrl+3', toggleChat, 'chat');
+    add('Действие', 'Проверка списка', 'Ctrl+B', () => (S.batchOpen ? closeBatch() : openBatch()), 'list');
+    add('Действие', 'Поиск по истории', 'Ctrl+F', () => openSide('search'), 'search');
+    add('Действие', 'Закладки', '', () => openSide('marks'), 'star');
+    add('Действие', 'Статистика и траты', '', () => openSide('stats'), 'chart');
+    add('Действие', 'Сохранить сессию в Word или PDF', 'Ctrl+E', () => openSide('export'), 'download');
+    add('Действие', 'Сменить тему', 'Ctrl+Shift+D', toggleTheme, 'spark');
+    add('Действие', 'Настройки', 'Ctrl+,', openSettings, 'gear');
+    CLAIM_TEMPLATES.forEach((t) => add('Шаблон', t.label, '', () => insertTemplate(t.text), 'pencil'));
+    sortedSessions().forEach((x) => add('Сессия', x.title, x.count ? String(x.count) : '', () => selectSession(x.id), 'file'));
+    S.folders.forEach((f) => add('Папка', `«${f.name}»: ${f.visible ? 'скрыть от модели' : 'показать модели'}`, '', () => toggleEye(f.id), 'folder'));
+    return items;
+  }
+  function openPalette() {
+    const old = $('#palette');
+    if (old) { old.querySelector('.pal-q').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); return; }
+    const scrim = el('div', 'palette-scrim',
+      '<div class="palette" role="dialog" aria-modal="true" aria-label="Командная палитра"><div class="pal-in"><span class="pal-ic"></span>' +
+      '<input class="pal-q" type="text" placeholder="Команда, сессия, папка, шаблон…" autocomplete="off" spellcheck="false" aria-label="Поиск команды"></div>' +
+      '<div class="pal-list" role="listbox"></div><div class="pal-foot"><span>↑ ↓ выбрать</span><span>Enter выполнить</span><span>Esc закрыть</span></div></div>');
+    scrim.id = 'palette';
+    document.body.append(scrim);
+    $('.pal-ic', scrim).innerHTML = ICONS.search;
+    const input = $('.pal-q', scrim), list = $('.pal-list', scrim);
+    const prevFocus = document.activeElement;
+    const all = paletteItems();
+    const norm = (t) => String(t).toLowerCase().replace(/ё/g, 'е');
+    let shown = [], sel = 0;
+    const mark = () => {
+      list.querySelectorAll('.pal-row').forEach((r, i) => r.classList.toggle('sel', i === sel));
+      const r = list.querySelectorAll('.pal-row')[sel];
+      if (r) r.scrollIntoView({ block: 'nearest' });
+    };
+    const close = () => {
+      if (scrim.classList.contains('closing')) return;
+      scrim.classList.add('closing');
+      setTimeout(() => scrim.remove(), reduced ? 0 : 220);
+      if (prevFocus && prevFocus.focus) prevFocus.focus();
+    };
+    const run = (it) => { close(); setTimeout(() => it.run(), 80); };
+    const render = () => {
+      const words = norm(input.value.trim()).split(/\s+/).filter(Boolean);
+      shown = all.filter((it) => { const h = norm(it.group + ' ' + it.label); return words.every((w) => h.includes(w)); }).slice(0, 40);
+      sel = Math.min(sel, Math.max(0, shown.length - 1));
+      list.replaceChildren();
+      if (!shown.length) { list.append(el('p', 'pal-empty', 'Ничего не найдено')); return; }
+      let group = '';
+      shown.forEach((it, i) => {
+        if (it.group !== group) { group = it.group; const g = el('div', 'pal-group'); g.textContent = group; list.append(g); }
+        const row = el('button', 'pal-row');
+        row.type = 'button';
+        row.setAttribute('role', 'option');
+        row.style.setProperty('--i', Math.min(i, 14));
+        row.append(el('span', 'pal-rowic', ICONS[it.icon] || ''));
+        const lb = el('span', 'pal-label'); lb.textContent = it.label; row.append(lb);
+        if (it.hint) { const k = el('kbd', 'pal-hint'); k.textContent = it.hint; row.append(k); }
+        row.addEventListener('click', () => run(it));
+        row.addEventListener('pointermove', () => { if (sel !== i) { sel = i; mark(); } });
+        list.append(row);
+      });
+      mark();
+    };
+    input.addEventListener('input', () => { sel = 0; render(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(shown.length - 1, sel + 1); mark(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); mark(); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (shown[sel]) run(shown[sel]); }
+    });
+    scrim.addEventListener('pointerdown', (e) => { if (e.target === scrim) close(); });
+    render();
+    input.focus();
   }
   let updateInfo = null;
   async function checkUpdate() {
@@ -3123,7 +3353,7 @@
     if (!scr) {
       scr = el('div', 'update-screen');
       scr.id = 'update-screen';
-      scr.innerHTML = '<div class="update-inner"><div class="orb ind" id="update-orb"><i class="orb-wave w1"></i><i class="orb-wave w2"></i>' +
+      scr.innerHTML = '<div class="update-inner"><div class="orb ind" id="update-orb"><i class="orb-wave w1"></i><i class="orb-wave w2"></i><i class="orb-bub b1"></i><i class="orb-bub b2"></i><i class="orb-bub b3"></i>' +
         '<b class="orb-pct" id="update-pct"></b></div>' +
         '<div class="update-title">Загрузка<span class="ud"><i></i><i></i><i></i></span></div>' +
         '<div class="update-sub">Скачиваю новую версию. Окно закроется само.</div></div>';
@@ -3562,8 +3792,8 @@
     $('#version-line').textContent = 'Версия ' + S.version;
     const vl = $('#version-line');
     if (vl && !vl._wn) { vl._wn = true; vl.style.cursor = 'pointer'; vl.title = 'Что нового в этой версии'; vl.addEventListener('click', openWhatsNew); }
-    $('#price-in').value = store.get('nc-price-in', '');
-    $('#price-out').value = store.get('nc-price-out', '');
+    $('#price-in').value = s.price_in ? String(s.price_in) : store.get('nc-price-in', '');
+    $('#price-out').value = s.price_out ? String(s.price_out) : store.get('nc-price-out', '');
     fillHotkeys();
     setResult('');
   }
@@ -3587,7 +3817,10 @@
     $('#scrim').classList.add('on');
     settingsPanel.classList.add('open');
     settingsPanel.setAttribute('aria-hidden', 'false');
-    setTimeout(() => (S.settings.has_key ? $('#model-id') : $('#key-input')).focus(), 350);
+    const body = $('.panel-body', settingsPanel);
+    if (body) body.scrollTop = 0;                         // always open at the top (API key)
+    setTimeout(() => { if (body) body.scrollTop = 0; }, 60);
+    if (!S.settings.has_key) setTimeout(() => $('#key-input').focus(), 350);
   }
   function closeSettings() {
     $('#scrim').classList.remove('on');
@@ -3600,6 +3833,8 @@
       base_url: $('#base-url').value.trim(),
       explain: $('#explain-toggle').checked,
       memory_turns: +$('#memory-select').value,
+      price_in: parseFloat(String($('#price-in').value).replace(',', '.')) || 0,
+      price_out: parseFloat(String($('#price-out').value).replace(',', '.')) || 0,
     };
     const key = $('#key-input').value.trim();
     if (key) v.api_key = key;
@@ -3612,6 +3847,35 @@
     const res = await call('test_connection', formValues());
     btn.disabled = false;
     setResult(res.ok ? res.data : res.error, res.ok ? 'ok' : 'bad');
+    if (res.ok) autoPrice(true);                 // pour the model's own prices into the fields
+  }
+  async function autoPrice(silent) {
+    const btn = $('#price-auto');
+    if (btn) btn.disabled = true;
+    if (!silent) setResult('');
+    const r = await call('model_prices', formValues());
+    if (btn) btn.disabled = false;
+    if (!r.ok) { if (!silent) setResult(r.error, 'bad'); return; }
+    const d = r.data;
+    $('#price-in').value = String(d.in);
+    $('#price-out').value = String(d.out);
+    store.set('nc-price-in', $('#price-in').value.trim());
+    store.set('nc-price-out', $('#price-out').value.trim());
+    renderSpend();
+    call('save_settings', { price_in: d.in, price_out: d.out });   // persist right away, so the cost of new calls is counted correctly
+    const cur = d.currency && d.currency !== 'RUB' ? ' ' + d.currency : ' ₽';
+    if (!silent) setResult(`Цены подставлены за 1 млн токенов: вход ${d.in}${cur}, выход ${d.out}${cur}.`, 'ok');
+  }
+  async function detectProvider() {
+    const btn = $('#addr-auto');
+    btn.disabled = true;
+    setResult('Определяю сервис…');
+    const r = await call('detect_provider', formValues());
+    btn.disabled = false;
+    if (!r.ok) return setResult(r.error, 'bad');
+    $('#base-url').value = r.data.base_url;
+    setResult(`Похоже на ${r.data.provider}. Адрес подставлен: ${r.data.base_url}`, 'ok');
+    autoPrice(true);                       // and pull the model's prices from it
   }
   async function saveSettings() {
     const btn = $('#save-settings');
@@ -3656,6 +3920,9 @@
   function bindStatic() {
     $('#theme-toggle').addEventListener('click', toggleTheme);
     document.addEventListener('keydown', onHotkey, true);
+    window.addEventListener('pagehide', flushNotes);
+    window.addEventListener('beforeunload', flushNotes);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flushNotes(); });
     $('#btn-search').addEventListener('click', () => openSide('search'));
     $('#btn-marks').addEventListener('click', () => openSide('marks'));
     $('#btn-stats').addEventListener('click', () => openSide('stats'));
@@ -3690,12 +3957,15 @@
       setTimeout(() => $('#key-input').focus(), 250);
     });
     $('#test-conn').addEventListener('click', testConnection);
+    $('#addr-auto').addEventListener('click', detectProvider);
+    $('#price-auto').addEventListener('click', () => autoPrice(false));
     $('#save-settings').addEventListener('click', saveSettings);
 
     $('#chat-toggle').addEventListener('click', toggleChat);
     $('#think-toggle').addEventListener('click', toggleThink);
     document.querySelectorAll('#modes .mode').forEach((b) => b.addEventListener('click', () => setMode(b.dataset.mode)));
     bindKb();
+    setupClaimChips();
     qInput.addEventListener('input', saveDraft);
     $('#batch-toggle').addEventListener('click', openBatch);
     $('#batch-close').addEventListener('click', closeBatch);
@@ -3805,7 +4075,7 @@
     setupDownloads();
     setupTrash();
     bindSessionDrag();
-    setTimeout(backfillSpend, 4000);
+    setTimeout(backfillSpend, 6000);
     refreshTrash();
     setTimeout(autoCheckUpdate, 1000);   // one silent check on open; a top button appears if an update is ready
     setTimeout(checkWhatsNew, 800);      // show «что нового» once after an in-app update
