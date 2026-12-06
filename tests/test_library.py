@@ -90,6 +90,76 @@ class AiClientTests(unittest.TestCase):
         self.assertEqual(comp.calls[0]["extra_body"], {"reasoning": {"effort": "low"}})
         self.assertEqual(comp.calls[1]["extra_body"], {"reasoning": {"effort": "high"}})
 
+    def test_model_prices_from_the_catalogue(self):
+        import backend.ai_client as ac
+
+        ai, _ = make_ai(lambda kw: fake_response("{}"))
+        ai.settings.update({"base_url": "https://polza.ai/api/v1", "model_id": "openai/gpt-4o-mini"})
+        payload = {"data": [
+            {"id": "other/model"},
+            {"id": "openai/gpt-4o-mini", "top_provider": {"pricing": {
+                "prompt_per_million": "18.35662500",
+                "completion_per_million": "73.42650000",
+                "currency": "RUB"}}},
+        ]}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps(payload).encode("utf-8")
+
+        original = ac.urllib.request.urlopen
+        ac.urllib.request.urlopen = lambda *a, **k: Resp()
+        try:
+            r = ai.model_prices()
+        finally:
+            ac.urllib.request.urlopen = original
+        self.assertAlmostEqual(r["in"], 18.3566, places=3)
+        self.assertAlmostEqual(r["out"], 73.4265, places=3)
+        self.assertEqual(r["currency"], "RUB")
+
+    def test_model_prices_understand_per_token_and_per_1k(self):
+        import backend.ai_client as ac
+
+        ai, _ = make_ai(lambda kw: fake_response("{}"))
+        ai.settings.update({"base_url": "https://api.zveno.ai/v1", "model_id": "deepseek/deepseek-v4.1-flash"})
+        payload = {"data": [{"id": "deepseek/deepseek-v4.1-flash",
+                             "pricing": {"prompt": "0.0000097238596", "completion": "0.0000637947054"},
+                             "price_in_per_1k": "0.0097238596", "price_out_per_1k": "0.0637947054"}]}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return json.dumps(payload).encode("utf-8")
+
+        original = ac.urllib.request.urlopen
+        ac.urllib.request.urlopen = lambda *a, **k: Resp()
+        try:
+            r = ai.model_prices()
+        finally:
+            ac.urllib.request.urlopen = original
+        self.assertAlmostEqual(r["in"], 9.7238596, places=4)
+        self.assertAlmostEqual(r["out"], 63.7947054, places=4)
+
+    def test_detect_provider_by_key_prefix(self):
+        ai, _ = make_ai(lambda kw: fake_response("{}"))
+        self.assertEqual(ai.detect_base_url("pza_abc")["base_url"], "https://polza.ai/api/v1")
+        self.assertEqual(ai.detect_base_url("sk-or-abc")["base_url"], "https://openrouter.ai/api/v1")
+        self.assertEqual(ai.detect_base_url("gsk_abc")["base_url"], "https://api.groq.com/openai/v1")
+        self.assertEqual(ai.detect_base_url("xai-abc")["base_url"], "https://api.x.ai/v1")
+        with self.assertRaises(AppError):
+            ai.detect_base_url("   ")
+
     def test_falls_back_when_service_rejects_the_parameter(self):
         def handler(kw):
             if "extra_body" in kw:
@@ -417,6 +487,23 @@ class WordExportTests(unittest.TestCase):
         self.assertIn("Стр. 3", table.rows[1].cells[3].text)
         self.assertEqual(table.rows[3].cells[4].text, "Ошибка текста")
         self.assertIn("a.txt", "\n".join(p.text for p in doc.paragraphs))
+
+
+class UsageLedgerTests(unittest.TestCase):
+    def test_rubles_are_recorded_and_stamped_once(self):
+        from backend.usage import UsageLedger, _day
+
+        path = os.path.join(tempfile.mkdtemp(), "usage.json")
+        with open(path, "w", encoding="utf-8") as fh:      # a legacy day: tokens but no money
+            json.dump({"2026-12-01": {"inn": 1000000, "out": 500000, "unsplit": 0, "total": 1500000}}, fh)
+        led = UsageLedger(path)
+        led.add(1000000, 0, 0, 10.0, 20.0)                 # 1M input at 10 ₽/M = 10 ₽
+        led.stamp(10.0, 20.0)                              # the legacy day gets 1M*10 + 0.5M*20 = 20 ₽
+        data = led.data()
+        self.assertAlmostEqual(data[_day()]["rub"], 10.0, places=4)
+        self.assertAlmostEqual(data["2026-12-01"]["rub"], 20.0, places=4)
+        led.stamp(100.0, 200.0)                            # already priced: stamping again changes nothing
+        self.assertAlmostEqual(led.data()["2026-12-01"]["rub"], 20.0, places=4)
 
 
 if __name__ == "__main__":
