@@ -3551,31 +3551,45 @@
       #dl-btn.on { color: var(--accent); }
       #dl-panel { position: fixed; z-index: 60; top: 0; right: 0; height: 100vh; width: 460px; max-width: 94vw;
         display: flex; flex-direction: column; background: #143a25 url("bg-downloads.png") center / cover no-repeat;
-        border-left: 1px solid rgba(255,255,255,.18); box-shadow: -24px 0 70px -34px rgba(0,0,0,.6);
-        transform: translateX(102%); pointer-events: none; will-change: transform;
-        transition: transform .62s cubic-bezier(.16,1,.3,1);
-        --text: #EAF5EC; --text-2: #CFE7DA; --border: rgba(255,255,255,.16);
-        --surface: rgba(255,255,255,.08); --surface-2: rgba(255,255,255,.14);
+        border-left: 1px solid rgba(255,255,255,.18); box-shadow: -24px 0 70px -34px rgba(0,0,0,.6); color: #fff;
+        visibility: hidden; pointer-events: none; opacity: 0; transform: translateX(112%) skewX(-5deg); transform-origin: 100% 50%; will-change: transform;
+        transition: transform .5s cubic-bezier(.5,0,.8,.4), opacity .35s ease, visibility 0s linear .5s;
+        --text: #FFFFFF; --text-2: rgba(255,255,255,.84); --border: rgba(255,255,255,.2);
+        --surface: rgba(255,255,255,.1); --surface-2: rgba(255,255,255,.16);
         --accent: #9BE3AE; --glow: rgba(155,227,174,.28); --on-accent: #0F2E1B; }
-      #dl-panel.open { transform: none; pointer-events: auto; }
-      @media (prefers-reduced-motion: reduce) { #dl-panel { transition: none; } }
+      #dl-panel.open { visibility: visible; pointer-events: auto; opacity: 1; transform: none;
+        transition: transform 1s cubic-bezier(.2,1.32,.3,1), opacity .3s ease, visibility 0s; }
+      #dl-panel.open .dl-head, #dl-panel.open .dl-body > * { animation: dlRise .65s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 70ms + 260ms); }
+      @keyframes dlRise { from { opacity: 0; transform: translateX(38px); filter: blur(4px); } }
+      #dl-panel input { color: #fff; } #dl-panel input::placeholder { color: rgba(255,255,255,.55); }
+      @media (prefers-reduced-motion: reduce) { #dl-panel, #dl-panel.open { transition-duration: .01s; } #dl-panel.open .dl-head, #dl-panel.open .dl-body > * { animation: none; } }
       .dl-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--border); }
-      .dl-head h2 { font-size: 18px; }
+      .dl-head h2 { font-size: 18px; color: #fff; }
       .dl-body { padding: 16px 20px 24px; overflow: auto; flex: 1; }
       .dl-row { display: flex; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; align-items: center; }
       .dl-row .field { flex: 1; min-width: 0; }
-      .dl-only { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text);
-        margin: 2px 0 10px; cursor: pointer; user-select: none; -webkit-user-select: none; }
-      .dl-only input { width: 15px; height: 15px; accent-color: var(--accent); }
-      .dl-status { font-size: 13px; color: var(--text); margin: 4px 0 10px; min-height: 18px; line-height: 1.5; }
+      .dl-only { display: flex; align-items: center; gap: 12px; font-size: 14px; color: #fff; margin: 2px 0 12px; cursor: pointer; user-select: none; -webkit-user-select: none; position: relative; }
+      .dl-only input { position: absolute; opacity: 0; pointer-events: none; }
+      .dl-sw { position: relative; flex: none; width: 46px; height: 26px; border-radius: 99px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border);
+        transition: background-color .4s var(--ease), box-shadow .4s var(--ease); }
+      .dl-sw i { position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 99px; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35);
+        transition: transform .5s var(--spring), width .25s var(--ease); }
+      .dl-only input:checked + .dl-sw { background: var(--accent); }
+      .dl-only input:checked + .dl-sw i { transform: translateX(20px); }
+      .dl-only:active .dl-sw i { width: 27px; }
+      .dl-only:active input:checked + .dl-sw i { transform: translateX(13px); }
+      .dl-only input:focus-visible + .dl-sw { outline: 2px solid var(--accent); outline-offset: 3px; }
+      .dl-status { font-size: 13px; color: #fff; margin: 4px 0 10px; min-height: 18px; line-height: 1.5; }
+      .dl-meter { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-2); margin: -4px 0 12px; min-height: 18px; font-variant-numeric: tabular-nums; }
+      .dl-meter b { color: #fff; font-weight: 600; }
       .dl-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: 6px; }
       .dl-list:empty { display: none; }
-      .dl-item { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; border-top: 1px solid var(--border); font-size: 12.5px; }
+      .dl-item { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; border-top: 1px solid var(--border); font-size: 12.5px; animation: dlRise .5s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 30ms); }
       .dl-item:first-child { border-top: 0; }
       .dl-item .dl-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dl-item .dl-s { flex: none; font-size: 11.5px; }
-      .dl-item.pending { color: var(--text); opacity: .82; }
-      .dl-item.done { color: var(--text); }
+      .dl-item.pending { color: var(--text-2); }
+      .dl-item.done { color: #fff; }
       .dl-item.error { color: var(--no); }
       .dl-progress { height: 6px; border-radius: 6px; background: var(--border); overflow: hidden; margin: 4px 0 12px; }
       .dl-progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s var(--ease); }
@@ -3609,9 +3623,10 @@
           <div class="field"><input id="dl-url" type="text" spellcheck="false" placeholder="https://my.edprodpo.ru/course/view/…"></div>
           <button id="dl-scan" class="btn btn-soft sm" type="button">Найти файлы</button>
         </div>
-        <label class="dl-only" for="dl-only"><input id="dl-only" type="checkbox" checked> Только конспекты под видео</label>
+        <label class="dl-only" for="dl-only"><input id="dl-only" type="checkbox" checked><span class="dl-sw"><i></i></span><span>Только конспекты под видео</span></label>
         <p id="dl-status" class="dl-status"></p>
         <div class="dl-progress"><i id="dl-bar"></i></div>
+        <div id="dl-meter" class="dl-meter"></div>
         <div class="dl-row">
           <button id="dl-start" class="btn btn-primary sm" type="button">Скачать в приложение</button>
           <button id="dl-stop" class="btn btn-soft sm" type="button">Стоп</button>
@@ -3619,6 +3634,8 @@
         <div id="dl-list" class="dl-list"></div>
       </div>`;
     $('#stage').append(panel);
+    panel.setAttribute('aria-hidden', 'true');
+    [...$('.dl-body', panel).children].forEach((n, i) => n.style.setProperty('--i', i + 1));   // the blocks arrive one after another
 
     btn.insertAdjacentHTML('beforeend', '<span class="dl-badge"></span>');
     const badge = $('.dl-badge', btn);
@@ -3637,7 +3654,7 @@
       const u = ['Б', 'КБ', 'МБ', 'ГБ'];
       let i = 0, x = n;
       while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; }
-      return (i ? x.toFixed(1) : Math.round(x)) + ' ' + u[i];
+      return (i ? x.toFixed(1).replace('.', ',') : Math.round(x)) + ' ' + u[i];
     };
     const fmtEta = (s) => {
       if (!isFinite(s) || s <= 0) return '';
@@ -3645,6 +3662,24 @@
       const m = Math.floor(s / 60), sec = Math.round(s % 60);
       return m + ' мин' + (sec ? ' ' + sec + ' с' : '');
     };
+    const meterEl = $('#dl-meter');
+    let ema = 0, lastB = null, lastT = 0;
+    function meter(d) {                                  // the speed is smoothed over the last seconds, not averaged over the whole run
+      const now = performance.now(), bytes = d.done_bytes || 0;
+      if (lastB != null && bytes > lastB && now > lastT) {
+        const inst = (bytes - lastB) / ((now - lastT) / 1000);
+        ema = ema ? ema * 0.75 + inst * 0.25 : inst;
+      }
+      lastB = bytes; lastT = now;
+      let speed = ema, eta = NaN;
+      if (speed > 0 && d.total_bytes) eta = (d.total_bytes - bytes) / speed;
+      else if (d.index != null && d.count && d.index > 0 && dlStart) eta = ((now - dlStart) / 1000) / d.index * (d.count - d.index);   // no bytes: by the pace of the files
+      if (!(speed > 0) && !isFinite(eta)) return;
+      meterEl.innerHTML = '<span>Скорость: <b></b></span><span>Осталось: <b></b></span>';
+      const b = meterEl.querySelectorAll('b');
+      b[0].textContent = speed > 0 ? fmtB(speed) + '/с' : '—';
+      b[1].textContent = isFinite(eta) ? '≈ ' + fmtEta(eta) : '—';
+    }
     function statsText(d) {
       if (!dlStart) dlStart = performance.now();
       const elapsed = (performance.now() - dlStart) / 1000;
@@ -3665,8 +3700,9 @@
       }
       return d.total ? Math.max(0, Math.min(1, d.done / d.total)) : 0;
     }
-    const show = () => { panel.classList.add('open'); btn.classList.add('on'); };
-    const hide = () => { panel.classList.remove('open'); btn.classList.remove('on'); };
+    const show = () => { panel.classList.add('open'); panel.setAttribute('aria-hidden', 'false'); btn.classList.add('on'); };
+    const hide = () => { panel.classList.remove('open'); panel.setAttribute('aria-hidden', 'true'); btn.classList.remove('on'); };
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel.classList.contains('open') && !$('#palette')) hide(); });
     btn.addEventListener('click', () => (panel.classList.contains('open') ? hide() : show()));
     $('#dl-close').addEventListener('click', hide);
     $('#dl-url').value = 'https://my.edprodpo.ru/course/view/257301';
@@ -3691,11 +3727,12 @@
     $('#dl-stop').addEventListener('click', () => { indeterminate(false); busy(false); call('dl_cancel'); });
 
     function renderTasks(list) {
-      dlStart = 0;
+      dlStart = 0; ema = 0; lastB = null; meterEl.replaceChildren();
       const box = $('#dl-list');
       box.replaceChildren();
       list.forEach((t) => {
         const row = el('div', 'dl-item pending');
+        row.style.setProperty('--i', Math.min(box.children.length, 20));
         row.dataset.url = t.url;
         row.dataset.kind = t.kind;
         row.innerHTML = '<span class="dl-n"></span><span class="dl-s"></span>';
@@ -3706,7 +3743,7 @@
       const files = list.filter((t) => t.kind === 'file').length;
       const kons = list.filter((t) => t.konspekt).length;
       const vids = list.length - files;
-      const label = files && kons === files ? 'конспектов' : 'файлов';
+      const label = ($('#dl-only').checked || (files && kons === files)) ? 'конспектов' : 'файлов';
       indeterminate(false); busy(false);
       status(`Найдено ${label}: ${files}` + (vids ? `, видео: ${vids}` : '') + '. Нажмите «Скачать в приложение».');
     }
@@ -3723,6 +3760,7 @@
       busy(true, Math.round(pct * 100) + '%');
       const s = statsText(d);
       status(`Скачано ${d.done} из ${d.total}` + (s ? '. ' + s : ''));
+      meter(d);
     }
     function progress(d) {
       indeterminate(false);
@@ -3731,6 +3769,7 @@
       busy(true, Math.round(pct * 100) + '%');
       const s = statsText(d);
       if (s) status(s);
+      meter(d);
     }
     function done(d) {
       indeterminate(false);
@@ -3738,7 +3777,8 @@
       busy(true, '✓'); badgeTimer = setTimeout(() => busy(false), 4000);
       const secs = dlStart ? (performance.now() - dlStart) / 1000 : 0;
       status(`Готово: ${d.done} из ${d.total}.` + (secs > 1 ? ` За ${fmtEta(secs)}.` : '') + ' Файлы добавлены в базу знаний приложения.');
-      dlStart = 0;
+      meterEl.replaceChildren();
+      dlStart = 0; ema = 0; lastB = null;
     }
 
     dlUI = { status, renderTasks, item, progress, done, show, indeterminate, busy };
