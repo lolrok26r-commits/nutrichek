@@ -1,4 +1,5 @@
-"""NutriChek backend: documents, storage, settings, AI client and the JS bridge."""
+﻿"""NutriChek backend: documents, storage, settings, AI client and the JS bridge."""
 
-__version__ = "1.3.55"
+__version__ = "1.3.56"
 GITHUB_REPO = "lolrok26r-commits/nutrichek"
+
