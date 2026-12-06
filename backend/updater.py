@@ -29,6 +29,11 @@ TIMEOUT = 15
 # Notes shown by the version badge for a build that is not published as a GitHub release yet
 # (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
 LOCAL_NOTES: dict[str, str] = {
+    "1.3.57": (
+        "Что нового в этой версии:\n"
+        "- Панель «Загрузки с edpro»: плавный выезд справа со скосом, переключатель «Только конспекты под видео», плашка «Скорость / Осталось», закрытие по Esc, белый текст.\n"
+        "- Мелкие улучшения интерфейса."
+    ),
     "1.3.56": (
         "Что нового в этой версии:\n"
         "- Поддержка polza.ai: ключ, модель, автоопределение адреса и цен.\n"
