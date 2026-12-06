@@ -26,6 +26,19 @@ API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 ALLOWED_HOSTS = ("github.com", "githubusercontent.com")
 TIMEOUT = 15
 
+# Notes shown by the version badge for a build that is not published as a GitHub release yet
+# (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
+LOCAL_NOTES: dict[str, str] = {
+    "1.3.56": (
+        "Что нового в этой версии:\n"
+        "- Поддержка polza.ai: ключ, модель, автоопределение адреса и цен.\n"
+        "- Учёт трат: цена фиксируется в момент обращения, прошлые суммы не пересчитываются.\n"
+        "- Переименование сессии по карандашу; имя сессии придумывает модель.\n"
+        "- «Загрузки с edpro»: конспекты под видео, скорость и оставшееся время.\n"
+        "- Окно «Что нового» показывается при любой смене версии."
+    ),
+}
+
 
 def parse_version(tag: str) -> tuple[int, ...]:
     nums = re.findall(r"\d+", (tag or "").split("-")[0])
@@ -103,20 +116,21 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
 
 
 def release_notes(version: str = __version__) -> dict[str, Any]:
-    """The changelog of a version (the current one by default), read from GitHub Releases."""
-    tag = "v" + str(version).lstrip("vV")
+    """The changelog of THIS version. Uses the GitHub release when there is one, otherwise the notes
+    bundled in the app. Never shows another version's notes (no more «the previous release»)."""
+    clean = str(version).lstrip("vV")
+    tag = "v" + clean
     url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/tags/{tag}"
+    data = None
     try:
         data = _fetch_json(url)
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
-            raise err("update_failed")
-        try:
-            data = _fetch_json(API_URL)          # this version is not published yet: show the latest
-        except Exception:
-            raise err("update_failed")
+            data = None
     except Exception:
-        raise err("update_failed")
+        data = None
+    if not data:
+        return {"version": clean, "notes": LOCAL_NOTES.get(clean, ""), "page": None}
     page = data.get("html_url")
     return {
         "version": str(data.get("tag_name") or tag).lstrip("vV"),
