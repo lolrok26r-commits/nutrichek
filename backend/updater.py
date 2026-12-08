@@ -7,6 +7,7 @@ like a normal self-update, instead of running a second installer.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
@@ -19,8 +20,10 @@ from urllib.parse import urlparse
 
 from . import GITHUB_REPO, __version__
 from .errors import err
-from .net import ssl_context
+from .net import urlopen
 from .paths import app_data_dir
+
+log = logging.getLogger("nutrichek")
 
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 ALLOWED_HOSTS = ("github.com", "githubusercontent.com")
@@ -29,6 +32,12 @@ TIMEOUT = 15
 # Notes shown by the version badge for a build that is not published as a GitHub release yet
 # (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
 LOCAL_NOTES: dict[str, str] = {
+    "1.3.62": (
+        "Что нового в этой версии:\n"
+        "- Обновление стало устойчивее: если GitHub отвечает ошибкой сертификата или обрывом связи, "
+        "приложение повторяет попытку и, если нужно, скачивает файл по запасной ссылке.\n"
+        "- Сбои проверки и скачивания обновления теперь пишутся в журнал приложения — по нему видно причину."
+    ),
     "1.3.61": (
         "Что нового в этой версии:\n"
         "- Вверху рядом с названием модели появилась плашка «Баланс»: остаток на счёте и остаток по лимиту ключа (для polza.ai).\n"
@@ -79,7 +88,7 @@ def parse_version(tag: str) -> tuple[int, ...]:
 
 def _fetch_json(url: str) -> Any:
     req = urllib.request.Request(url, headers={"User-Agent": "NutriChek", "Accept": "application/vnd.github+json"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT, context=ssl_context()) as resp:
+    with urlopen(req, timeout=TIMEOUT) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -171,31 +180,51 @@ def release_notes(version: str = __version__) -> dict[str, Any]:
     }
 
 
-def download(url: str, progress: Callable[[float], None] | None = None) -> str:
-    """Download the new build into a temp folder and return its path."""
-    if not _host_ok(url):
-        raise err("update_failed")
+def _download_one(url: str, progress: Callable[[float], None] | None = None) -> str:
     folder = tempfile.mkdtemp(prefix="nutrichek-update-")
     name = os.path.basename(urlparse(url).path) or "NutriChek"
     if "." not in name:                     # API asset URLs end with a bare id: give it a real extension
         name += ".dmg" if sys.platform == "darwin" else ".exe" if sys.platform == "win32" else ""
     path = os.path.join(folder, name)
     req = urllib.request.Request(url, headers={"User-Agent": "NutriChek", "Accept": "application/octet-stream"})
-    try:
-        with urllib.request.urlopen(req, timeout=60, context=ssl_context()) as resp, open(path, "wb") as out:
-            total = int(resp.headers.get("Content-Length") or 0)
-            done = 0
-            while True:
-                block = resp.read(256 * 1024)
-                if not block:
-                    break
-                out.write(block)
-                done += len(block)
-                if progress and total:
-                    progress(done / total)
-    except Exception:
-        raise err("update_failed")
+    with urlopen(req, timeout=60) as resp, open(path, "wb") as out:
+        total = int(resp.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            block = resp.read(256 * 1024)
+            if not block:
+                break
+            out.write(block)
+            done += len(block)
+            if progress and total:
+                progress(done / total)
     return path
+
+
+def download(url: str, progress: Callable[[float], None] | None = None,
+             alternatives: Any = ()) -> str:
+    """Download the new build into a temp folder and return its path.
+
+    Tries every allowed URL in turn (the GitHub API asset endpoint first, the plain download link
+    as a fallback), each with a few TLS retries, so a flaky handshake or a blocked asset endpoint
+    does not leave the user with an unusable "check your internet" message.
+    """
+    if isinstance(alternatives, str):
+        alternatives = (alternatives,)
+    urls: list[str] = []
+    for candidate in (url, *(alternatives or ())):
+        if candidate and _host_ok(candidate) and candidate not in urls:
+            urls.append(candidate)
+    if not urls:
+        raise err("update_failed")
+    last: Exception | None = None
+    for candidate in urls:
+        try:
+            return _download_one(candidate, progress)
+        except Exception as exc:
+            last = exc
+            log.warning("update download failed from %s: %s", candidate, exc)
+    raise err("update_failed") from last
 
 
 def self_replace(new_exe: str, target: str) -> None:

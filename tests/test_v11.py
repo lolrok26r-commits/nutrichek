@@ -2,11 +2,14 @@
 import io
 import json
 import os
+import ssl
 import sys
 import tempfile
 import time
 import unittest
 import urllib.error
+import urllib.request
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -378,6 +381,53 @@ class UpdaterTests(unittest.TestCase):
         with self.assertRaises(AppError) as c:
             updater.check("1.1.0", down)
         self.assertEqual(c.exception.code, "update_failed")
+
+    def test_download_falls_back_to_the_plain_link(self):
+        api_url = "https://api.github.com/repos/x/y/releases/assets/1"
+        plain = "https://github.com/x/y/releases/download/v1.2.0/NutriChek.exe"
+        calls = []
+
+        def fake(url, progress=None):
+            calls.append(url)
+            if url == api_url:
+                raise OSError("TLS handshake failed")     # the asset endpoint is flaky now and then
+            return os.path.join(tempfile.gettempdir(), "NutriChek.exe")
+
+        with mock.patch.object(updater, "_download_one", fake):
+            path = updater.download(api_url, alternatives=(plain,))
+        self.assertTrue(path.endswith("NutriChek.exe"))
+        self.assertEqual(calls, [api_url, plain])         # the API endpoint first, then the plain link
+
+    def test_download_rejects_untrusted_links(self):
+        with self.assertRaises(AppError):
+            updater.download("https://evil.example/a.exe", alternatives=("http://github.com/x/y/a.exe",))
+
+
+class NetRetryTests(unittest.TestCase):
+    def test_urlopen_retries_after_a_certificate_error(self):
+        from backend import net
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        calls = {"n": 0}
+
+        def fake(req, timeout=None, context=None):  # noqa: ARG001
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise ssl.SSLCertVerificationError("unable to get local issuer certificate")
+            return Resp()
+
+        req = urllib.request.Request("https://api.github.com/repos/x/y/releases/assets/1")
+        with mock.patch.object(net.urllib.request, "urlopen", fake), \
+                mock.patch.object(net.time, "sleep", lambda *_: None):
+            with net.urlopen(req, attempts=2) as got:
+                self.assertIsInstance(got, Resp)
+        self.assertGreaterEqual(calls["n"], 2)
 
 
 class PinApiTests(unittest.TestCase):

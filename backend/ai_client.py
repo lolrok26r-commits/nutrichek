@@ -10,7 +10,7 @@ from typing import Any, Callable
 from urllib.parse import urlparse
 
 from .errors import AppError, err
-from .net import ssl_context
+from .net import ssl_context, urlopen
 from .settings import Settings
 
 log = logging.getLogger("nutrichek")
@@ -289,7 +289,7 @@ class AiClient:
             "Authorization": "Bearer " + key, "User-Agent": "NutriChek", "Accept": "application/json",
         })
         try:
-            with urllib.request.urlopen(req, timeout=30, context=ssl_context()) as resp:
+            with urlopen(req, timeout=30) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         except Exception as exc:
             raise map_api_error(exc) from exc
@@ -351,7 +351,7 @@ class AiClient:
             req = urllib.request.Request(base + path, headers={
                 "Authorization": "Bearer " + key, "User-Agent": "NutriChek", "Accept": "application/json",
             })
-            with urllib.request.urlopen(req, timeout=15, context=ssl_context()) as resp:
+            with urlopen(req, timeout=15, attempts=2) as resp:
                 return json.loads(resp.read().decode("utf-8"))
 
         def num(*vals: Any) -> float | None:
