@@ -127,6 +127,7 @@ class Api:
         self._dl_cookies: list[dict] = []
         self._dl_tasks: list[Any] = []
         self._dl_job: dict[str, Any] | None = None
+        self._dl_thread: threading.Thread | None = None
         self._pending_download: str | None = None
         self._pending_only: bool = True        # «только конспекты» remembered while the login window is open
         self._watching = False
@@ -1047,7 +1048,8 @@ class Api:
             url = info.get("install_url") or info["asset_url"]
             path = updater.download(url, lambda v: self._emit("update_progress", value=round(v, 3)))
             self._log.info("Replacing the app with %s", path)
-            self._settings.update({"whats_new": {"version": info["latest"], "notes": info["notes"]}})
+            notes = info["notes"] or updater.LOCAL_NOTES.get(info["latest"], "")
+            self._settings.update({"whats_new": {"version": info["latest"], "notes": notes}})
             updater.self_replace(path, sys.executable)
             if self._window is not None:        # exit so the helper can overwrite the running exe
                 threading.Timer(2.5, self._window.destroy).start()
@@ -1063,7 +1065,8 @@ class Api:
             if not bundle.endswith(".app"):
                 raise err("update_failed")
             self._log.info("Replacing the app bundle %s with %s", bundle, path)
-            self._settings.update({"whats_new": {"version": info["latest"], "notes": info["notes"]}})
+            notes = info["notes"] or updater.LOCAL_NOTES.get(info["latest"], "")
+            self._settings.update({"whats_new": {"version": info["latest"], "notes": notes}})
             updater.self_replace_mac(path, bundle, log=self._log.info)
             if self._window is not None:        # exit so the helper can swap the bundle
                 threading.Timer(1.2, self._window.destroy).start()
@@ -1125,13 +1128,18 @@ class Api:
             self._start_course_download(pending, only)
         return {"cookies": len(self._dl_cookies)}
 
-    def _grab_cookies(self) -> bool:
-        """Read the session cookies from the login window, once."""
-        if self._dl_cookies:
+    def _grab_cookies(self, refresh: bool = False) -> bool:
+        """Read the session cookies from the login window.
+
+        `refresh=True` reads them again even when some cookies are already cached: the window gets
+        guest cookies the moment it opens, and without a refresh the signed-in cookies set later
+        would never be picked up and the automatic download after login would never start.
+        """
+        if self._dl_cookies and not refresh:
             return True
         win = self._login_window
         if win is None:
-            return False
+            return bool(self._dl_cookies)
         try:
             cookies = win.get_cookies() or []
         except Exception:
@@ -1141,13 +1149,13 @@ class Api:
             self._dl_cookies = got
         return bool(got)
 
-    def _logged_in(self) -> bool:
+    def _logged_in(self, url: str | None = None) -> bool:
         """True when the stored cookies really open a course page (not the login page)."""
         if not self._dl_cookies:
             return False
         try:
             opener = downloader.make_opener(self._dl_cookies)
-            html = downloader.fetch(opener, downloader.DEFAULT_COURSE)
+            html = downloader.fetch(opener, url or downloader.DEFAULT_COURSE)
         except Exception:
             return False
         return "/lesson/view/" in html or "module-" in html
@@ -1162,13 +1170,17 @@ class Api:
             try:
                 for _ in range(600):            # ~20 minutes
                     time.sleep(2)
-                    if not self._pending_download:
+                    pending = self._pending_download
+                    if not pending:
                         return
-                    if self._grab_cookies() and self._logged_in():
-                        url, self._pending_download = self._pending_download, None
+                    # Always re-read: before the sign-in the webview may already hold guest cookies,
+                    # and a cached copy would keep the automatic download waiting forever.
+                    if self._grab_cookies(refresh=True) and self._logged_in(pending):
+                        url, self._pending_download = pending, None
                         only = self._pending_only
                         self._emit("dl_logged")
-                        self._start_course_download(url, only)
+                        if not self._dl_busy():
+                            self._start_course_download(url, only)
                         return
             finally:
                 self._watching = False
@@ -1178,11 +1190,13 @@ class Api:
     @_safe
     def chat_download(self, course_url: str = "", only_konspekt: bool = True) -> dict[str, Any]:
         """Start downloading a course right away (used by the chat command)."""
+        if self._dl_busy():
+            raise err("dl_busy")
         url = (course_url or "").strip() or downloader.DEFAULT_COURSE
         if not url.lower().startswith("http"):
             url = downloader.BASE + ("/" + url.lstrip("/") if url else "")
         self._grab_cookies()
-        if self._logged_in():
+        if self._logged_in(url):
             self._start_course_download(url, only_konspekt)
             return {"started": True}
         self._pending_download = url
@@ -1191,10 +1205,19 @@ class Api:
         self._watch_login()
         return {"need_login": True}
 
+    def _dl_busy(self) -> bool:
+        """True while a scan or download thread is still working."""
+        return bool(self._dl_thread is not None and self._dl_thread.is_alive())
+
     def _start_course_download(self, url: str, only_konspekt: bool = True) -> None:
+        if self._dl_busy():
+            self._emit("dl_error", message=err("dl_busy").message)
+            return
         job = {"stop": threading.Event()}
         self._dl_job = job
-        threading.Thread(target=self._dl_course_worker, args=(url, job, only_konspekt), daemon=True).start()
+        th = threading.Thread(target=self._dl_course_worker, args=(url, job, only_konspekt), daemon=True)
+        self._dl_thread = th
+        th.start()
 
     def _dl_course_worker(self, url: str, job: dict[str, Any], only_konspekt: bool = True) -> None:
         try:
@@ -1204,10 +1227,13 @@ class Api:
             tasks = downloader.collect_course(
                 opener, url,
                 lambda i, n, title: self._emit("dl_scan", done=i, total=n, lesson=title),
-                only_konspekt=only_konspekt,
+                only_konspekt=only_konspekt, should_stop=job["stop"].is_set,
             )
             self._dl_tasks = tasks
             self._emit("dl_tasks", tasks=[self._dl_task(t) for t in tasks])
+            if job["stop"].is_set():
+                self._emit("dl_done", done=0, total=len(tasks), folder_id=None, cancelled=True)
+                return
         except Exception as exc:
             self._emit("dl_error", message=str(exc))
             return
@@ -1216,6 +1242,8 @@ class Api:
     @_safe
     def dl_scan(self, course_url: str, only_konspekt: bool = True) -> dict[str, Any]:
         """Walk the course and collect its files (background; progress arrives as events)."""
+        if self._dl_busy():
+            raise err("dl_busy")
         self._grab_cookies()
         if not self._dl_cookies:
             raise err("internal", "Сначала войдите на сайт.")
@@ -1224,7 +1252,9 @@ class Api:
             url = downloader.BASE + ("/" + url.lstrip("/") if url else "")
         job = {"stop": threading.Event()}
         self._dl_job = job
-        threading.Thread(target=self._dl_scan_worker, args=(url, job, only_konspekt), daemon=True).start()
+        th = threading.Thread(target=self._dl_scan_worker, args=(url, job, only_konspekt), daemon=True)
+        self._dl_thread = th
+        th.start()
         return {"started": True}
 
     def _dl_scan_worker(self, url: str, job: dict[str, Any], only_konspekt: bool = True) -> None:
@@ -1235,10 +1265,12 @@ class Api:
             tasks = downloader.collect_course(
                 opener, url,
                 lambda i, n, title: self._emit("dl_scan", done=i, total=n, lesson=title),
-                only_konspekt=only_konspekt,
+                only_konspekt=only_konspekt, should_stop=job["stop"].is_set,
             )
             self._dl_tasks = tasks
             self._emit("dl_tasks", tasks=[self._dl_task(t) for t in tasks])
+            if job["stop"].is_set():
+                self._emit("dl_done", done=0, total=len(tasks), folder_id=None, cancelled=True)
         except Exception as exc:
             self._emit("dl_error", message=str(exc))
 
@@ -1250,11 +1282,15 @@ class Api:
     @_safe
     def dl_start(self) -> dict[str, Any]:
         """Import the found files into a library folder named after the course."""
+        if self._dl_busy():
+            raise err("dl_busy")
         if not self._dl_tasks:
             raise err("internal", "Сначала найдите файлы кнопкой «Найти файлы».")
         job = {"stop": threading.Event()}
         self._dl_job = job
-        threading.Thread(target=self._dl_download_worker, args=(job,), daemon=True).start()
+        th = threading.Thread(target=self._dl_download_worker, args=(job,), daemon=True)
+        self._dl_thread = th
+        th.start()
         return {"started": True}
 
     def _dl_folder_id(self, title: str) -> int:
@@ -1266,6 +1302,13 @@ class Api:
         return int(self._storage.create_folder(name)["id"])
 
     def _dl_download_worker(self, job: dict[str, Any]) -> None:
+        try:
+            self._run_download(job)
+        except Exception as exc:
+            self._log.exception("Download worker failed")
+            self._emit("dl_error", message=str(exc))
+
+    def _run_download(self, job: dict[str, Any]) -> None:
         opener = downloader.make_opener(self._dl_cookies)
         folder_id = self._dl_folder_id(self._dl_course_title or "edpro")
         tasks = [t for t in self._dl_tasks if t.kind == "file"]
@@ -1279,8 +1322,10 @@ class Api:
         started = time.time()
         done = 0
         done_bytes = 0
+        cancelled = False
         for i, t in enumerate(tasks):
             if job["stop"].is_set():
+                cancelled = True
                 break
             base = done_bytes
             last = {"t": 0.0}
@@ -1298,10 +1343,15 @@ class Api:
                 ext = os.path.splitext(t.name)[1].lower()
                 if ext not in SUPPORTED_IMPORT_EXT:
                     raise err("parse_failed", "Формат файла пока не поддерживается приложением")
-                data = downloader.fetch_bytes_stream(opener, t.url, report)
+                data = downloader.fetch_bytes_stream(opener, t.url, report,
+                                                     should_stop=job["stop"].is_set)
                 done_bytes = base + len(data)
                 self._load(t.name, data, None, folder_id)
                 t.status = "done"
+            except downloader.DownloadCancelled:
+                cancelled = True
+                done_bytes = base
+                break
             except AppError as exc:
                 t.status, t.error = "error", exc.message
                 done_bytes = base
@@ -1312,7 +1362,7 @@ class Api:
             self._emit("dl_item", url=t.url, name=t.name, status=t.status, path="",
                        done=done, total=total, done_bytes=done_bytes, total_bytes=total_bytes,
                        elapsed=time.time() - started)
-        self._emit("dl_done", done=done, total=total, folder_id=folder_id)
+        self._emit("dl_done", done=done, total=total, folder_id=folder_id, cancelled=cancelled)
 
     @_safe
     def dl_cancel(self) -> dict[str, Any]:

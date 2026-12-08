@@ -3384,7 +3384,7 @@
       if (c.ok && c.data) showWhatsNew(c.data);
     }
   }
-  function showWhatsNew(d) {
+  function showWhatsNew(d, loading) {
     if ($('#whats-new')) return;
     const scrim = el('div', 'wn-scrim');
     scrim.id = 'wn-scrim';
@@ -3393,7 +3393,7 @@
     box.innerHTML = '<header class="wn-head"><h2>Что нового в <span class="wn-ver"></span></h2>' +
       '<button class="icon-btn" id="wn-close" type="button" aria-label="Закрыть">✕</button></header><div class="wn-body rt"></div>';
     $('.wn-ver', box).textContent = d.version || '';
-    richBlocks($('.wn-body', box), d.notes || 'Загрузка…');
+    richBlocks($('.wn-body', box), d.notes || (loading ? 'Загрузка…' : 'Нет заметок об изменениях.'));
     scrim.append(box);
     document.body.append(scrim);
     const onKey = (e) => { if (e.key === 'Escape') close(); };
@@ -3410,7 +3410,7 @@
   /* The «Что нового» dialog: the changelog of the running version, opened from the version badge. */
   async function openWhatsNew() {
     if ($('#whats-new')) return;
-    showWhatsNew({ version: S.version, notes: '' });
+    showWhatsNew({ version: S.version, notes: '' }, true);
     const r = await call('changelog');
     const box = $('#whats-new');
     if (!box) return;
@@ -3549,7 +3549,7 @@
     const style = document.createElement('style');
     style.textContent = `
       #dl-btn.on { color: var(--accent); }
-      #dl-panel { position: fixed; z-index: 60; top: 0; right: 0; height: 100vh; width: 460px; max-width: 94vw;
+      #dl-panel { position: fixed; z-index: 60; top: 0; right: 0; height: 100%; width: 460px; max-width: 94vw;
         display: flex; flex-direction: column; background: #143a25 url("bg-downloads.png") center / cover no-repeat;
         border-left: 1px solid rgba(255,255,255,.18); box-shadow: -24px 0 70px -34px rgba(0,0,0,.6); color: #fff;
         visibility: hidden; pointer-events: none; opacity: 0; transform: translateX(112%) skewX(-5deg); transform-origin: 100% 50%; will-change: transform;
@@ -3658,8 +3658,10 @@
     };
     const fmtEta = (s) => {
       if (!isFinite(s) || s <= 0) return '';
-      if (s < 60) return Math.round(s) + ' с';
-      const m = Math.floor(s / 60), sec = Math.round(s % 60);
+      const total = Math.round(s);                    // round once: 119.6 s must be 2 min, not 1 min 60 s
+      if (total < 60) return total + ' с';
+      const h = Math.floor(total / 3600), m = Math.floor((total % 3600) / 60), sec = total % 60;
+      if (h) return h + ' ч' + (m ? ' ' + m + ' мин' : '');
       return m + ' мин' + (sec ? ' ' + sec + ' с' : '');
     };
     const meterEl = $('#dl-meter');
@@ -3678,7 +3680,8 @@
       meterEl.innerHTML = '<span>Скорость: <b></b></span><span>Осталось: <b></b></span>';
       const b = meterEl.querySelectorAll('b');
       b[0].textContent = speed > 0 ? fmtB(speed) + '/с' : '—';
-      b[1].textContent = isFinite(eta) ? '≈ ' + fmtEta(eta) : '—';
+      const etaText = isFinite(eta) ? fmtEta(eta) : '';
+      b[1].textContent = etaText ? '≈ ' + etaText : '—';
     }
     function statsText(d) {
       if (!dlStart) dlStart = performance.now();
@@ -3688,7 +3691,10 @@
       const parts = [];
       if (d.index != null && d.count) parts.push(`Файл ${d.index + 1} из ${d.count}`);
       if (speed > 0) parts.push(fmtB(speed) + '/с');
-      if (speed > 0 && d.total_bytes) parts.push('осталось ~' + fmtEta((d.total_bytes - bytes) / speed));
+      if (speed > 0 && d.total_bytes) {
+        const eta = fmtEta((d.total_bytes - bytes) / speed);
+        if (eta) parts.push('осталось ~' + eta);
+      }
       if (bytes) parts.push(fmtB(bytes) + (d.total_bytes ? ' из ' + fmtB(d.total_bytes) : ''));
       return parts.join(' · ');
     }
@@ -3730,7 +3736,8 @@
       dlStart = 0; ema = 0; lastB = null; meterEl.replaceChildren();
       const box = $('#dl-list');
       box.replaceChildren();
-      list.forEach((t) => {
+      const filesList = list.filter((t) => t.kind === 'file');   // videos are not imported, do not list them as pending
+      filesList.forEach((t) => {
         const row = el('div', 'dl-item pending');
         row.style.setProperty('--i', Math.min(box.children.length, 20));
         row.dataset.url = t.url;
@@ -3740,12 +3747,13 @@
         $('.dl-n', row).title = (t.lesson ? t.lesson + ' — ' : '') + t.name;
         box.append(row);
       });
-      const files = list.filter((t) => t.kind === 'file').length;
-      const kons = list.filter((t) => t.konspekt).length;
+      const files = filesList.length;
+      const kons = filesList.filter((t) => t.konspekt).length;
       const vids = list.length - files;
       const label = ($('#dl-only').checked || (files && kons === files)) ? 'конспектов' : 'файлов';
       indeterminate(false); busy(false);
-      status(`Найдено ${label}: ${files}` + (vids ? `, видео: ${vids}` : '') + '. Нажмите «Скачать в приложение».');
+      $('#dl-bar').style.width = '0%';
+      status(`Найдено ${label}: ${files}` + (vids ? `, видео: ${vids} (видео не скачиваются)` : '') + '. Нажмите «Скачать в приложение».');
     }
     function item(d) {
       const row = [...$('#dl-list').children].find((r) => r.dataset.url === d.url);
@@ -3773,11 +3781,18 @@
     }
     function done(d) {
       indeterminate(false);
-      $('#dl-bar').style.width = '100%';
-      busy(true, '✓'); badgeTimer = setTimeout(() => busy(false), 4000);
-      const secs = dlStart ? (performance.now() - dlStart) / 1000 : 0;
-      status(`Готово: ${d.done} из ${d.total}.` + (secs > 1 ? ` За ${fmtEta(secs)}.` : '') + ' Файлы добавлены в базу знаний приложения.');
       meterEl.replaceChildren();
+      const secs = dlStart ? (performance.now() - dlStart) / 1000 : 0;
+      if (d.cancelled) {
+        busy(false);
+        status(d.done
+          ? `Остановлено: ${d.done} из ${d.total}. Уже скачанные файлы добавлены в базу знаний приложения.`
+          : 'Остановлено. Файлы не скачивались.');
+      } else {
+        $('#dl-bar').style.width = '100%';
+        busy(true, '✓'); badgeTimer = setTimeout(() => busy(false), 4000);
+        status(`Готово: ${d.done} из ${d.total}.` + (secs > 1 ? ` За ${fmtEta(secs)}.` : '') + ' Файлы добавлены в базу знаний приложения.');
+      }
       dlStart = 0; ema = 0; lastB = null;
     }
 

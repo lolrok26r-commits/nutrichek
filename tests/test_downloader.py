@@ -64,12 +64,29 @@ class FakeOpener:
         return FakeResponse(self.pages[str(url)])
 
 
+L3 = """
+<html><body>
+<h2>Вложенные блоки</h2>
+<div class="main-article">
+  <div class="callout"><p>Важное</p></div>
+  <p><a href="/uploads/userfiles/files/nested.pdf">Конспект</a></p>
+</div>
+<div class="footer"><a href="/uploads/userfiles/files/footer.pdf">Подвал</a></div>
+</body></html>
+"""
+
+
 class ParseTests(unittest.TestCase):
     def test_parse_file_links_keeps_text(self):
         links = downloader.parse_file_links(LESSON_1)
         self.assertEqual(len(links), 2)
         self.assertEqual(links[0]["text"], "Конспект")
         self.assertTrue(links[0]["url"].endswith(".pdf"))
+
+    def test_nested_divs_do_not_cut_the_article(self):
+        links = downloader.parse_file_links(L3)
+        self.assertEqual([x["text"] for x in links], ["Конспект"])
+        self.assertFalse(any(x["url"].endswith("footer.pdf") for x in links))
 
     def test_is_konspekt_by_text_even_with_a_plain_file_name(self):
         url = downloader.BASE + "/uploads/userfiles/files/%D0%9C3%20%D1%83%D1%80%D0%BE%D0%BA%2011.pdf"
@@ -106,6 +123,11 @@ class CollectTests(unittest.TestCase):
         self.assertGreaterEqual(len([t for t in tasks if t.kind == "file"]), 4)
         self.assertTrue(any(not t.konspekt for t in tasks if t.kind == "file"))
 
+    def test_scan_stops_when_asked(self):
+        tasks = downloader.collect_course(self._opener(), "https://my.edprodpo.ru/course/view/257301",
+                                          should_stop=lambda: True)
+        self.assertEqual(tasks, [])
+
 
 class BinResponse:
     def __init__(self, data, headers):
@@ -139,6 +161,9 @@ class StreamTests(unittest.TestCase):
     def test_content_length_from_length_and_range(self):
         self.assertEqual(downloader.content_length(BinOpener({"Content-Length": "1000"}), self.U), 1000)
         self.assertEqual(downloader.content_length(BinOpener({"Content-Range": "bytes 0-0/5000"}), self.U), 5000)
+        # A real 206 answer also has Content-Length: 1; the total is only in Content-Range.
+        self.assertEqual(downloader.content_length(
+            BinOpener({"Content-Length": "1", "Content-Range": "bytes 0-0/5000"}), self.U), 5000)
         self.assertEqual(downloader.content_length(BinOpener({}), self.U), 0)
 
     def test_fetch_bytes_stream_reports_progress(self):
@@ -148,6 +173,37 @@ class StreamTests(unittest.TestCase):
         self.assertEqual(len(data), 1000)
         self.assertEqual(seen[-1], (1000, 1000))
         self.assertTrue(all(total == 1000 for _, total in seen))
+
+    def test_fetch_bytes_stream_can_be_cancelled(self):
+        with self.assertRaises(downloader.DownloadCancelled):
+            downloader.fetch_bytes_stream(BinOpener({"Content-Length": "1000"}), self.U,
+                                          should_stop=lambda: True)
+
+
+class LoginWindow:
+    def __init__(self, cookies):
+        self.cookies = list(cookies)
+
+    def get_cookies(self):
+        return list(self.cookies)
+
+
+class CookieRefreshTests(unittest.TestCase):
+    def test_guest_cookies_are_replaced_after_sign_in(self):
+        import tempfile
+        from backend.api import Api
+
+        api = Api(tempfile.mkdtemp())
+        self.addCleanup(api._storage.close)
+        guest = {"name": "guest", "value": "1", "domain": "my.edprodpo.ru"}
+        signed = {"name": "auth", "value": "2", "domain": "my.edprodpo.ru"}
+        api.attach_login_window(LoginWindow([guest]))
+        self.assertTrue(api._grab_cookies())
+        api._login_window.cookies = [signed]
+        self.assertTrue(api._grab_cookies())                 # the cached copy is kept on purpose
+        self.assertEqual(api._dl_cookies, [guest])
+        self.assertTrue(api._grab_cookies(refresh=True))     # the watcher asks for a fresh copy
+        self.assertEqual(api._dl_cookies, [signed])
 
 
 if __name__ == "__main__":

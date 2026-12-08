@@ -31,7 +31,8 @@ _LESSON_RE = re.compile(r"/lesson/view/(\d+)")
 _A_RE = re.compile(r'<a\b[^>]*?href="([^"]+)"[^>]*>(.*?)</a>', re.I | re.S)
 _IFRAME_RE = re.compile(r'<iframe[^>]+src="([^"]+)"', re.I)
 _VIDEO_HINT = re.compile(r"(video|player|show\?id=)", re.I)
-_ARTICLE_RE = re.compile(r'<div class="main-article">(.*?)</div>', re.I | re.S)
+_ARTICLE_RE = re.compile(r"""<div\b[^>]*\bclass\s*=\s*["'][^"']*\bmain-article\b[^"']*["'][^>]*>""", re.I)
+_DIV_TAG_RE = re.compile(r'<div\b[^>]*>|</div\s*>', re.I)
 _TITLE_RE = re.compile(r"<h2[^>]*>(.*?)</h2>", re.I | re.S)
 _TAGS_RE = re.compile(r"<[^>]+>")
 _KONSPEKT_RE = re.compile(r"конспект", re.I)
@@ -96,26 +97,39 @@ def content_length(opener: urllib.request.OpenerDirector, url: str) -> int:
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, **headers}, method=method)
             with opener.open(req, timeout=20) as resp:
+                # A 206 answer to a one-byte range has Content-Length: 1, while the real file size is
+                # in Content-Range ("bytes 0-0/123456"). Prefer it, or every file would look 1 byte.
+                cr = resp.headers.get("Content-Range")
+                if cr and "/" in cr:
+                    size = cr.rsplit("/", 1)[1].strip()
+                    if size.isdigit():
+                        return int(size)
                 total = int(resp.headers.get("Content-Length") or 0)
                 if total:
                     return total
-                cr = resp.headers.get("Content-Range")          # bytes 0-0/123456
-                if cr and "/" in cr:
-                    return int(cr.rsplit("/", 1)[1])
         except Exception:
             continue
     return 0
 
 
+class DownloadCancelled(Exception):
+    """The user pressed «Стоп» while a file was being downloaded."""
+
+
 def fetch_bytes_stream(opener: urllib.request.OpenerDirector, url: str,
-                       on_progress: Callable[[int, int], None] | None = None) -> bytes:
+                       on_progress: Callable[[int, int], None] | None = None,
+                       should_stop: Callable[[], bool] | None = None) -> bytes:
     """Download a file into memory, reporting (done, total) bytes as it goes."""
+    if should_stop and should_stop():
+        raise DownloadCancelled()
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with opener.open(req, timeout=180) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
         parts: list[bytes] = []
         done = 0
         while True:
+            if should_stop and should_stop():
+                raise DownloadCancelled()
             block = resp.read(262144)
             if not block:
                 break
@@ -130,8 +144,25 @@ def fetch_bytes_stream(opener: urllib.request.OpenerDirector, url: str,
 
 
 def _article(page: str) -> str:
-    m = _ARTICLE_RE.search(page or "")
-    return m.group(1) if m else (page or "")
+    """The body of the lesson article, with nested <div> elements kept.
+
+    A non-greedy `.*?</div>` stops at the first nested block and silently loses every link
+    after it, so the closing tag is found by counting the div depth instead.
+    """
+    page = page or ""
+    start = _ARTICLE_RE.search(page)
+    if not start:
+        return page
+    body_start = start.end()
+    depth = 1
+    for m in _DIV_TAG_RE.finditer(page, body_start):
+        if m.group(0).lstrip().lower().startswith("</div"):
+            depth -= 1
+            if depth == 0:
+                return page[body_start:m.start()]
+        else:
+            depth += 1
+    return page[body_start:]           # an unclosed article: still better than dropping the rest
 
 
 def parse_file_links(page: str) -> list[dict[str, str]]:
@@ -241,7 +272,8 @@ def fetch(opener: urllib.request.OpenerDirector, url: str) -> str:
 
 def collect_course(opener: urllib.request.OpenerDirector, course_url: str,
                    progress: Callable[[int, int, str], None] | None = None,
-                   only_konspekt: bool = True) -> list[Task]:
+                   only_konspekt: bool = True,
+                   should_stop: Callable[[], bool] | None = None) -> list[Task]:
     """Files of every lesson of the course, as a list of Tasks (deduplicated by URL).
 
     With `only_konspekt` (the default) it keeps just the lesson summaries under the videos
@@ -252,6 +284,8 @@ def collect_course(opener: urllib.request.OpenerDirector, course_url: str,
     tasks: list[Task] = []
     seen: set[str] = set()
     for i, lid in enumerate(ids, 1):
+        if should_stop and should_stop():
+            break
         try:
             page = fetch(opener, f"{BASE}/lesson/view/{lid}")
         except Exception:
