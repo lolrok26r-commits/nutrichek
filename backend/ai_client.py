@@ -336,6 +336,64 @@ class AiClient:
             "model": model,
         }
 
+    def balance(self, api_key: str | None = None, base_url: str | None = None) -> dict[str, Any] | None:
+        """The account balance and the key limit, when the service exposes them (polza.ai, OpenRouter).
+
+        Returns None when the service has no such endpoint, so the UI simply hides the chip.
+        """
+        base = str(base_url or self.settings.get("base_url") or "").rstrip("/")
+        key = (api_key if api_key is not None else self.settings.api_key)
+        if not base or not key:
+            return None
+        host = (urlparse(base).hostname or "").lower()
+
+        def get(path: str) -> Any:
+            req = urllib.request.Request(base + path, headers={
+                "Authorization": "Bearer " + key, "User-Agent": "NutriChek", "Accept": "application/json",
+            })
+            with urllib.request.urlopen(req, timeout=15, context=ssl_context()) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        def num(*vals: Any) -> float | None:
+            for v in vals:
+                try:
+                    return float(str(v).replace(",", "."))
+                except (TypeError, ValueError):
+                    continue
+            return None
+
+        try:
+            if host == "polza.ai" or host.endswith(".polza.ai"):
+                d = get("/balance") or {}
+                available = num(d.get("available"), d.get("amount"))
+                if available is None:
+                    return None
+                out: dict[str, Any] = {"available": available, "currency": "RUB", "spent": num(d.get("spentAmount"))}
+                try:                                        # the key may carry a monthly limit
+                    k = get("/key") or {}
+                    out["limit"] = num(k.get("limit"))
+                    out["limit_remaining"] = num(k.get("limit_remaining"))
+                    out["limit_reset"] = str(k.get("limit_reset") or "")
+                except Exception:
+                    pass
+                return out
+            if host == "openrouter.ai" or host.endswith(".openrouter.ai"):
+                d = (get("/credits") or {}).get("data") or {}
+                total, used = num(d.get("total_credits")), num(d.get("total_usage"))
+                if total is None:
+                    return None
+                out = {"available": max(0.0, total - (used or 0.0)), "currency": "USD", "spent": used}
+                try:
+                    k = (get("/key") or {}).get("data") or {}
+                    out["limit"] = num(k.get("limit"))
+                    out["limit_remaining"] = num(k.get("limit_remaining"))
+                except Exception:
+                    pass
+                return out
+        except Exception:
+            return None
+        return None
+
     def test_connection(self, api_key: str | None, base_url: str | None, model_id: str | None) -> str:
         client = self._client(api_key or None, base_url or None)
         try:

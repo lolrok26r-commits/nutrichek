@@ -1214,6 +1214,7 @@
       if (!ids.has(key)) { ids.add(key); idsSave(ids); const L = ledger(); ledgerPut(L, s, dayKey(), cost); ledgerSave(L); }
     }
     renderSpend();
+    if (isLive) scheduleBalance();          // the balance moved: refresh it once the answer settles
   }
   function resetSpend(sid, messages) {
     spendBy[sid] = freshSpend();
@@ -1258,6 +1259,38 @@
       if (k < 1) spendRaf = requestAnimationFrame(step);
     })(t0);
   }
+
+  /* ------------------------------------------- account balance (the model service) */
+  function fmtMoney(v, cur) {
+    if (typeof v !== 'number' || !isFinite(v)) return '';
+    const n = v.toLocaleString(cur === 'USD' ? 'en-US' : 'ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return cur === 'USD' ? '$' + n : n + '\u00A0₽';
+  }
+  let balTimer = 0, balBusy = false;
+  async function refreshBalance() {
+    const chip = $('#balance-chip');
+    if (!chip) return;
+    if (balBusy) return;
+    balBusy = true; chip.classList.add('loading');
+    const r = await call('balance');
+    balBusy = false; chip.classList.remove('loading');
+    const d = r && r.ok ? r.data : null;
+    if (!d || typeof d.available !== 'number') { chip.hidden = true; chip.textContent = ''; return; }
+    const cur = d.currency || 'RUB';
+    let text = fmtMoney(d.available, cur);
+    let limit = '';
+    if (typeof d.limit_remaining === 'number') {
+      limit = 'лимит ' + fmtMoney(d.limit_remaining, cur) + (typeof d.limit === 'number' ? ' из ' + fmtMoney(d.limit, cur) : '');
+    }
+    chip.hidden = false;
+    chip.textContent = text + (limit ? ' · ' + limit : '');
+    const tip = ['Баланс: ' + text];
+    if (typeof d.spent === 'number') tip.push('Израсходовано: ' + fmtMoney(d.spent, cur));
+    if (limit) tip.push('Лимит ключа' + (d.limit_reset ? ' (' + d.limit_reset + ')' : '') + ': ' + limit.replace(/^лимит /, 'осталось '));
+    tip.push('Нажмите, чтобы обновить');
+    chip.title = tip.join('\n');
+  }
+  function scheduleBalance() { clearTimeout(balTimer); balTimer = setTimeout(refreshBalance, 1500); }
 
   function footEl(a, q, { rethink = false } = {}) {
     const parts = [];
@@ -3963,6 +3996,7 @@
     store.set('nc-price-in', $('#price-in').value.trim());
     store.set('nc-price-out', $('#price-out').value.trim());
     renderSpend();
+    refreshBalance();                     // the account may be on another service now
     S.settings = res.data;
     $('#model-label').textContent = res.data.model_label;
     fillSettings();
@@ -4153,6 +4187,9 @@
     setupTrash();
     bindSessionDrag();
     setTimeout(backfillSpend, 6000);
+    const balChip = $('#balance-chip');
+    if (balChip) balChip.addEventListener('click', refreshBalance);
+    setTimeout(refreshBalance, 1200);    // the account balance, when the service exposes it
     refreshTrash();
     setTimeout(autoCheckUpdate, 1000);   // one silent check on open; a top button appears if an update is ready
     setTimeout(checkWhatsNew, 800);      // show «что нового» once after an in-app update

@@ -109,6 +109,34 @@ class AiClientTests(unittest.TestCase):
         self.assertEqual(comp.calls[0]["extra_body"], {"reasoning": {"effort": "low"}})
         self.assertEqual(comp.calls[1]["extra_body"], {"reasoning": {"effort": "high"}})
 
+    def test_balance_is_read_when_the_service_exposes_it(self):
+        from unittest import mock
+        settings = Settings(os.path.join(tempfile.mkdtemp(), "c.json"))
+        settings.update({"api_key": "k", "base_url": "https://polza.ai/api/v1"})
+        ai = AiClient(settings)
+        payloads = {
+            "https://polza.ai/api/v1/balance": {"amount": "223.68", "available": "223.68", "spentAmount": "16.31"},
+            "https://polza.ai/api/v1/key": {"limit": 1000, "limit_remaining": 984.48, "limit_reset": "monthly"},
+        }
+
+        class Resp:
+            def __init__(self, body): self._b = body
+            def read(self): return self._b
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        with mock.patch("backend.ai_client.urllib.request.urlopen",
+                        lambda req, **k: Resp(json.dumps(payloads[req.full_url]).encode("utf-8"))):
+            b = ai.balance()
+        self.assertAlmostEqual(b["available"], 223.68, places=2)
+        self.assertEqual(b["currency"], "RUB")
+        self.assertAlmostEqual(b["limit_remaining"], 984.48, places=2)
+
+    def test_balance_is_none_for_other_services(self):
+        settings = Settings(os.path.join(tempfile.mkdtemp(), "c.json"))
+        settings.update({"api_key": "k", "base_url": "https://api.example.com/v1"})
+        self.assertIsNone(AiClient(settings).balance())
+
     def test_model_prices_from_the_catalogue(self):
         import backend.ai_client as ac
 

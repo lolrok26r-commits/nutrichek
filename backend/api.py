@@ -281,6 +281,11 @@ class Api:
         key = str(values.get("api_key") or "").strip() or self._settings.api_key
         return self._ai.detect_base_url(key)
 
+    @_safe
+    def balance(self) -> dict[str, Any] | None:
+        """The account balance at the model service (None when the service does not expose it)."""
+        return self._ai.balance()
+
     # ------------------------------------------------------------ sessions
     @_safe
     def create_session(self, inherit_from: str | None = None) -> dict[str, Any]:
