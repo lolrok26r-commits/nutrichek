@@ -853,8 +853,19 @@
   /* ------------------------------------------- formatted answers (v1.3) */
   /* The model may use: **bold** *italic* {green:..} {red:..} {orange:..} {blue:..} {gray:..}, "- " and "1. " lists,
      "## " headings and | tables |. Everything is built from elements, never from raw HTML. */
-  const RT_SRC = '\\{(green|red|orange|blue|gray):([^{}]*)\\}|\\*\\*(.+?)\\*\\*|\\*([^*\\s][^*\\n]*?)\\*';
+  const RT_COLORS = 'green|red|orange|blue|gray';
+  const RT_SRC = '\\{(' + RT_COLORS + '):([^{}]*)\\}|\\*\\*(.+?)\\*\\*|\\*([^*\\s][^*\\n]*?)\\*';
+  /* The prompt asks for {red:text}, but the model sometimes answers in the BBCode-like {red}text{/red}.
+     Convert that form and drop any stray colour token, so text is coloured and never shows raw braces. */
+  const RT_PAIR = new RegExp('\\{(' + RT_COLORS + ')\\}([\\s\\S]*?)\\{\\/\\1\\}', 'g');
+  const RT_STRAY = new RegExp('\\{\\/?(?:' + RT_COLORS + ')\\}', 'g');
+  function normalizeColorTags(text) {
+    return String(text == null ? '' : text)
+      .replace(RT_PAIR, (all, color, inner) => '{' + color + ':' + inner.replace(RT_STRAY, '') + '}')
+      .replace(RT_STRAY, '');
+  }
   function richInline(parent, text) {
+    text = normalizeColorTags(text);
     const re = new RegExp(RT_SRC, 'g');         // a fresh one: the function calls itself for nested marks
     let pos = 0;
     let m;
@@ -935,7 +946,7 @@
   }
   /* the same words without the marks: for copying, bookmarks and the like */
   function stripMarkup(text) {
-    let t = String(text || '').replace(/\r\n/g, '\n').split('\n').map((line) => {
+    let t = normalizeColorTags(text).replace(/\r\n/g, '\n').split('\n').map((line) => {
       if (RT_SEP.test(line) && line.includes('-')) return null;
       const st = line.trim();
       if (st.length > 1 && st.startsWith('|') && st.endsWith('|')) return st.slice(1, -1).split('|').map((c) => c.trim()).join(' | ');
@@ -946,7 +957,7 @@
       if (n === t) break;
       t = n;
     }
-    return t.replace(/\*([^*\s][^*\n]*?)\*/g, '$1').trim();
+    return t.replace(/\*([^*\s][^*\n]*?)\*/g, '$1').replace(RT_STRAY, '').trim();
   }
 
   /* ----------------------------------------------- answer tools (v1.1) */

@@ -29,6 +29,11 @@ TIMEOUT = 15
 # Notes shown by the version badge for a build that is not published as a GitHub release yet
 # (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
 LOCAL_NOTES: dict[str, str] = {
+    "1.3.59": (
+        "Что нового в этой версии:\n"
+        "- Ответы больше не показывают служебные метки цвета: окрашивается и обычная запись цвета, и парная (открывающая и закрывающая) — как их ни напишет модель.\n"
+        "- Подсказка модели уточнена: цвет пишется одним значком с двоеточием, без закрывающей метки."
+    ),
     "1.3.58": (
         "Что нового в этой версии:\n"
         "- «Загрузки с edpro»: после входа в отдельном окне загрузка запускается автоматически (гостевые cookie больше не блокируют вход).\n"

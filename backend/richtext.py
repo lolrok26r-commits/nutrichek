@@ -13,6 +13,10 @@ import re
 COLORS = ("green", "red", "orange", "blue", "gray")
 
 _COLOR = re.compile(r"\{(?:%s):([^{}]*)\}" % "|".join(COLORS), re.S)
+# The model sometimes answers in the BBCode-like {red}text{/red} form instead of {red:text}. The page
+# accepts both; here both are cleaned too, for copy, export, search and the model's memory of answers.
+_COLOR_PAIR = re.compile(r"\{(%s)\}(.*?)\{\/\1\}" % "|".join(COLORS), re.S)
+_COLOR_STRAY = re.compile(r"\{\/?(?:%s)\}" % "|".join(COLORS))
 _BOLD = re.compile(r"\*\*(.+?)\*\*", re.S)
 _ITALIC = re.compile(r"\*([^*\s][^*\n]*?)\*")
 _TABLE_SEP = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
@@ -34,7 +38,9 @@ def strip_markup(text: object) -> str:
         out.append(line)
     text = "\n".join(out)
     for _ in range(3):                                 # a colour may wrap bold text and the other way round
-        new = _COLOR.sub(r"\1", text)
+        new = _COLOR_PAIR.sub(r"\2", text)             # {red:текст} and {red}текст{/red} both become текст
+        new = _COLOR.sub(r"\1", new)
+        new = _COLOR_STRAY.sub("", new)                # an unbalanced {red} or {/red} would otherwise stay visible
         new = _BOLD.sub(r"\1", new)
         if new == text:
             break

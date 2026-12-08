@@ -34,6 +34,13 @@ class RichTextTests(unittest.TestCase):
         self.assertEqual(strip_markup(None), "")
         self.assertEqual(strip_markup("{purple:не цвет} и {red:открыто"), "{purple:не цвет} и {red:открыто")
 
+    def test_bbcode_style_colours_are_cleaned(self):
+        # The model sometimes writes {red}text{/red} instead of {red:text}: both must lose the braces.
+        self.assertEqual(strip_markup("{red}бери-бери{/red} и {orange}не описано{/orange}"),
+                         "бери-бери и не описано")
+        self.assertEqual(strip_markup("{green}Итог: {blue:В1} → пеллагра{/green}"), "Итог: В1 → пеллагра")
+        self.assertEqual(strip_markup("{red}обрыв и {/green}лишнее{/green}"), "обрыв и лишнее")
+
     def test_prompt_teaches_the_language_calculations_and_history(self):
         p = prompts.open_system_prompt()
         for word in ("{green:", "{red:", "{orange:", "{blue:", "**bold**", "add up", "<history>", "NOT evidence"):

@@ -143,7 +143,7 @@ HARD RULES
 7. Answer in the language of the question. Be concise but complete (about 200 words at most).
 8. FORMAT the text so it can be scanned at a glance. Allowed marks, nothing else:
    - **bold** for key terms and results, *italic* for side notes.
-   - colours: {green:text} confirmed, good, final total; {red:text} warning, conflict, danger; {orange:text} approximate, assumption, caution; {blue:text} numbers, names, key terms; {gray:text} side notes. A colour tag holds one short piece of text on one line and has no other braces inside (bold inside it is fine).
+   - colours: {green:text} confirmed, good, final total; {red:text} warning, conflict, danger; {orange:text} approximate, assumption, caution; {blue:text} numbers, names, key terms; {gray:text} side notes. Write a colour exactly as {green:text} — a colon between the colour name and the text, all on one line, with no other braces inside. Do NOT use {green}text{/green} or any closing tag. Bold inside it is fine.
    - lists: lines that start with "- " or "1. ". A heading: a line that starts with "## ". A table: rows like "| a | b |" with a second row "|---|---|".
    - separate blocks with a blank line (write it as \n\n in the JSON string). Use few colours and only where they help. Put the final result on its own line in bold with a colour. No code fences, no other markdown.
 9. Output exactly ONE JSON object. No code fences, no comments, no reasoning.
