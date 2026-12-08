@@ -362,10 +362,12 @@ class Api:
     def get_stats(self) -> dict[str, Any]:
         return self._storage.stats()
 
-    def _record_usage(self, prompt: int = 0, completion: int = 0, reasoning: int = 0) -> None:
-        """Every model call: count its tokens and its rouble cost at the prices in effect right now."""
+    def _record_usage(self, prompt: int = 0, completion: int = 0, reasoning: int = 0,
+                      cost: float = 0.0) -> None:
+        """Every model call: count its tokens and its rouble cost (the service's own price when given)."""
         self._usage.add(prompt, completion, reasoning,
-                        self._settings.get("price_in") or 0, self._settings.get("price_out") or 0)
+                        self._settings.get("price_in") or 0, self._settings.get("price_out") or 0,
+                        cost)
 
     @_safe
     def usage_stats(self) -> dict[str, Any]:

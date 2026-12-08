@@ -1102,7 +1102,10 @@
   const rubOf = (inn, out, unsplit, p) => (inn * p.inn + out * p.out + unsplit * (p.inn + p.out) / 2) / 1e6;
   function costOf(u) {
     const s = splitUsage(u), p = price();
-    if (!s || !s.total || (!p.inn && !p.out)) return null;
+    if (!s || !s.total) return null;
+    const cost = exactCost(u);
+    if (cost != null) return { rub: cost, approx: false };     // the service's own price beats a guess
+    if (!p.inn && !p.out) return null;
     return s.inn === null ? { rub: rubOf(0, 0, s.total, p), approx: true } : { rub: rubOf(s.inn, s.out, 0, p), approx: false };
   }
   /* Spend by day. It is kept on this computer apart from the sessions, so deleting a session loses nothing:
@@ -1111,12 +1114,12 @@
   const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const mergeDay = (a, b) => { a.inn += b.inn; a.out += b.out; a.unsplit += b.unsplit; a.total += b.total; a.rub = (a.rub || 0) + (b.rub || 0); };
   function ledger() { try { return JSON.parse(store.get(LEDGER, '{}')) || {}; } catch (e) { return {}; } }
-  function ledgerPut(L, sp, key) {
+  function ledgerPut(L, sp, key, cost) {
     const d = L[key] || (L[key] = { inn: 0, out: 0, unsplit: 0, total: 0, rub: 0 });
     const p = price();
     d.total += sp.total;
-    if (sp.inn === null) { d.unsplit += sp.total; d.rub = (d.rub || 0) + rubOf(0, 0, sp.total, p); }
-    else { d.inn += sp.inn; d.out += sp.out; d.rub = (d.rub || 0) + rubOf(sp.inn, sp.out, 0, p); }
+    if (sp.inn === null) { d.unsplit += sp.total; d.rub = (d.rub || 0) + (cost != null ? cost : rubOf(0, 0, sp.total, p)); }
+    else { d.inn += sp.inn; d.out += sp.out; d.rub = (d.rub || 0) + (cost != null ? cost : rubOf(sp.inn, sp.out, 0, p)); }
   }
   function ledgerSave(L) {
     const cut = dayKey(new Date(Date.now() - 400 * 864e5));       // very old days are folded into «earlier»
@@ -1140,7 +1143,7 @@
       const raw = m.ts != null ? m.ts : m.created != null ? m.created : m.created_at != null ? m.created_at : m.time != null ? m.time : m.timestamp;
       let when = null;
       if (raw != null) { const t = new Date(typeof raw === 'number' ? (raw < 1e12 ? raw * 1000 : raw) : raw); if (!isNaN(t)) when = t; }
-      ledgerPut(L, sp, when ? dayKey(when) : 'earlier');          // no date known: it goes to «earlier»
+      ledgerPut(L, sp, when ? dayKey(when) : 'earlier', exactCost(m.usage));   // no date known: it goes to «earlier»
     });
     if (n) { ledgerSave(L); idsSave(ids); }
     return n;
@@ -1191,17 +1194,24 @@
     return { day: sum(1), week: sum(7), month: sum(30), all, earlier, days };
   }
   const spendBy = {};                                   // sessionId -> tally of the answers of that session
-  const freshSpend = () => ({ ids: new Set(), total: 0, inn: 0, out: 0, unsplit: 0 });
+  const freshSpend = () => ({ ids: new Set(), total: 0, inn: 0, out: 0, unsplit: 0, rub: 0, anyExact: false });
+  /* The service may report the real price of a call (polza.ai: usage.cost_rub), and that beats any guess
+     from the token counts and the price list. Returns null when there is no such price. */
+  const exactCost = (u) => (u && typeof u.cost === 'number' && u.cost > 0 ? u.cost : null);
+  const tokensRub = (s, p) => (s.inn === null ? rubOf(0, 0, s.total, p) : rubOf(s.inn, s.out, 0, p));
   function noteUsage(sid, id, u, isLive) {
     const s = splitUsage(u);
     if (!s || !s.total) return;
+    const cost = exactCost(u);
     const t = spendBy[sid] || (spendBy[sid] = freshSpend());
     if (id != null) { if (t.ids.has(id)) return; t.ids.add(id); }
     t.total += s.total;
     if (s.inn === null) t.unsplit += s.total; else { t.inn += s.inn; t.out += s.out; }
+    t.rub += cost != null ? cost : tokensRub(s, price());
+    if (cost != null) t.anyExact = true;
     if (isLive && id != null) {
       const key = sid + ':' + id, ids = idsGet();
-      if (!ids.has(key)) { ids.add(key); idsSave(ids); const L = ledger(); ledgerPut(L, s, dayKey()); ledgerSave(L); }
+      if (!ids.has(key)) { ids.add(key); idsSave(ids); const L = ledger(); ledgerPut(L, s, dayKey(), cost); ledgerSave(L); }
     }
     renderSpend();
   }
@@ -1226,9 +1236,10 @@
       if (!ml) return;
       ml.parentNode.insertBefore(chip, ml);
     }
-    const t = spendBy[S.activeId], p = price(), hasPrice = !!(p.inn || p.out);
+    const t = spendBy[S.activeId], p = price();
+    const hasPrice = !!(p.inn || p.out) || !!(t && t.anyExact);
     const tok = t ? t.total : 0;
-    const rub = t ? rubOf(t.inn, t.out, t.unsplit, p) : 0;
+    const rub = t ? (t.anyExact ? t.rub : rubOf(t.inn, t.out, t.unsplit, p)) : 0;
     chip.classList.toggle('empty', !tok);
     chip.title = t ? `В этой сессии: вход ${fmtNum(t.inn)}, выход ${fmtNum(t.out)}` + (t.unsplit ? `, без разбивки ${fmtNum(t.unsplit)}` : '') +
       (hasPrice ? '' : '. Цены можно задать в настройках.') : '';
@@ -1238,7 +1249,7 @@
     cancelAnimationFrame(spendRaf);
     const paint = (a, b) => {
       tokEl.textContent = `${fmtNum(Math.round(a))} ток.`;
-      rubEl.textContent = hasPrice ? ' · ' + fmtRub(b, !!(t && t.unsplit)) : '';
+      rubEl.textContent = hasPrice ? ' · ' + fmtRub(b, !!(t && t.unsplit && !t.anyExact)) : '';
     };
     if (reduced) return paint(tok, rub);
     (function step(now) {

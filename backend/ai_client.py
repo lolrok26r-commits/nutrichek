@@ -70,35 +70,47 @@ class Usage:
         self.prompt = 0
         self.completion = 0
         self.reasoning = 0
+        self.cost = 0.0        # roubles, when the service reports the real price of the call
         self._lock = threading.Lock()
 
-    def add(self, prompt: int = 0, completion: int = 0, reasoning: int = 0) -> None:
+    def add(self, prompt: int = 0, completion: int = 0, reasoning: int = 0, cost: float = 0.0) -> None:
         with self._lock:
             self.prompt += int(prompt or 0)
             self.completion += int(completion or 0)
             self.reasoning += int(reasoning or 0)
+            self.cost += float(cost or 0.0)
 
-    def as_dict(self) -> dict[str, int]:
+    def as_dict(self) -> dict[str, int | float]:
         with self._lock:
             return {
                 "prompt": self.prompt,
                 "completion": self.completion,
                 "reasoning": self.reasoning,
                 "total": self.prompt + self.completion,
+                "cost": round(self.cost, 8),          # the service's own price, when it gave one
             }
 
 
-def _read_usage(response: Any) -> tuple[int, int, int]:
+def _read_usage(response: Any) -> tuple[int, int, int, float]:
+    """(prompt, completion, reasoning, cost). The cost is only what the service itself reported."""
     u = getattr(response, "usage", None)
     if u is None:
-        return 0, 0, 0
+        return 0, 0, 0, 0.0
     details = getattr(u, "completion_tokens_details", None)
     reasoning = getattr(details, "reasoning_tokens", 0) if details is not None else 0
 
     def num(v: Any) -> int:
         return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
-    return num(getattr(u, "prompt_tokens", 0)), num(getattr(u, "completion_tokens", 0)), num(reasoning)
+    def money(v: Any) -> float:                       # polza.ai reports the real rouble price of a call
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            return 0.0
+        return f if f > 0 else 0.0
+
+    return (num(getattr(u, "prompt_tokens", 0)), num(getattr(u, "completion_tokens", 0)),
+            num(reasoning), money(getattr(u, "cost_rub", 0.0)))
 
 
 class AiClient:
@@ -106,7 +118,7 @@ class AiClient:
         self.settings = settings
         self._cache: tuple[tuple[str, str], Any] | None = None
         self._no_effort = False  # set when the service rejects the reasoning_effort parameter
-        self.on_usage: Any = None  # optional callback(prompt, completion, reasoning) for the global ledger
+        self.on_usage: Any = None  # optional callback(prompt, completion, reasoning, cost) for the global ledger
 
     def _client(self, api_key: str | None = None, base_url: str | None = None):
         key = api_key if api_key is not None else self.settings.api_key

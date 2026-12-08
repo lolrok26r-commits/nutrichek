@@ -41,12 +41,19 @@ class UsageLedger:
             pass
 
     def add(self, prompt: int = 0, completion: int = 0, reasoning: int = 0,
-            price_in: float = 0.0, price_out: float = 0.0) -> None:
-        """One model call: add its tokens and its rouble cost (at the current prices) to today's bucket."""
+            price_in: float = 0.0, price_out: float = 0.0, cost: float | None = None) -> None:
+        """One model call: add its tokens and its rouble cost to today's bucket.
+
+        When the service reports the real price of the call (`cost`), that price is used as is; otherwise
+        it is computed from the token counts and the prices in effect right now.
+        """
         total = int(prompt or 0) + int(completion or 0)
         if total <= 0:
             return
-        rub = (int(prompt or 0) * float(price_in or 0) + int(completion or 0) * float(price_out or 0)) / 1_000_000
+        if cost and float(cost) > 0:
+            rub = float(cost)
+        else:
+            rub = (int(prompt or 0) * float(price_in or 0) + int(completion or 0) * float(price_out or 0)) / 1_000_000
         with self._lock:
             key = _day()
             d = self._data.get(key) or {"inn": 0, "out": 0, "unsplit": 0, "total": 0, "rub": 0.0}

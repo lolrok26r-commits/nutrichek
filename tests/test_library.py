@@ -50,11 +50,13 @@ class FakeCompletions:
         return self.handler(kwargs)
 
 
-def fake_response(text, finish="stop", prompt=100, completion=40, reasoning=25):
+def fake_response(text, finish="stop", prompt=100, completion=40, reasoning=25, cost=None):
     usage = types.SimpleNamespace(
         prompt_tokens=prompt, completion_tokens=completion,
         completion_tokens_details=types.SimpleNamespace(reasoning_tokens=reasoning),
     )
+    if cost is not None:
+        usage.cost_rub = cost                       # polza.ai reports the real rouble price of the call
     choice = types.SimpleNamespace(message=types.SimpleNamespace(content=text), finish_reason=finish)
     return types.SimpleNamespace(choices=[choice], usage=usage)
 
@@ -80,7 +82,24 @@ class AiClientTests(unittest.TestCase):
         ai.chat([{"role": "user", "content": "x"}], reasoning=True, usage=usage)
         self.assertEqual(comp.calls[0]["extra_body"], {"reasoning_effort": "low"})
         self.assertEqual(comp.calls[1]["extra_body"], {"reasoning_effort": "high"})
-        self.assertEqual(usage.as_dict(), {"prompt": 200, "completion": 80, "reasoning": 50, "total": 280})
+        self.assertEqual(usage.as_dict(), {"prompt": 200, "completion": 80, "reasoning": 50, "total": 280, "cost": 0.0})
+
+    def test_reported_price_beats_the_token_math(self):
+        ai, _comp = make_ai(lambda kw: fake_response("{}", cost=0.00346844))
+        seen = []
+        ai.on_usage = lambda *args: seen.append(args)
+        usage = Usage()
+        ai.chat([{"role": "user", "content": "x"}], usage=usage)
+        self.assertAlmostEqual(usage.as_dict()["cost"], 0.00346844, places=6)
+        self.assertAlmostEqual(seen[0][3], 0.00346844, places=6)     # (prompt, completion, reasoning, cost)
+
+    def test_ledger_prefers_the_reported_price(self):
+        from backend.usage import UsageLedger, _day
+        led = UsageLedger(os.path.join(tempfile.mkdtemp(), "usage.json"))
+        led.add(1000, 500, price_in=100.0, price_out=100.0, cost=0.7)
+        self.assertAlmostEqual(led.data()[_day()]["rub"], 0.7, places=6)
+        led.add(1000, 500, price_in=100.0, price_out=100.0)          # no exact price: the token math is used
+        self.assertAlmostEqual(led.data()[_day()]["rub"], 0.7 + 0.15, places=6)
 
     def test_polza_uses_native_reasoning_object(self):
         ai, comp = make_ai(lambda kw: fake_response("{}"))
@@ -352,7 +371,7 @@ class LibraryTests(unittest.TestCase):
         res = self.api.ask(self.s1, "Витамин D и кальций?", {"reasoning": True})["data"]
         self.assertEqual(res["document"], "a.txt")
         self.assertTrue(res["reasoning"])
-        self.assertEqual(res["usage"], {"prompt": 120, "completion": 30, "reasoning": 10, "total": 150})
+        self.assertEqual(res["usage"], {"prompt": 120, "completion": 30, "reasoning": 10, "total": 150, "cost": 0.0})
         stored = self.api.get_messages(self.s1)["data"][1]
         self.assertEqual(stored["usage"]["total"], 150)
 
