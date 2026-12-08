@@ -1054,7 +1054,7 @@ class Api:
         if sys.platform == "win32" and (info.get("install_url") or info.get("asset_url")) and getattr(sys, "frozen", False):
             url = info.get("install_url") or info["asset_url"]
             path = updater.download(url, lambda v: self._emit("update_progress", value=round(v, 3)),
-                                    alternatives=(info.get("asset_url"),))
+                                    alternatives=(info.get("asset_url"),), sha256=info.get("install_sha256", ""))
             self._log.info("Replacing the app with %s", path)
             notes = info["notes"] or updater.LOCAL_NOTES.get(info["latest"], "")
             self._settings.update({"whats_new": {"version": info["latest"], "notes": notes}})
@@ -1069,7 +1069,7 @@ class Api:
             # macOS: download the .dmg, then a helper swaps the whole .app bundle after we quit
             url = info.get("install_url") or info["dmg_url"]
             path = updater.download(url, lambda v: self._emit("update_progress", value=round(v, 3)),
-                                    alternatives=(info.get("dmg_url"),))
+                                    alternatives=(info.get("dmg_url"),), sha256=info.get("install_sha256", ""))
             bundle = os.path.abspath(os.path.join(os.path.dirname(sys.executable), "..", ".."))
             if not bundle.endswith(".app"):
                 raise err("update_failed")

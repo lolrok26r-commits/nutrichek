@@ -2148,10 +2148,13 @@
   }
   function hideBanner() { $('#doc-banner').classList.remove('show'); }
 
-  function setLibrary(d) {
+  function setLibraryData(d) {
     if (!d) return;
     if (d.folders) S.folders = d.folders;
     if (d.documents) S.documents = d.documents;
+  }
+  function setLibrary(d) {
+    setLibraryData(d);
     renderKb();
   }
   async function loadLibrary() {
@@ -2211,6 +2214,10 @@
     return box;
   }
 
+  function refreshEmptyText() {
+    const empty = $('#thread .empty-state');
+    if (empty) { const t = emptyText(), p = $('p', empty); if (p.textContent !== t) p.textContent = t; }   // refresh the wording in place; the same text is left alone, so a running reveal is not cut
+  }
   function renderKb() {
     kbEl.dataset.state = S.folders.length ? 'list' : 'empty';
     const keep = scanEye.node;
@@ -2218,8 +2225,7 @@
     S.folders.forEach((f) => kbList.append(folderEl(f)));
     kbList.append(keep);
     paintMarks();
-    const empty = $('#thread .empty-state');
-    if (empty) { const t = emptyText(), p = $('p', empty); if (p.textContent !== t) p.textContent = t; }   // refresh the wording in place; the same text is left alone, so a running reveal is not cut
+    refreshEmptyText();
   }
 
   /* marks ✓ ~ ✗ next to the files that the last answer looked at */
@@ -2587,18 +2593,43 @@
     });
     input.addEventListener('blur', () => finish(true));
   }
+  const eyeWant = new Map();                          // fid -> the visibility the user last asked for
+  const eyeBusy = new Set();                          // folders with a request in flight
+  function applyEye(fid, visible) {                   // in-place: no list rebuild, so nothing re-animates
+    eyeWant.set(fid, visible);
+    const box = kbList.querySelector(`.kb-folder[data-fid="${fid}"]`);
+    const eyeBtn = box && $('.kb-eye', box);
+    if (eyeBtn) {
+      eyeBtn.setAttribute('aria-pressed', String(visible));
+      eyeBtn.setAttribute('aria-label', visible ? 'Модель видит эту папку' : 'Модель не видит эту папку');
+      eyeBtn.title = visible ? 'Открыт: модель видит эту папку. Нажмите, чтобы скрыть.'
+                             : 'Закрыт: модель не видит эту папку. Нажмите, чтобы открыть.';
+    }
+    if (box) box.classList.toggle('closed', !visible);
+    const f = findFolder(fid);
+    if (f) f.visible = visible;
+  }
   async function toggleEye(fid) {
     const f = findFolder(fid);
     if (!f) return;
-    const eyeBtn = kbList.querySelector(`.kb-folder[data-fid="${fid}"] .kb-eye`);
-    if (eyeBtn) {                                 // the lid moves first, the list is redrawn after it
-      eyeBtn.setAttribute('aria-pressed', String(!f.visible));
-      eyeBtn.closest('.kb-folder').classList.toggle('closed', f.visible);
+    applyEye(fid, !f.visible);                        // the lid moves at once, the list is left as it is
+    if (eyeBusy.has(fid)) return;                     // a request is already running and will send the latest wish
+    eyeBusy.add(fid);
+    try {
+      while (true) {
+        const want = eyeWant.get(fid);
+        const r = await call('set_folder_visible', S.activeId, fid, want);
+        if (!r.ok) { applyEye(fid, !want); showBanner(r.error); break; }
+        setLibraryData(r.data);
+        applyEye(fid, want);                          // keep the folder in the state the user asked for
+        if (eyeWant.get(fid) === want) break;         // nothing was asked for while we were waiting
+      }
+    } finally {
+      eyeBusy.delete(fid);
     }
-    const [r] = await Promise.all([call('set_folder_visible', S.activeId, fid, !f.visible), reduced ? null : sleep(460)]);
-    if (!r.ok) { renderKb(); return showBanner(r.error); }
     S.marks = {}; S.cited = null;
-    setLibrary(r.data);
+    paintMarks();
+    refreshEmptyText();                               // only the wording that depends on visibility changes
     hideBanner();
   }
   async function deleteFolder(fid) {

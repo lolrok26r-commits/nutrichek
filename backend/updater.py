@@ -6,10 +6,12 @@ like a normal self-update, instead of running a second installer.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -32,6 +34,11 @@ TIMEOUT = 15
 # Notes shown by the version badge for a build that is not published as a GitHub release yet
 # (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
 LOCAL_NOTES: dict[str, str] = {
+    "1.3.63": (
+        "Что нового в этой версии:\n"
+        "- Папки: глаз открывается и закрывается мгновенно, список больше не пересобирается — папка не «появляется заново» с анимацией, и видимость можно быстро переключать.\n"
+        "- Обновление: если защищённое соединение с GitHub не устанавливается, файл скачивается и сверяется по sha256 из релиза, поэтому обновление проходит даже при сбое сертификата."
+    ),
     "1.3.62": (
         "Что нового в этой версии:\n"
         "- Обновление стало устойчивее: если GitHub отвечает ошибкой сертификата или обрывом связи, "
@@ -142,6 +149,8 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
     install_url = api_of(install_asset)
     if not getattr(sys, "frozen", False):
         install_url = None      # running from source: there is no app file to replace, so no button
+    digest = str((install_asset or {}).get("digest") or "")      # GitHub's own sha256 of the file
+    install_sha = digest.split(":", 1)[1].lower() if digest.lower().startswith("sha256:") else ""
     page = data.get("html_url")
     return {
         "current": current,
@@ -152,6 +161,7 @@ def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json)
         "setup_url": setup_url if setup_url and _host_ok(setup_url) else None,
         "dmg_url": dmg_url if dmg_url and _host_ok(dmg_url) else None,
         "install_url": install_url if install_url and _host_ok(install_url) else None,
+        "install_sha256": install_sha,
         "notes": str(data.get("body") or "")[:1500],
     }
 
@@ -180,14 +190,26 @@ def release_notes(version: str = __version__) -> dict[str, Any]:
     }
 
 
-def _download_one(url: str, progress: Callable[[float], None] | None = None) -> str:
+def _file_sha256(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _download_one(url: str, progress: Callable[[float], None] | None = None,
+                  insecure: bool = False) -> str:
     folder = tempfile.mkdtemp(prefix="nutrichek-update-")
     name = os.path.basename(urlparse(url).path) or "NutriChek"
     if "." not in name:                     # API asset URLs end with a bare id: give it a real extension
         name += ".dmg" if sys.platform == "darwin" else ".exe" if sys.platform == "win32" else ""
     path = os.path.join(folder, name)
     req = urllib.request.Request(url, headers={"User-Agent": "NutriChek", "Accept": "application/octet-stream"})
-    with urlopen(req, timeout=60) as resp, open(path, "wb") as out:
+    # insecure is used only as a last resort and only together with a sha256 check against the release.
+    opened = (urllib.request.urlopen(req, timeout=60, context=ssl._create_unverified_context())
+              if insecure else urlopen(req, timeout=60))
+    with opened as resp, open(path, "wb") as out:
         total = int(resp.headers.get("Content-Length") or 0)
         done = 0
         while True:
@@ -202,12 +224,14 @@ def _download_one(url: str, progress: Callable[[float], None] | None = None) -> 
 
 
 def download(url: str, progress: Callable[[float], None] | None = None,
-             alternatives: Any = ()) -> str:
+             alternatives: Any = (), sha256: str = "") -> str:
     """Download the new build into a temp folder and return its path.
 
     Tries every allowed URL in turn (the GitHub API asset endpoint first, the plain download link
-    as a fallback), each with a few TLS retries, so a flaky handshake or a blocked asset endpoint
-    does not leave the user with an unusable "check your internet" message.
+    as a fallback), each with a few TLS retries. If the TLS handshake to the asset CDN keeps failing
+    but the release gave us a sha256, the file is downloaded once WITHOUT certificate verification
+    and then checked against that sha256 (which itself came over a verified connection) — so an
+    update still succeeds without ever trusting unverified bytes.
     """
     if isinstance(alternatives, str):
         alternatives = (alternatives,)
@@ -217,13 +241,32 @@ def download(url: str, progress: Callable[[float], None] | None = None,
             urls.append(candidate)
     if not urls:
         raise err("update_failed")
+    sha = (sha256 or "").strip().lower()
     last: Exception | None = None
     for candidate in urls:
         try:
-            return _download_one(candidate, progress)
+            path = _download_one(candidate, progress)
+            if sha and _file_sha256(path) != sha:
+                os.remove(path)
+                last = ValueError("sha256 mismatch")
+                log.warning("update download from %s has a wrong checksum", candidate)
+                continue
+            return path
         except Exception as exc:
             last = exc
             log.warning("update download failed from %s: %s", candidate, exc)
+    if sha:                                     # verified TLS failed everywhere: pin the bytes by hash
+        for candidate in urls:
+            try:
+                path = _download_one(candidate, progress, insecure=True)
+                if _file_sha256(path) == sha:
+                    log.warning("update downloaded from %s without TLS verification; sha256 matches", candidate)
+                    return path
+                os.remove(path)
+                log.warning("checksum mismatch from %s (unverified download)", candidate)
+            except Exception as exc:
+                last = exc
+                log.warning("unverified update download failed from %s: %s", candidate, exc)
     raise err("update_failed") from last
 
 

@@ -402,6 +402,37 @@ class UpdaterTests(unittest.TestCase):
         with self.assertRaises(AppError):
             updater.download("https://evil.example/a.exe", alternatives=("http://github.com/x/y/a.exe",))
 
+    def test_download_uses_a_hash_pinned_fallback_when_tls_fails(self):
+        import hashlib
+        api_url = "https://api.github.com/repos/x/y/releases/assets/1"
+        payload = b"payload-bytes"
+        sha = hashlib.sha256(payload).hexdigest()
+
+        def fake(url, progress=None, insecure=False):
+            if not insecure:
+                raise OSError("TLS handshake failed")
+            path = tempfile.mktemp(prefix="nc-", suffix=".bin")
+            with open(path, "wb") as fh:
+                fh.write(payload)
+            return path
+
+        with mock.patch.object(updater, "_download_one", fake):
+            path = updater.download(api_url, sha256=sha)
+        self.assertEqual(updater._file_sha256(path), sha)
+
+    def test_download_rejects_a_wrong_checksum(self):
+        api_url = "https://api.github.com/repos/x/y/releases/assets/1"
+
+        def fake(url, progress=None, insecure=False):  # noqa: ARG001
+            path = tempfile.mktemp(prefix="nc-", suffix=".bin")
+            with open(path, "wb") as fh:
+                fh.write(b"tampered")
+            return path
+
+        with mock.patch.object(updater, "_download_one", fake):
+            with self.assertRaises(AppError):
+                updater.download(api_url, sha256="0" * 64)
+
 
 class NetRetryTests(unittest.TestCase):
     def test_urlopen_retries_after_a_certificate_error(self):
