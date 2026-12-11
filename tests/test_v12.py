@@ -132,6 +132,7 @@ class FolderApiTests(unittest.TestCase):
         self.wait(self.api.import_status, first["job_id"])
 
     def test_descriptions_are_written_edited_and_never_overwritten(self):
+        self.api._settings._data["name_files"] = False      # this test is about descriptions only
         fid = self.api.create_folder("Лекции")["data"]["folder"]["id"]
         for name, text in (("a.txt", TEXT_C), ("b.txt", TEXT_FE)):
             self.api.load_document_bytes(name, b64(text), fid)

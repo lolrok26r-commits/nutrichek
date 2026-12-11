@@ -28,7 +28,7 @@ from .engine import retrieval_query, answer_chat, answer_open, answer_question
 from .errors import AppError, err
 from .log import setup_logging
 from .paths import app_data_dir
-from .settings import Settings
+from .settings import SLOT_IDS, Settings
 from .storage import DEFAULT_TITLE, Storage
 from .usage import UsageLedger
 
@@ -152,7 +152,7 @@ class Api:
         docs = self._storage.visible_documents(session_id)
         if not docs:
             raise err("no_open_folder" if self._storage.list_documents() else "no_document")
-        key = tuple((d["id"], d["loaded_at"]) for d in docs)
+        key = tuple((d["id"], d["loaded_at"], d["name"], d["ai_name"]) for d in docs)
         with self._index_lock:
             cached = self._indexes.get(key)
             if cached:
@@ -162,7 +162,7 @@ class Api:
                 loaded = self._storage.load_chunks(d["id"])
                 if loaded:
                     lists.append(loaded[0])
-                    used.append({"id": d["id"], "name": d["name"]})
+                    used.append({"id": d["id"], "name": d["name"], "ai_name": d["ai_name"]})
             if not used:
                 raise err("no_document")
             index = LibraryIndex(used, lists)
@@ -202,6 +202,33 @@ class Api:
     def _chat(self, options: dict[str, Any] | None, usage: Usage) -> Callable[..., str]:
         reasoning = bool((options or {}).get("reasoning"))
         return self._ai.bound(reasoning=reasoning, usage=usage, gate=self._gate)
+
+    def _service_chat(self, usage: Usage) -> Callable[..., str]:
+        """The model call for small service jobs (names, descriptions): the service key when it is on, else the main one."""
+        profile = self._settings.service_profile()
+        return self._ai.bound(reasoning=False, usage=usage, gate=self._gate,
+                              profile=profile if profile["source"] == "service" else None)
+
+    def _creds(self, values: dict[str, Any] | None) -> tuple[str, str, str]:
+        """(key, address, model) typed on the settings page. With `slot` the saved key of that slot and
+        the main address/model fill what was left empty; a slot never borrows the main key."""
+        values = values or {}
+        key = str(values.get("api_key") or "").strip()
+        base = str(values.get("base_url") or "").strip().rstrip("/")
+        model = str(values.get("model_id") or "").strip()
+        slot_id = str(values.get("slot") or "")
+        if slot_id:
+            if slot_id not in SLOT_IDS:
+                raise err("bad_settings")
+            slot = self._settings.slot(slot_id)
+            key = key or slot["api_key"]
+            base = base or slot["base_url"] or str(self._settings.get("base_url") or "")
+            model = model or slot["model_id"] or str(self._settings.get("model_id") or "")
+            if not key:
+                raise err("no_key")
+        if base and not base.lower().startswith(("http://", "https://")):
+            raise err("bad_settings")
+        return key, base, model
 
     def _new_session(self, inherit_from: str | None = None) -> dict[str, Any]:
         session = self._storage.create_session()
@@ -251,35 +278,31 @@ class Api:
 
     @_safe
     def test_connection(self, values: dict[str, Any] | None = None) -> str:
-        values = values or {}
-        base_url = str(values.get("base_url") or "").strip().rstrip("/") or None
-        if base_url and not base_url.lower().startswith(("http://", "https://")):
-            raise err("bad_settings")
-        return self._ai.test_connection(
-            str(values.get("api_key") or "").strip() or None,
-            base_url,
-            str(values.get("model_id") or "").strip() or None,
-        )
+        key, base, model = self._creds(values)
+        return self._ai.test_connection(key or None, base or None, model or None)
 
     @_safe
     def model_prices(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
         """Auto-fill the price fields: ask the service for this model's per-million prices."""
-        values = values or {}
-        base_url = str(values.get("base_url") or "").strip().rstrip("/") or None
-        if base_url and not base_url.lower().startswith(("http://", "https://")):
-            raise err("bad_settings")
-        return self._ai.model_prices(
-            str(values.get("api_key") or "").strip() or None,
-            base_url,
-            str(values.get("model_id") or "").strip() or None,
-        )
+        key, base, model = self._creds(values)
+        return self._ai.model_prices(key if values and values.get("slot") else (key or None), base or None, model or None)
 
     @_safe
     def detect_provider(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
         """Find the service address from the API key (prefix, then probing the known services)."""
         values = values or {}
-        key = str(values.get("api_key") or "").strip() or self._settings.api_key
+        if values.get("slot"):
+            key = self._creds(values)[0]                  # a slot is checked with its own key only
+        else:
+            key = str(values.get("api_key") or "").strip() or self._settings.api_key
         return self._ai.detect_base_url(key)
+
+    @_safe
+    def extra_key_reveal(self, slot: str) -> str:
+        """The saved key of an extra slot, for the «eye» on the settings page (the main key is never sent)."""
+        if slot not in SLOT_IDS:
+            raise err("bad_settings")
+        return self._settings.slot(slot)["api_key"]
 
     @_safe
     def balance(self) -> dict[str, Any] | None:
@@ -303,8 +326,9 @@ class Api:
         if not session:
             raise err("session_gone")
         usage = Usage()
-        chat = self._chat({}, usage)
-        raw = chat([{"role": "user", "content": prompts.title_request(question)}], max_tokens=24)
+        chat = self._service_chat(usage)
+        instruction = str(self._settings.get("prompt_session_title") or "")
+        raw = chat([{"role": "user", "content": prompts.title_request(question, instruction)}], max_tokens=40)
         title = self._clean_title(raw or "")
         if not title:
             return None
@@ -368,10 +392,13 @@ class Api:
         return self._storage.stats()
 
     def _record_usage(self, prompt: int = 0, completion: int = 0, reasoning: int = 0,
-                      cost: float = 0.0) -> None:
-        """Every model call: count its tokens and its rouble cost (the service's own price when given)."""
+                      cost: float = 0.0, price_in: float | None = None,
+                      price_out: float | None = None) -> None:
+        """Every model call: count its tokens and its rouble cost (the service's own price when given).
+        Calls made with an extra key use that key's own prices instead of the main ones."""
         self._usage.add(prompt, completion, reasoning,
-                        self._settings.get("price_in") or 0, self._settings.get("price_out") or 0,
+                        (self._settings.get("price_in") if price_in is None else price_in) or 0,
+                        (self._settings.get("price_out") if price_out is None else price_out) or 0,
                         cost)
 
     @_safe
@@ -634,8 +661,9 @@ class Api:
         folder = next((f for f in self._storage.list_library(None) if f["id"] == int(folder_id)), None)
         if not folder:
             raise err("no_folder")
-        todo = [d["id"] for d in folder["documents"] if d["described"] == 0]
-        if not self._settings.api_key:
+        naming = bool(self._settings.get("name_files"))
+        todo = [d["id"] for d in folder["documents"] if d["described"] == 0 or (naming and d["names_src"] == 0)]
+        if not self._settings.service_profile()["api_key"]:
             raise err("no_key")
         with self._jobs_lock:
             if any(isinstance(j, _DescribeJob) and j.state == "running" for j in self._describes.values()):
@@ -649,7 +677,9 @@ class Api:
 
     def _run_describe(self, job: "_DescribeJob", options: dict[str, Any] | None) -> None:
         usage = Usage()
-        chat = self._chat(options, usage)
+        chat = self._service_chat(usage)
+        naming = bool(self._settings.get("name_files"))
+        instruction = str(self._settings.get("prompt_file_name") or "")
 
         def one(doc_id: int) -> None:
             if job.cancel.is_set():
@@ -657,11 +687,19 @@ class Api:
             try:
                 loaded = self._storage.load_chunks(doc_id)
                 info = self._storage.document_info(doc_id)
-                if not loaded or not info or info["described"] == 2:
+                if not loaded or not info:
                     return
-                description, keywords = describe.describe_document(info["name"], loaded[0], chat)
-                self._storage.set_document_meta(doc_id, description, keywords, 1)
-                job.added += 1
+                changed = False
+                if info["described"] == 0:                      # a hand-written description (2) is never overwritten
+                    description, keywords = describe.describe_document(info["orig_name"], loaded[0], chat)
+                    self._storage.set_document_meta(doc_id, description, keywords, 1)
+                    changed = True
+                if naming and info["names_src"] == 0:           # Russian name for the person, English one for the model
+                    ru, en = describe.name_document(info["orig_name"], loaded[0], chat, instruction)
+                    self._storage.set_document_names(doc_id, ru, en, 1)
+                    changed = True
+                if changed:
+                    job.added += 1
             except AppError as exc:
                 job.failed.append(exc.message)
                 if exc.code in ("invalid_key", "no_key", "rate_limit", "network"):
@@ -822,9 +860,10 @@ class Api:
         usage = Usage()
         result = answer_chat(question, self._settings, self._chat(options, usage), history, ask_title=first)
         text, new_title = self._extract_title(result["text"])
+        new_title = result.get("title") or new_title
         answer = {
             "kind": "chat",
-            "status": "answer",
+            "status": result.get("status", "answer"),
             "text": text,
             "reasoning": bool((options or {}).get("reasoning")),
             "usage": usage.as_dict(),

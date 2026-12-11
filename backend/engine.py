@@ -169,8 +169,8 @@ def _run(messages: list[dict[str, str]], index: DocumentIndex, forced: bool, exp
 
 
 # ------------------------------------------------------------ open question
-OPEN_MAX_TOKENS = 4000
-MAX_OPEN_TEXT = 2500
+OPEN_MAX_TOKENS = 8192
+MAX_OPEN_TEXT = 30000
 
 
 def validate_open(obj: dict[str, Any], index: DocumentIndex) -> tuple[dict[str, Any] | None, str]:
@@ -265,4 +265,15 @@ def answer_chat(question: str, settings: Settings, chat: ChatFn,
     text = (raw or "").strip()
     if not text:
         raise err("bad_json")
-    return {"status": "answer", "text": text[:4000]}
+    status, title = "answer", None
+    try:
+        obj = extract_json(text)
+    except ValueError:
+        obj = None
+    if isinstance(obj, dict) and _clean_str(obj.get("text")):
+        text = _clean_str(obj.get("text")) or ""
+        title = _clean_str(obj.get("title"))
+        status = str(obj.get("status") or "answer").strip().lower()
+        if status not in ("answer", "not_found"):
+            status = "answer"
+    return {"status": status, "text": text[:MAX_OPEN_TEXT], "title": title}

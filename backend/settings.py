@@ -6,6 +6,7 @@ import os
 import threading
 from typing import Any
 
+from . import prompts
 from .errors import err
 from .paths import app_data_dir
 from .vault import Vault, default_vault
@@ -29,7 +30,27 @@ DEFAULTS: dict[str, Any] = {
     "price_in": 0.0,             # rubles per 1M input tokens (used to record the cost of each call)
     "price_out": 0.0,            # rubles per 1M output tokens
     "whats_new": None,           # {version, notes} saved when an update is installed, shown once after restart
+    # Extra keys. One slot today, «service»: its own key, address, model and prices for the small
+    # service jobs (naming sessions and files, describing files). Empty address/model mean «same as the main key».
+    "extra_keys": [],
+    "prompt_session_title": "",  # custom instruction for naming a session ("" = the built-in one)
+    "prompt_file_name": "",      # custom instruction for naming a file ("" = the built-in one)
+    "name_files": True,          # give files a Russian name (for the person) and an English one (for the model)
 }
+
+SLOT_IDS = ("service",)          # the extra key slots the app knows
+
+
+def _blank_slot(slot_id: str) -> dict[str, Any]:
+    return {"id": slot_id, "enabled": False, "api_key": "", "base_url": "", "model_id": "",
+            "price_in": 0.0, "price_out": 0.0}
+
+
+def _num(value: Any) -> float:
+    try:
+        return max(0.0, float(str(value).replace(",", ".")))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 SCALE_MIN, SCALE_MAX = 0.85, 1.5
@@ -61,6 +82,7 @@ class Settings:
                     self._data["api_key"] = self._vault.unprotect(str(token)) or ""
                 elif self._data.get("api_key") and self._vault:
                     migrate = True      # an older plain-text key: encrypt it right away
+                self._data["extra_keys"] = self._slots_from_disk(stored.get("extra_keys"))
         except (OSError, ValueError):
             pass
         if migrate:
@@ -69,8 +91,45 @@ class Settings:
             except OSError:
                 pass
 
+    def _slots_from_disk(self, raw: Any) -> list[dict[str, Any]]:
+        slots: list[dict[str, Any]] = []
+        for item in raw if isinstance(raw, list) else []:
+            if not isinstance(item, dict) or item.get("id") not in SLOT_IDS:
+                continue
+            slot = _blank_slot(item["id"])
+            slot.update({
+                "enabled": bool(item.get("enabled")),
+                "base_url": str(item.get("base_url") or "").strip().rstrip("/"),
+                "model_id": str(item.get("model_id") or "").strip(),
+                "price_in": _num(item.get("price_in")),
+                "price_out": _num(item.get("price_out")),
+            })
+            token = item.get("key_enc")
+            if token and self._vault:
+                slot["api_key"] = self._vault.unprotect(str(token)) or ""      # not decryptable here: no key
+            else:
+                slot["api_key"] = str(item.get("api_key") or "")
+            slots.append(slot)
+        return slots
+
+    def _slots_to_disk(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for slot in self._data.get("extra_keys") or []:
+            item = {k: v for k, v in slot.items() if k != "api_key"}
+            key = str(slot.get("api_key") or "")
+            if key and self._vault:
+                try:
+                    item["key_enc"] = self._vault.protect(key)
+                except Exception:
+                    item["api_key"] = key
+            elif key:
+                item["api_key"] = key
+            out.append(item)
+        return out
+
     def _save(self) -> None:
-        out = {k: v for k, v in self._data.items() if k != "api_key"}
+        out = {k: v for k, v in self._data.items() if k not in ("api_key", "extra_keys")}
+        out["extra_keys"] = self._slots_to_disk()
         key = str(self._data.get("api_key") or "")
         if key and self._vault:
             try:
@@ -132,7 +191,65 @@ class Settings:
                     except (TypeError, ValueError):
                         pv = 0.0
                     self._data[pk] = max(0.0, pv)
+            if isinstance(values.get("extra_keys"), list):
+                self._update_slots(values["extra_keys"])
+            for tk in ("prompt_session_title", "prompt_file_name"):
+                if tk in values:
+                    self._data[tk] = str(values[tk] or "").strip()[:2000]
+            if "name_files" in values:
+                self._data["name_files"] = bool(values["name_files"])
             self._save()
+
+    def _update_slots(self, items: list[Any]) -> None:
+        """Apply the slot cards from the settings page. A key is replaced only when a new one is sent."""
+        by_id = {s["id"]: s for s in self._data.get("extra_keys") or []}
+        for item in items:
+            if not isinstance(item, dict) or item.get("id") not in SLOT_IDS:
+                continue
+            slot = by_id.get(item["id"]) or _blank_slot(item["id"])
+            if "base_url" in item:
+                url = str(item["base_url"] or "").strip().rstrip("/")
+                if url and not url.lower().startswith(("http://", "https://")):
+                    raise err("bad_settings")
+                slot["base_url"] = url
+            if "model_id" in item:
+                slot["model_id"] = str(item["model_id"] or "").strip()
+            for pk in ("price_in", "price_out"):
+                if pk in item:
+                    slot[pk] = _num(item[pk])
+            if "enabled" in item:
+                slot["enabled"] = bool(item["enabled"])
+            key = item.get("api_key")
+            if isinstance(key, str) and key.strip():
+                slot["api_key"] = key.strip()
+            elif item.get("clear_key"):
+                slot["api_key"] = ""
+                slot["enabled"] = False
+            by_id[slot["id"]] = slot
+        self._data["extra_keys"] = [by_id[i] for i in SLOT_IDS if i in by_id]
+
+    # ---- extra key slots ---------------------------------------------
+    def slot(self, slot_id: str) -> dict[str, Any]:
+        """A copy of the slot (a blank one if it was never saved). It holds the key: keep it on the Python side."""
+        with self._lock:
+            for s in self._data.get("extra_keys") or []:
+                if s["id"] == slot_id:
+                    return dict(s)
+        return _blank_slot(slot_id)
+
+    def service_profile(self) -> dict[str, Any]:
+        """Key, address, model and prices for the service jobs: the service slot when it is on and has a key,
+        otherwise the main ones. `source` says which."""
+        with self._lock:
+            main = {"api_key": self.api_key, "base_url": self._data["base_url"], "model_id": self._data["model_id"],
+                    "price_in": float(self._data.get("price_in") or 0), "price_out": float(self._data.get("price_out") or 0),
+                    "source": "main"}
+            slot = self.slot("service")
+            if slot["enabled"] and slot["api_key"]:
+                return {"api_key": slot["api_key"], "base_url": slot["base_url"] or main["base_url"],
+                        "model_id": slot["model_id"] or main["model_id"],
+                        "price_in": slot["price_in"], "price_out": slot["price_out"], "source": "service"}
+            return main
 
     # ---- UI view (the key is never sent in full) ----------------------
     def public(self) -> dict[str, Any]:
@@ -151,7 +268,19 @@ class Settings:
                 "key_protected": bool(self._vault),
                 "has_key": bool(key),
                 "key_mask": mask_key(key),
+                "extra_keys": [self._slot_public(i) for i in SLOT_IDS],
+                "prompt_session_title": str(self._data.get("prompt_session_title") or ""),
+                "prompt_file_name": str(self._data.get("prompt_file_name") or ""),
+                "name_files": bool(self._data.get("name_files", True)),
+                "prompt_defaults": {"session_title": prompts.DEFAULT_TITLE_INSTRUCTION,
+                                    "file_name": prompts.DEFAULT_FILE_NAME_INSTRUCTION},
             }
+
+    def _slot_public(self, slot_id: str) -> dict[str, Any]:
+        s = self.slot(slot_id)
+        return {"id": slot_id, "enabled": bool(s["enabled"]), "base_url": s["base_url"], "model_id": s["model_id"],
+                "price_in": float(s["price_in"]), "price_out": float(s["price_out"]),
+                "has_key": bool(s["api_key"]), "key_mask": mask_key(s["api_key"])}
 
 
 def mask_key(key: str) -> str:

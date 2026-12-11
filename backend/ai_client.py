@@ -116,9 +116,12 @@ def _read_usage(response: Any) -> tuple[int, int, int, float]:
 class AiClient:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self._cache: tuple[tuple[str, str], Any] | None = None
-        self._no_effort = False  # set when the service rejects the reasoning_effort parameter
-        self.on_usage: Any = None  # optional callback(prompt, completion, reasoning, cost) for the global ledger
+        self._cache: dict[tuple[str, str], Any] = {}      # one ready client per (key, address): the main key and the service key
+        self._no_effort = False  # set when the main service rejects the reasoning_effort parameter
+        self._no_effort_hosts: set[str] = set()           # the same for the hosts of other keys
+        # optional callback(prompt, completion, reasoning, cost) for the global ledger; calls made with another
+        # key's profile also pass price_in= and price_out= (that key's own prices)
+        self.on_usage: Any = None
 
     def _client(self, api_key: str | None = None, base_url: str | None = None):
         key = api_key if api_key is not None else self.settings.api_key
@@ -126,8 +129,8 @@ class AiClient:
         if not key:
             raise err("no_key")
         sig = (key, url)
-        if self._cache and self._cache[0] == sig:
-            return self._cache[1]
+        if sig in self._cache:
+            return self._cache[sig]
         try:
             from openai import OpenAI
         except ImportError as exc:  # pragma: no cover
@@ -138,25 +141,30 @@ class AiClient:
             timeout=float(self.settings.get("request_timeout") or 120),
             max_retries=1,
         )
-        self._cache = (sig, client)
+        self._cache[sig] = client
+        while len(self._cache) > 4:
+            self._cache.pop(next(iter(self._cache)))
         return client
 
-    def _native_reasoning(self) -> bool:
+    def _native_reasoning(self, base_url: str | None = None) -> bool:
         """polza.ai takes a `reasoning: {effort}` object instead of OpenAI's `reasoning_effort`."""
         try:
-            host = (urlparse(str(self.settings.get("base_url") or "")).hostname or "").lower()
+            host = (urlparse(str(base_url or self.settings.get("base_url") or "")).hostname or "").lower()
         except Exception:
             return False
         return host == "polza.ai" or host.endswith(".polza.ai")
 
-    def _create(self, client: Any, kwargs: dict[str, Any]) -> Any:
+    def _create(self, client: Any, kwargs: dict[str, Any], host: str | None = None) -> Any:
         try:
             return client.chat.completions.create(**kwargs)
         except Exception as exc:
             status = getattr(exc, "status_code", None)
             if "extra_body" in kwargs and status in (400, 422) and "reasoning" in str(exc).lower():
                 log.info("The service does not accept reasoning_effort; continuing without it")
-                self._no_effort = True
+                if host is None:
+                    self._no_effort = True
+                else:
+                    self._no_effort_hosts.add(host)
                 kwargs = {k: v for k, v in kwargs.items() if k != "extra_body"}
                 try:
                     return client.chat.completions.create(**kwargs)
@@ -170,28 +178,39 @@ class AiClient:
         max_tokens: int = 3000,
         reasoning: bool = False,
         usage: Usage | None = None,
+        profile: dict[str, Any] | None = None,
     ) -> str:
-        """One model call. `reasoning` asks for deeper thinking (slower, more tokens)."""
-        client = self._client()
+        """One model call. `reasoning` asks for deeper thinking (slower, more tokens).
+
+        `profile` ({api_key, base_url, model_id, price_in, price_out}) sends the call with another key,
+        service and model than the main ones (the service key); without it the main settings are used."""
+        p = profile or {}
+        base = str(p.get("base_url") or self.settings.get("base_url") or "")
+        client = self._client(p.get("api_key"), p.get("base_url"))
         kwargs: dict[str, Any] = dict(
-            model=self.settings.get("model_id"),
+            model=p.get("model_id") or self.settings.get("model_id"),
             messages=messages,
             temperature=0,
             max_tokens=max_tokens,
         )
-        if not self._no_effort:
+        host = (urlparse(base).hostname or "").lower() if profile else None
+        rejected = (host in self._no_effort_hosts) if profile else self._no_effort
+        if not rejected:
             effort = "high" if reasoning else "low"
-            if self._native_reasoning():
+            if self._native_reasoning(base):
                 kwargs["extra_body"] = {"reasoning": {"effort": effort}}
             else:
                 kwargs["extra_body"] = {"reasoning_effort": effort}
-        response = self._create(client, kwargs)
+        response = self._create(client, kwargs, host)
         info = _read_usage(response)
         if usage is not None:
             usage.add(*info)
         if self.on_usage is not None:
             try:
-                self.on_usage(*info)
+                if profile:
+                    self.on_usage(*info, price_in=p.get("price_in"), price_out=p.get("price_out"))
+                else:
+                    self.on_usage(*info)
             except Exception:
                 pass
         choice = response.choices[0]
@@ -202,7 +221,8 @@ class AiClient:
         return text
 
     def bound(
-        self, reasoning: bool = False, usage: Usage | None = None, gate: Any = None
+        self, reasoning: bool = False, usage: Usage | None = None, gate: Any = None,
+        profile: dict[str, Any] | None = None,
     ) -> Callable[..., str]:
         """A chat(messages, max_tokens=None) function for the engine, with options baked in.
 
@@ -215,7 +235,7 @@ class AiClient:
             if reasoning:
                 limit *= 3  # thinking spends tokens before the answer starts
             with gate:
-                return self.chat(messages, max_tokens=limit, reasoning=reasoning, usage=usage)
+                return self.chat(messages, max_tokens=limit, reasoning=reasoning, usage=usage, profile=profile)
 
         return chat
 

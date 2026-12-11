@@ -2179,7 +2179,7 @@
       `<button class="icon-btn sm" type="button" data-act="file-del" aria-label="Удалить файл" title="Удалить файл">${ICONS.trash}</button></div>` +
       '<div class="lib-confirm"><span>Удалить?</span><button class="btn btn-del" type="button" data-act="file-del-yes">Да</button><button class="btn btn-soft" type="button" data-act="file-del-no">Нет</button></div>';
     $('.kb-fn', row).textContent = d.name;
-    $('.kb-fn', row).title = d.name + (d.warnings && d.warnings.length ? '\n' + d.warnings.join(' ') : '');
+    $('.kb-fn', row).title = d.name + (d.orig_name && d.orig_name !== d.name ? '\nФайл: ' + d.orig_name : '') + (d.warnings && d.warnings.length ? '\n' + d.warnings.join(' ') : '');
     const desc = d.description || d.lead || '';
     const fd = $('.kb-fd', row);
     fd.textContent = desc;
@@ -3915,6 +3915,7 @@
   /* ----------------------------------------------------------- settings */
   const settingsPanel = $('#settings');
   function fillSettings() {
+    buildExtraKeys();
     const s = S.settings;
     $('#model-id').value = s.model_id;
     $('#base-url').value = s.base_url;
@@ -3935,9 +3936,231 @@
     if (vl && !vl._wn) { vl._wn = true; vl.style.cursor = 'pointer'; vl.title = 'Что нового в этой версии'; vl.addEventListener('click', openWhatsNew); }
     $('#price-in').value = s.price_in ? String(s.price_in) : store.get('nc-price-in', '');
     $('#price-out').value = s.price_out ? String(s.price_out) : store.get('nc-price-out', '');
+    fillExtraKeys();
     fillHotkeys();
     setResult('');
   }
+  /* ------------------------------------------------------ extra keys: the service key
+     A separate key (address, model, prices) for the small jobs: names of sessions and files, descriptions of files.
+     The main key keeps answering the questions. The block is added to the settings page by this code. */
+  const XK = 'service';
+  const xkSlot = () => ((S.settings && S.settings.extra_keys) || []).find((x) => x.id === XK) || { id: XK, enabled: false, has_key: false, key_mask: '', base_url: '', model_id: '', price_in: 0, price_out: 0 };
+  function xkStyle() {
+    const st = document.createElement('style');
+    st.textContent = `
+      .xk-card { border-radius: 16px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; transition: box-shadow .4s var(--ease); }
+      .xk-card:focus-within { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, var(--border)); }
+      .xk-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; cursor: pointer; user-select: none; -webkit-user-select: none; }
+      .xk-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 16px; }
+      .xk-ico svg { width: 20px; height: 20px; color: var(--accent); }
+      .xk-ttl { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+      .xk-ttl b { font-weight: 600; } .xk-ttl small { color: var(--text-2); font-size: 12px; }
+      .xk-state { flex: none; font-size: 11.5px; padding: 3px 9px; border-radius: 99px; background: var(--surface); color: var(--text-2); transition: background-color .4s var(--ease), color .4s var(--ease); }
+      .xk-card[data-on="1"] .xk-state { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+      .xk-chev svg { width: 18px; height: 18px; transition: transform .55s var(--spring); }
+      .xk-card[data-open="1"] .xk-chev svg { transform: rotate(180deg); }
+      .xk-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .6s var(--spring); }
+      .xk-card[data-open="1"] .xk-fold { grid-template-rows: 1fr; }
+      .xk-body { overflow: hidden; min-height: 0; padding: 0 14px; opacity: 0; transition: opacity .35s var(--ease), padding .5s var(--ease); }
+      .xk-card[data-open="1"] .xk-body { padding: 4px 14px 16px; opacity: 1; }
+      .xk-sw { position: relative; flex: none; width: 44px; height: 25px; cursor: pointer; }
+      .xk-sw input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+      .xk-sw span { position: absolute; inset: 0; border-radius: 99px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); transition: background-color .4s var(--ease); pointer-events: none; }
+      .xk-sw span::after { content: ""; position: absolute; left: 3px; top: 3px; width: 19px; height: 19px; border-radius: 50%; background: #fff; box-shadow: 0 2px 5px rgba(0,0,0,.3); transition: transform .5s var(--spring); }
+      .xk-sw input:checked + span { background: var(--accent); }
+      .xk-sw input:checked + span::after { transform: translateX(19px); }
+      .xk-sw input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+      .xk-row { margin-top: 12px; } .xk-row > .lbl { display: block; margin-bottom: 6px; }
+      .xk-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; } .xk-line .field { flex: 1 1 220px; min-width: 220px; }
+      .xk-prices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; flex: 1; min-width: 220px; }
+      .xk-eye { flex: none; }
+      .xk-ta { width: 100%; min-height: 86px; resize: vertical; border: 0; outline: 0; border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 13px; line-height: 1.5;
+        color: var(--text); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); transition: box-shadow .3s var(--ease); }
+      .xk-ta:focus { box-shadow: inset 0 0 0 1.5px var(--accent); }
+      .xk-tools { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 6px; }
+      .xk-note { font-size: 12px; color: var(--text-2); }
+      @media (prefers-reduced-motion: reduce) { .xk-fold, .xk-chev svg, .xk-body, .xk-sw span, .xk-sw span::after { transition: none; } }`;
+    document.head.appendChild(st);
+  }
+  function buildExtraKeys() {
+    if ($('#xk-block')) return;
+    const iface = [...document.querySelectorAll('.divider')].find((d) => /Интерфейс/.test(d.textContent));
+    const prices = $('#price-out') && $('#price-out').closest('.set-group');
+    const anchor = iface || (prices && prices.nextElementSibling);
+    if (!anchor) return;
+    xkStyle();
+    const block = el('div', 'xk-block');
+    block.id = 'xk-block';
+    block.innerHTML = `
+      <div class="divider"><b class="dot"></b><span>Дополнительные ключи</span></div>
+      <div class="set-group">
+        <div class="xk-card" id="xk-card" data-open="1">
+          <div class="xk-head" id="xk-head" role="button" tabindex="0" aria-expanded="true" aria-controls="xk-fold">
+            <span class="xk-ico">${ICONS.spark}</span>
+            <span class="xk-ttl"><b>Служебный ключ</b><small>Имена сессий и файлов, описания файлов</small></span>
+            <span class="xk-state" id="xk-state"></span>
+            <label class="xk-sw" title="Использовать этот ключ для служебных задач"><input id="xk-enabled" type="checkbox" aria-label="Использовать служебный ключ"><span></span></label>
+            <span class="xk-chev">${ICONS.chevron}</span>
+          </div>
+          <div class="xk-fold" id="xk-fold"><div class="xk-body">
+            <p class="hint">Основной ключ отвечает на вопросы. Этот ключ берёт на себя мелкие задачи, чтобы они не тратили дорогую модель. Пустые адрес и модель значат «как у основного».</p>
+            <div class="xk-row"><label class="lbl" for="xk-key">Ключ API</label>
+              <div class="xk-line"><div class="field"><input id="xk-key" type="password" autocomplete="off" spellcheck="false"></div>
+                <button id="xk-eye" class="icon-btn xk-eye" type="button" title="Показать ключ" aria-label="Показать ключ">${ICONS.eye}</button>
+                <button id="xk-clear" class="kb-link" type="button">Удалить ключ</button></div></div>
+            <div class="xk-row"><label class="lbl" for="xk-url">Адрес сервиса</label>
+              <div class="xk-line"><div class="field"><input id="xk-url" type="text" autocomplete="off" spellcheck="false"></div>
+                <button id="xk-detect" class="btn btn-soft sm" type="button">Определить провайдера</button></div></div>
+            <div class="xk-row"><label class="lbl" for="xk-model">Модель</label>
+              <div class="field"><input id="xk-model" type="text" autocomplete="off" spellcheck="false"></div></div>
+            <div class="xk-row"><label class="lbl">Цена за 1 млн токенов, рублей</label>
+              <div class="xk-line"><div class="xk-prices">
+                  <div class="field"><input id="xk-pin" type="text" inputmode="decimal" autocomplete="off" placeholder="вход"></div>
+                  <div class="field"><input id="xk-pout" type="text" inputmode="decimal" autocomplete="off" placeholder="выход"></div></div>
+                <button id="xk-price" class="btn btn-soft sm" type="button">Определить цены</button></div></div>
+            <div class="xk-row xk-line"><button id="xk-test" class="btn btn-soft sm" type="button">Проверить соединение</button><span id="xk-result" class="result"></span></div>
+            <div class="xk-row"><label class="xk-line" for="xk-namefiles" style="cursor:pointer"><span class="xk-sw"><input id="xk-namefiles" type="checkbox"><span></span></span>
+                <span>Давать файлам имена: русское для меня, английское для модели</span></label>
+              <p class="hint">Когда вы нажимаете «Описать файлы», у каждого файла появляется понятное русское имя. Оригинальное имя видно в подсказке. Модель в ссылках на источники видит короткое английское.</p></div>
+            <div class="xk-row"><label class="lbl" for="xk-p-session">Запрос для имени сессии</label>
+              <textarea id="xk-p-session" class="xk-ta" spellcheck="false"></textarea>
+              <div class="xk-tools"><span class="xk-note">Пусто: стандартный запрос (он показан серым).</span><button id="xk-r-session" class="kb-link" type="button">Сбросить</button></div></div>
+            <div class="xk-row"><label class="lbl" for="xk-p-file">Запрос для имён файлов</label>
+              <textarea id="xk-p-file" class="xk-ta" spellcheck="false"></textarea>
+              <div class="xk-tools"><span class="xk-note">Ответ всегда просим в виде {"ru": …, "en": …}.</span><button id="xk-r-file" class="kb-link" type="button">Сбросить</button></div></div>
+          </div></div>
+        </div>
+      </div>`;
+    anchor.before(block);
+    const card = $('#xk-card');
+    const open = (on, save = true) => {
+      card.dataset.open = on ? '1' : '0';
+      $('#xk-head').setAttribute('aria-expanded', String(on));
+      if (save) store.set('nc-xk-open', on ? '1' : '0');
+    };
+    open(store.get('nc-xk-open', '1') !== '0', false);
+    $('#xk-head').addEventListener('click', (e) => { if (!e.target.closest('.xk-sw')) open(card.dataset.open !== '1'); });
+    $('#xk-head').addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target === $('#xk-head')) { e.preventDefault(); open(card.dataset.open !== '1'); }
+    });
+    $('#xk-enabled').addEventListener('change', xkState);
+    $('#xk-key').addEventListener('input', xkState);
+    $('#xk-eye').addEventListener('click', xkEye);
+    $('#xk-clear').addEventListener('click', xkClear);
+    $('#xk-detect').addEventListener('click', xkDetect);
+    $('#xk-price').addEventListener('click', xkPrice);
+    $('#xk-test').addEventListener('click', xkTest);
+    $('#xk-r-session').addEventListener('click', () => { $('#xk-p-session').value = ''; });
+    $('#xk-r-file').addEventListener('click', () => { $('#xk-p-file').value = ''; });
+  }
+  function xkState() {
+    const slot = xkSlot(), typed = $('#xk-key').value.trim(), on = $('#xk-enabled').checked, hasKey = !!typed || slot.has_key;
+    const card = $('#xk-card');
+    card.dataset.on = on && hasKey ? '1' : '0';
+    $('#xk-state').textContent = !hasKey ? 'Нет ключа' : on ? 'Включён' : 'Выключен';
+    $('#xk-clear').hidden = !slot.has_key;
+  }
+  function fillExtraKeys() {
+    if (!$('#xk-block')) return;
+    const s = S.settings, slot = xkSlot(), def = s.prompt_defaults || {};
+    $('#xk-enabled').checked = !!slot.enabled;
+    $('#xk-key').value = '';
+    $('#xk-key').type = 'password';
+    $('#xk-key').placeholder = slot.has_key ? slot.key_mask + '  (сохранён, вставьте новый, чтобы заменить)' : 'Вставьте ключ';
+    $('#xk-eye').innerHTML = ICONS.eye;
+    $('#xk-url').value = slot.base_url || '';
+    $('#xk-url').placeholder = s.base_url || '';
+    $('#xk-model').value = slot.model_id || '';
+    $('#xk-model').placeholder = s.model_id || '';
+    $('#xk-pin').value = slot.price_in ? String(slot.price_in) : '';
+    $('#xk-pout').value = slot.price_out ? String(slot.price_out) : '';
+    $('#xk-namefiles').checked = s.name_files !== false;
+    $('#xk-p-session').value = s.prompt_session_title || '';
+    $('#xk-p-session').placeholder = def.session_title || '';
+    $('#xk-p-file').value = s.prompt_file_name || '';
+    $('#xk-p-file').placeholder = def.file_name || '';
+    setXk('');
+    xkState();
+  }
+  function extraValues() {
+    if (!$('#xk-block')) return {};
+    const num = (v) => parseFloat(String(v).replace(',', '.')) || 0;
+    const slot = { id: XK, enabled: $('#xk-enabled').checked, base_url: $('#xk-url').value.trim(), model_id: $('#xk-model').value.trim(),
+      price_in: num($('#xk-pin').value), price_out: num($('#xk-pout').value) };
+    const key = $('#xk-key').value.trim();
+    if (key) slot.api_key = key;
+    return { extra_keys: [slot], prompt_session_title: $('#xk-p-session').value.trim(), prompt_file_name: $('#xk-p-file').value.trim(), name_files: $('#xk-namefiles').checked };
+  }
+  const xkCreds = () => {
+    const c = { slot: XK, base_url: $('#xk-url').value.trim(), model_id: $('#xk-model').value.trim() };
+    const key = $('#xk-key').value.trim();
+    if (key) c.api_key = key;                            // a key typed here is used before it is saved
+    return c;
+  };
+  function setXk(text, kind) {
+    const r = $('#xk-result');
+    r.classList.remove('show');
+    if (!text) return;
+    setTimeout(() => { r.textContent = text; r.className = 'result ' + (kind || '') + ' show'; }, 120);
+  }
+  async function xkEye() {                               // the eye: show or hide the key
+    const input = $('#xk-key'), btn = $('#xk-eye');
+    if (input.type === 'password') {
+      if (!input.value && xkSlot().has_key) {
+        const r = await call('extra_key_reveal', XK);
+        if (!r.ok) return setXk(r.error, 'bad');
+        input.value = r.data;
+        xkState();
+      }
+      input.type = 'text';
+      btn.innerHTML = ICONS.eyeOff;
+      btn.title = 'Скрыть ключ';
+    } else {
+      input.type = 'password';
+      btn.innerHTML = ICONS.eye;
+      btn.title = 'Показать ключ';
+    }
+  }
+  async function xkClear() {
+    const r = await call('save_settings', { extra_keys: [{ id: XK, clear_key: true }] });
+    if (!r.ok) return setXk(r.error, 'bad');
+    S.settings = r.data;
+    fillExtraKeys();
+    setXk('Ключ удалён, служебные задачи снова идут через основной.', 'ok');
+  }
+  async function xkDetect() {
+    const btn = $('#xk-detect');
+    btn.disabled = true;
+    setXk('Определяю сервис…');
+    const r = await call('detect_provider', xkCreds());
+    btn.disabled = false;
+    if (!r.ok) return setXk(r.error, 'bad');
+    $('#xk-url').value = r.data.base_url;
+    setXk(`Похоже на ${r.data.provider}. Адрес подставлен: ${r.data.base_url}`, 'ok');
+    if ($('#xk-model').value.trim() || S.settings.model_id) xkPrice(true);
+  }
+  async function xkPrice(silent) {
+    const btn = $('#xk-price');
+    btn.disabled = true;
+    if (silent !== true) setXk('');
+    const r = await call('model_prices', xkCreds());
+    btn.disabled = false;
+    if (!r.ok) { if (silent !== true) setXk(r.error, 'bad'); return; }
+    $('#xk-pin').value = String(r.data.in);
+    $('#xk-pout').value = String(r.data.out);
+    const cur = r.data.currency && r.data.currency !== 'RUB' ? ' ' + r.data.currency : ' ₽';
+    setXk(`Цены подставлены: вход ${r.data.in}${cur}, выход ${r.data.out}${cur}. Нажмите «Сохранить».`, 'ok');
+  }
+  async function xkTest() {
+    const btn = $('#xk-test');
+    btn.disabled = true;
+    setXk('');
+    const r = await call('test_connection', xkCreds());
+    btn.disabled = false;
+    setXk(r.ok ? r.data : r.error, r.ok ? 'ok' : 'bad');
+  }
+
+
   function setResult(text, kind) {
     const r = $('#test-result');
     r.classList.remove('show');
@@ -3979,7 +4202,7 @@
     };
     const key = $('#key-input').value.trim();
     if (key) v.api_key = key;
-    return v;
+    return Object.assign(v, extraValues());
   }
   async function testConnection() {
     const btn = $('#test-conn');

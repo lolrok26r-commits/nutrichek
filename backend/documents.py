@@ -426,7 +426,8 @@ class DocumentIndex:
                     if used > retrieval_limit * 0.6:
                         break
                     indices.append(i)
-        text = "\n\n".join(f"[{self.chunks[i]['label']}]\n{self.chunks[i]['text']}" for i in indices)
+        # the model sees the English file name (ai_label) when a file has one, the person sees the real label
+        text = "\n\n".join(f"[{self.chunks[i].get('ai_label') or self.chunks[i]['label']}]\n{self.chunks[i]['text']}" for i in indices)
         return Context(text=text, partial=partial, indices=indices)
 
     # -- quote verification --------------------------------------------
@@ -547,9 +548,13 @@ class LibraryIndex(DocumentIndex):
         multi = len(docs) > 1
         combined: list[dict[str, str]] = []
         for doc, chunks in zip(docs, chunk_lists):
+            ai = str(doc.get("ai_name") or "").strip()
             for pos, c in enumerate(chunks):
                 label = f"{doc['name']} · {c['label']}" if multi else c["label"]
-                combined.append({"label": label, "text": c["text"], "doc_id": doc["id"], "pos": pos})
+                item = {"label": label, "text": c["text"], "doc_id": doc["id"], "pos": pos}
+                if multi and ai and ai != doc["name"]:
+                    item["ai_label"] = f"{ai} · {c['label']}"
+                combined.append(item)
         super().__init__(combined)
         self.docs = docs
 

@@ -83,3 +83,34 @@ def matches_keywords(doc: dict[str, Any], words: list[str]) -> bool:
     """Used by search: every word must appear in the name, description or keywords."""
     hay = " ".join(str(doc.get(k) or "") for k in ("name", "description", "keywords", "lead")).casefold()
     return all(w in hay for w in words)
+
+
+# ------------------------------------------------------------- file names
+def _clean_ru_name(value: Any) -> str:
+    text = " ".join(str(value or "").split())
+    text = re.sub(r'[\\/:*?"<>|]+', " ", text)
+    text = re.sub(r"\.(pdf|docx?|txt)$", "", text, flags=re.I)
+    return " ".join(text.split()).strip(" .-")[:70]
+
+
+def _clean_en_name(value: Any) -> str:
+    text = re.sub(r"[^A-Za-z0-9 ._()\-]+", " ", str(value or ""))
+    text = re.sub(r"\.(pdf|docx?|txt)$", "", text, flags=re.I)
+    return " ".join(text.split()).strip(" .-")[:60]
+
+
+def name_document(name: str, chunks: list[dict[str, str]], chat: Callable[..., str],
+                  instruction: str = "") -> tuple[str, str]:
+    """Ask the model for (Russian name for the person, English name for the model). Raises AppError when unusable."""
+    from . import prompts
+
+    messages = prompts.file_name_messages(name, sample_text(chunks, 1500), instruction)
+    raw = chat(messages, max_tokens=200)
+    try:
+        obj = extract_json(raw)
+    except ValueError:
+        raise err("bad_json")
+    ru, en = _clean_ru_name(obj.get("ru")), _clean_en_name(obj.get("en"))
+    if not ru and not en:
+        raise err("bad_json")
+    return ru, en

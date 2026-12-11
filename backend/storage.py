@@ -126,7 +126,9 @@ class Storage:
         if "folder_id" not in dcols:
             self._db.execute("ALTER TABLE documents ADD COLUMN folder_id INTEGER REFERENCES folders(id) ON DELETE CASCADE")
         for col, ddl in (("lead", "TEXT NOT NULL DEFAULT ''"), ("description", "TEXT NOT NULL DEFAULT ''"),
-                         ("keywords", "TEXT NOT NULL DEFAULT ''"), ("described", "INTEGER NOT NULL DEFAULT 0")):
+                         ("keywords", "TEXT NOT NULL DEFAULT ''"), ("described", "INTEGER NOT NULL DEFAULT 0"),
+                         ("display_name", "TEXT NOT NULL DEFAULT ''"), ("ai_name", "TEXT NOT NULL DEFAULT ''"),
+                         ("names_src", "INTEGER NOT NULL DEFAULT 0")):
             if col not in dcols:
                 self._db.execute(f"ALTER TABLE documents ADD COLUMN {col} {ddl}")
         old = self._db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='document'").fetchone()
@@ -504,9 +506,14 @@ class Storage:
 
     @staticmethod
     def _doc_row(row: sqlite3.Row) -> dict[str, Any]:
+        shown = str(row["display_name"] or "").strip()
         return {
             "id": row["id"],
-            "name": row["name"],
+            "name": shown or row["name"],          # what the person sees: the Russian name when the file has one
+            "orig_name": row["name"],               # the file name as it was loaded
+            "display_name": shown,
+            "ai_name": str(row["ai_name"] or "").strip(),   # the English name the model sees in the labels
+            "names_src": int(row["names_src"] or 0),        # 0 none, 1 given by the model, 2 set by hand
             "kind": row["kind"],
             "chars": row["chars"],
             "chunks": row["chunks"],
@@ -520,7 +527,7 @@ class Storage:
         }
 
     _DOC_SQL = ("SELECT id, name, kind, chars, warnings, loaded_at, folder_id, lead, description, keywords, described, "
-                "json_array_length(chunks_json) AS chunks FROM documents")
+                "display_name, ai_name, names_src, json_array_length(chunks_json) AS chunks FROM documents")
 
     def list_documents(self) -> list[dict[str, Any]]:
         with self._lock:
@@ -629,5 +636,15 @@ class Storage:
             self._db.execute(
                 "UPDATE documents SET description = ?, keywords = ?, described = ? WHERE id = ?",
                 (description.strip()[:400], keywords.strip()[:300], source, document_id),
+            )
+            self._db.commit()
+
+    def set_document_names(self, document_id: int, display_name: str, ai_name: str, source: int) -> None:
+        """display_name: the name for the person (Russian), ai_name: the name the model sees (English).
+        source: 1 = given by the model, 2 = set by hand (never overwritten by the model)."""
+        with self._lock:
+            self._db.execute(
+                "UPDATE documents SET display_name = ?, ai_name = ?, names_src = ? WHERE id = ?",
+                (display_name.strip()[:120], ai_name.strip()[:120], source, document_id),
             )
             self._db.commit()
