@@ -23,6 +23,9 @@ DECISIONS
 LANGUAGE
 clarification_question and clarification_options must be in the same language as the user's question. Quotes stay in the document's language.
 
+RENAME
+If the user asks to rename this conversation (not the document or a file), set "title" to a short title: 2-4 words, same language as the question. Otherwise "title" is null. A topic change is not a rename request.
+
 OUTPUT SCHEMA
 {
   "status": "answer" | "clarify",
@@ -30,10 +33,11 @@ OUTPUT SCHEMA
   "quote": string | null,
   "source_location": string | null,
   "clarification_options": [string],
-  "clarification_question": string | null%EXPLAIN_FIELD%
+  "clarification_question": string | null,
+  "title": string | null%EXPLAIN_FIELD%
 }
 For status "answer": clarification_options is [] and clarification_question is null.
-For status "clarify": verdict, quote and source_location are null."""
+For status "clarify": verdict, quote, source_location and title are null."""
 
 _EXPLAIN_RULE = ',\n  "explanation": string | null   // one short sentence in the user\'s language'
 
@@ -172,12 +176,14 @@ Format the text so it can be scanned at a glance. Allowed marks, nothing else:
   Use colours only where they help. Put the final result on its own line in bold with a colour.
   No code fences, no other markdown.
 - braces are ONLY for colour marks. Never put conditions, placeholders, notes or any other {...} in the text.
-10. Output exactly ONE JSON object. No code fences, no comments, no reasoning.
+10. If the user asks to rename this conversation (not a file), set "title" to a short title: 2-4 words, same language as the question. Otherwise "title" is null. A topic change is not a rename request.
+11. Output exactly ONE JSON object. No code fences, no comments, no reasoning.
 
 OUTPUT SCHEMA
 {
   "status": "answer" | "not_found",
   "text": string,
+  "title": string | null,
   "citations": [{"quote": string, "source_location": string | null, "document_id": string | null}],
   "cited": boolean,
   "partial": boolean

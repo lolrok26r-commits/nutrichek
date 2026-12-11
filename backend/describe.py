@@ -67,7 +67,7 @@ def describe_document(name: str, chunks: list[dict[str, str]], chat: Callable[..
     """Ask the model for (description, keywords). Raises AppError when the answer is unusable."""
     user = (f"FILE NAME: {name}\n\nMOST FREQUENT TERMS: {', '.join(top_terms(chunks))}\n\n"
             f"<file>\n{sample_text(chunks)}\n</file>")
-    raw = chat([{"role": "system", "content": _PROMPT}, {"role": "user", "content": user}], max_tokens=400)
+    raw = chat([{"role": "system", "content": _PROMPT}, {"role": "user", "content": user}], max_tokens=1500)
     try:
         obj = extract_json(raw)
     except ValueError:
@@ -105,7 +105,7 @@ def name_document(name: str, chunks: list[dict[str, str]], chat: Callable[..., s
     from . import prompts
 
     messages = prompts.file_name_messages(name, sample_text(chunks, 1500), instruction)
-    raw = chat(messages, max_tokens=200)
+    raw = chat(messages, max_tokens=1500)
     try:
         obj = extract_json(raw)
     except ValueError:

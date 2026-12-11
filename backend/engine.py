@@ -60,6 +60,7 @@ def validate(obj: dict[str, Any], index: DocumentIndex, forced: bool, explain: b
             "source_location": None,
             "clarification_options": options[:5],
             "clarification_question": question,
+            "title": None,
         }, ""
 
     if status != "answer":
@@ -74,6 +75,7 @@ def validate(obj: dict[str, Any], index: DocumentIndex, forced: bool, explain: b
         "source_location": None,
         "clarification_options": [],
         "clarification_question": None,
+        "title": _clean_str(obj.get("title")),   # only when the user asked to rename the conversation
     }
     if verdict == "yes":
         quote = _clean_str(obj.get("quote"))
@@ -202,6 +204,7 @@ def validate_open(obj: dict[str, Any], index: DocumentIndex) -> tuple[dict[str, 
         "text": text[:MAX_OPEN_TEXT],
         "citations": citations,
         "cited": bool(citations),  # False: a retelling without a verbatim quote (the UI says so)
+        "title": _clean_str(obj.get("title")),   # only when the user asked to rename the conversation
     }, ""
 
 

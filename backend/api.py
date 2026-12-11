@@ -204,9 +204,12 @@ class Api:
         return self._ai.bound(reasoning=reasoning, usage=usage, gate=self._gate)
 
     def _service_chat(self, usage: Usage) -> Callable[..., str]:
-        """The model call for small service jobs (names, descriptions): the service key when it is on, else the main one."""
+        """The model call for small service jobs (names, descriptions): the service key when it is on, else the main one.
+
+        No reasoning hint: these answers are a few dozen tokens, and on a reasoning model the hint made the
+        model spend the whole budget on thinking and return nothing (a session kept the raw first question)."""
         profile = self._settings.service_profile()
-        return self._ai.bound(reasoning=False, usage=usage, gate=self._gate,
+        return self._ai.bound(reasoning=None, usage=usage, gate=self._gate,
                               profile=profile if profile["source"] == "service" else None)
 
     def _creds(self, values: dict[str, Any] | None) -> tuple[str, str, str]:
@@ -320,22 +323,33 @@ class Api:
         return self._storage.rename_session(session_id, title)
 
     @_safe
-    def name_session(self, session_id: str, question: str) -> dict[str, Any] | None:
-        """Ask the model for a short session title (the UI calls this after the first message)."""
+    def name_session(self, session_id: str, question: str = "") -> dict[str, Any] | None:
+        """Ask the model for a short session title.
+
+        The UI calls this after the first message in every mode. Without `question` (the person just said
+        «переименуй сессию») the last question of the session is used as the topic.
+        """
         session = self._storage.get_session(session_id)
         if not session:
             raise err("session_gone")
+        topic = " ".join((question or "").split())
+        if not topic:
+            for message in reversed(self._storage.get_messages(session_id)):
+                if message.get("role") == "user" and message.get("text"):
+                    topic = " ".join(str(message["text"]).split())
+                    break
+        if not topic:
+            return None
         usage = Usage()
         chat = self._service_chat(usage)
         instruction = str(self._settings.get("prompt_session_title") or "")
-        raw = chat([{"role": "user", "content": prompts.title_request(question, instruction)}], max_tokens=40)
+        # A generous cap: some reasoning models spend visible tokens thinking before the title.
+        raw = chat([{"role": "user", "content": prompts.title_request(topic, instruction)}], max_tokens=1000)
         title = self._clean_title(raw or "")
         if not title:
+            self._log.warning("The model returned no session title for %r", topic[:200])
             return None
-        renamed = self._storage.rename_session(session_id, title)
-        if renamed:
-            self._emit("session_title", session_id=session_id, title=title)
-        return renamed
+        return self._apply_title(session_id, title)
 
     @_safe
     def pin_session(self, session_id: str, pinned: bool) -> list[dict[str, Any]]:
@@ -779,6 +793,16 @@ class Api:
         clean = (text[:m.start()] + text[m.end():]).strip()
         return (clean or text), title
 
+    def _apply_title(self, session_id: str, title: str | None) -> dict[str, Any] | None:
+        """Rename the session from a model answer and tell the page. Empty titles are ignored."""
+        clean = self._clean_title(title or "")
+        if not clean:
+            return None
+        renamed = self._storage.rename_session(session_id, clean)
+        if renamed:
+            self._emit("session_title", session_id=session_id, title=clean)
+        return renamed
+
     # ----------------------------------------------------------------- Q&A
     @_safe
     def ask(self, session_id: str, question: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -817,6 +841,11 @@ class Api:
             "usage": usage.as_dict(),
         }
         session, message_id = self._store(session_id, {"text": question}, answer, question)
+        if result.get("title"):              # the model was asked to rename the session
+            renamed = self._apply_title(session_id, result["title"])
+            if renamed:
+                session = renamed
+                answer["title_applied"] = True
         return {**answer, "session": session, "id": message_id}
 
     @_safe
@@ -844,6 +873,11 @@ class Api:
             "usage": usage.as_dict(),
         }
         session, message_id = self._store(session_id, {"text": question, "kind": "explain"}, answer, question)
+        if result.get("title"):              # the model was asked to rename the session
+            renamed = self._apply_title(session_id, result["title"])
+            if renamed:
+                session = renamed
+                answer["title_applied"] = True
         return {**answer, "session": session, "id": message_id}
 
     @_safe
@@ -871,10 +905,9 @@ class Api:
         session, message_id = self._store(session_id, {"text": question, "kind": "chat"}, answer, question)
         if new_title:                        # the model named the chat (first message or a rename request)
             try:
-                renamed = self._storage.rename_session(session_id, new_title)
+                renamed = self._apply_title(session_id, new_title)
                 if renamed:
                     session = renamed
-                self._emit("session_title", session_id=session_id, title=new_title)
             except Exception:
                 pass
         return {**answer, "session": session, "id": message_id}

@@ -1632,11 +1632,52 @@
     attachRunView(sid);
   }
 
+  /* ------------------------------------------------- renaming the session
+     Works in every mode, without sending the command to the document: «переименуй сессию в …».
+     Without a name the model picks one from the last question of the session. */
+  /* A command, not a question: the session noun must follow the verb at once, so «назови темы чата»
+     or «смени тему чата» stay ordinary questions and are answered from the documents. */
+  const RENAME_CMD = /^\s*(?:(?:переименуй(?:те)?|переименовать|назови(?:те)?|назвать)\s+(?:(?:эту|этот|данную|данный|текущую|текущий|мою|мой)\s+)?(?:сессию|сессия|чат|беседа|беседу|диалог|разговор)(?![а-яёa-z0-9-])|(?:смени(?:те)?|сменить|измени(?:те)?|изменить)\s+(?:название|имя)\s+(?:(?:этой|этого|данной|данного|текущей|текущего|моей|моего)\s+)?(?:сессии|сессию|чата|чату|беседы|диалога|разговора)(?![а-яёa-z0-9-])|(?:rename|name)\s+(?:(?:this|the|my|current)\s+)?(?:session|chat|conversation|dialog|thread)(?![a-z0-9-]))\s*(?:(?:[:—–-])\s*|(?:(?:в|на|to|as)\s+))?(.*)$/i;
+  const RENAME_EXTRA = /(?:^|[\s,;:—–-])(?:расскажи|расскажите|объясни|объясните|покажи|покажите|найди|найдите|проверь|проверьте|ответь|ответьте|сделай|сделайте|перечисли|перечислите|сравни|сравните|посчитай|посчитайте|скажи|скажите|напиши|напишите|составь|составьте|подготовь|подготовьте|дай|дайте)(?:[\s,;:.!?—–-]|$)/i;
+  function renameCommand(text) {
+    const m = String(text || '').match(RENAME_CMD);
+    if (!m) return null;
+    const rest = (m[1] || '').trim();
+    if (rest.includes('?') || RENAME_EXTRA.test(rest)) return null;  // a rename plus a request: let the model do both
+    const name = rest
+      .replace(/^[«"“”']+|[»"“”']+$/g, '')
+      .replace(/[.!?;:,]+$/, '')
+      .trim().slice(0, 80);
+    return { name };
+  }
+  function clearComposer(sid) {
+    qInput.value = '';
+    S.drafts[sid] = '';
+    autosize();
+    updateHasText();
+  }
+  async function applyRenameCommand(sid, cmd) {
+    clearComposer(sid);
+    clearErrors();
+    if (cmd.name) {
+      const r = await call('rename_session', sid, cmd.name);
+      if (r && r.ok && r.data) { patchSession(r.data); toast('Сессия переименована: ' + r.data.title); }
+      else showError(r && r.ok ? { code: 'internal', error: 'Не удалось переименовать сессию.' } : r);
+      return;
+    }
+    const r = await call('name_session', sid);
+    if (r && r.ok && r.data) { patchSession(r.data); toast('Новое имя сессии: ' + r.data.title); }
+    else if (r && r.ok) toast('Напишите название: «переименуй сессию в …»');
+    else showError(r);
+  }
+
   async function submit() {
     const sid = S.activeId;
     if (!sid || S.runs[sid]) return;
     const text = qInput.value.trim();
     if (!text) return;
+    const rename = renameCommand(text);
+    if (rename) { await applyRenameCommand(sid, rename); return; }
     if (S.mode === 'chat') {
       const url = downloadCommand(text);
       if (url !== null) { return runDownloadCommand(text, url); }
@@ -1704,7 +1745,9 @@
     }
     delete S.runs[sid];
     patchSession(d.session);
-    if (d.session && (d.session.count || 0) <= 1 && run.mode !== 'chat') call('name_session', sid, run.text);
+    if (d.session && (d.session.count || 0) <= 1 && run.mode !== 'chat' && !d.title_applied) {
+      call('name_session', sid, run.text).then((r) => { if (r && r.ok && r.data) patchSession(r.data); });
+    }
     scheduleAbsorb(sid);
     if (sid === S.activeId) {
       afterAnswer(d);

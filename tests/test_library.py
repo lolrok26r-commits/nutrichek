@@ -403,6 +403,26 @@ class LibraryTests(unittest.TestCase):
         stored = self.api.get_messages(self.s1)["data"][1]
         self.assertEqual(stored["usage"]["total"], 150)
 
+    def test_ask_renames_the_session_when_the_model_returns_a_title(self):
+        self.api.load_document_bytes("a.txt", b64(TEXT_A), session_id=self.s1)
+        reply = json.dumps({"status": "answer", "verdict": "no", "title": "Витамины"},
+                           ensure_ascii=False)
+        self.api._ai.chat = lambda messages, max_tokens=0, **kw: reply
+        res = self.api.ask(self.s1, "Пусть эта сессия называется Витамины")["data"]
+        self.assertEqual(res["session"]["title"], "Витамины")
+        self.assertTrue(res["title_applied"])
+        self.assertEqual(self.api._storage.get_session(self.s1)["title"], "Витамины")
+
+    def test_explain_renames_the_session_when_the_model_returns_a_title(self):
+        self.api.load_document_bytes("a.txt", b64(TEXT_A), session_id=self.s1)
+        reply = json.dumps({"status": "answer", "text": "Короткий ответ без цитат.",
+                            "title": "Витамины и кальций", "citations": []}, ensure_ascii=False)
+        self.api._ai.chat = lambda messages, max_tokens=0, **kw: reply
+        res = self.api.explain_question(self.s1, "Пусть эта сессия называется Витамины и кальций")["data"]
+        self.assertEqual(res["session"]["title"], "Витамины и кальций")
+        self.assertTrue(res["title_applied"])
+        self.assertEqual(self.api._storage.get_session(self.s1)["title"], "Витамины и кальций")
+
     def test_explain_question_is_stored_with_citations(self):
         self.api.load_document_bytes("a.txt", b64(TEXT_A), session_id=self.s1)
         reply = json.dumps({"status": "answer", "text": "Витамин D помогает усваивать кальций.",

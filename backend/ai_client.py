@@ -176,11 +176,16 @@ class AiClient:
         self,
         messages: list[dict[str, str]],
         max_tokens: int = 3000,
-        reasoning: bool = False,
+        reasoning: bool | None = False,
         usage: Usage | None = None,
         profile: dict[str, Any] | None = None,
     ) -> str:
         """One model call. `reasoning` asks for deeper thinking (slower, more tokens).
+
+        `reasoning=None` turns thinking off where the service supports it (polza.ai takes
+        `reasoning: {effort: none}`) and sends no hint elsewhere: the small service jobs (a session title,
+        a file name, a description) need only a few dozen tokens, and a reasoning model would otherwise
+        spend the whole budget thinking and return nothing.
 
         `profile` ({api_key, base_url, model_id, price_in, price_out}) sends the call with another key,
         service and model than the main ones (the service key); without it the main settings are used."""
@@ -195,7 +200,11 @@ class AiClient:
         )
         host = (urlparse(base).hostname or "").lower() if profile else None
         rejected = (host in self._no_effort_hosts) if profile else self._no_effort
-        if not rejected:
+        if reasoning is None:
+            # Small service job: ask polza.ai to switch thinking off; other services get no hint at all.
+            if self._native_reasoning(base):
+                kwargs["extra_body"] = {"reasoning": {"effort": "none"}}
+        elif not rejected:
             effort = "high" if reasoning else "low"
             if self._native_reasoning(base):
                 kwargs["extra_body"] = {"reasoning": {"effort": effort}}
@@ -221,7 +230,7 @@ class AiClient:
         return text
 
     def bound(
-        self, reasoning: bool = False, usage: Usage | None = None, gate: Any = None,
+        self, reasoning: bool | None = False, usage: Usage | None = None, gate: Any = None,
         profile: dict[str, Any] | None = None,
     ) -> Callable[..., str]:
         """A chat(messages, max_tokens=None) function for the engine, with options baked in.

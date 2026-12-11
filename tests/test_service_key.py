@@ -43,7 +43,9 @@ class _Completions:
 
     def create(self, **kw):
         system = next((m["content"] for m in kw["messages"] if m["role"] == "system"), "")
-        self.calls.append({"key": self.key, "base": self.base, "model": kw["model"], "system": system})
+        user = next((m["content"] for m in kw["messages"] if m["role"] == "user"), "")
+        self.calls.append({"key": self.key, "base": self.base, "model": kw["model"], "system": system,
+                           "user": user, "extra_body": kw.get("extra_body")})
         if "catalog card" in system:
             return _Resp(json.dumps({"description": "Кратко о файле", "keywords": ["витамины"]}, ensure_ascii=False))
         if "Name this file twice" in system:
@@ -104,9 +106,30 @@ class ServiceKeyTests(unittest.TestCase):
         call = self.calls[-1]
         self.assertEqual((call["key"], call["base"], call["model"]),
                          ("svc-key-0002", "https://svc.example/v1", "svc/model"))
+        self.assertIsNone(call["extra_body"])          # a tiny service job must not ask for reasoning
         after = self.api.usage_stats()["data"]
         delta = sum(day["rub"] for day in after.values()) - sum(day["rub"] for day in before.values())
         self.assertAlmostEqual(delta, (1000 * 5 + 500 * 10) / 1e6, places=9)
+
+    def test_service_calls_turn_thinking_off_on_polza(self):
+        self.api.save_settings({"extra_keys": [self.slot(base_url="https://polza.ai/api/v1", model_id="x/y")]})
+        sid = self.api._storage.create_session()["id"]
+        self.calls.clear()
+        self.assertTrue(self.api.name_session(sid, "Что такое витамин D?")["ok"])
+        self.assertEqual(self.calls[-1]["extra_body"], {"reasoning": {"effort": "none"}})
+
+    def test_a_vague_rename_uses_the_last_question(self):
+        self.api.save_settings({"extra_keys": [self.slot()]})
+        sid = self.api._storage.create_session()["id"]
+        self.api._storage.add_exchange(
+            sid, {"text": "Что такое витамин D?"}, {"kind": "chat", "status": "answer", "text": "Ответ"}
+        )
+        self.calls.clear()
+        r = self.api.name_session(sid)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["data"]["title"], "Заголовок сессии")
+        self.assertIn("витамин D", self.calls[-1]["user"])
+        self.assertIsNone(self.calls[-1]["extra_body"])
 
     def test_custom_requests_reach_the_prompts(self):
         self.api.save_settings({"prompt_session_title": "Custom naming: one word only.",
@@ -134,6 +157,7 @@ class ServiceKeyTests(unittest.TestCase):
         self.assertEqual((st["state"], st["failed"]), ("done", 0), st)
         self.assertTrue(self.calls)
         self.assertTrue(all(c["key"] == "svc-key-0002" for c in self.calls))
+        self.assertTrue(all(c["extra_body"] is None for c in self.calls))
         info = self.api._storage.document_info(doc_id)
         self.assertEqual(info["name"], "Модуль 3. Урок 11")
         self.assertEqual(info["orig_name"], "М3 урок 11.txt")
