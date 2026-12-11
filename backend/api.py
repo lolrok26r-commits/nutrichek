@@ -817,11 +817,13 @@ class Api:
 
     def _ask(self, session_id: str, question: str, clarification: str | None, options: dict[str, Any] | None) -> dict[str, Any]:
         question = self._clean_question(question)
-        _, index, doc = self._prepare(session_id)
+        session, index, doc = self._prepare(session_id)
+        name_it = int(session.get("count") or 0) == 0    # the model names the session on its first reply
         history = self._history(session_id)
         scan = self._scan(index, retrieval_query(question, history, clarification), session_id)
         usage = Usage()
-        result = answer_question(question, clarification, index, self._settings, self._chat(options, usage), history)
+        result = answer_question(question, clarification, index, self._settings, self._chat(options, usage),
+                                 history, ask_title=name_it)
         if result["status"] == "clarify":
             return result  # nothing is stored until the question is actually answered
         doc_name, doc_id = self._doc_ref(index, result.get("quote"))
@@ -852,11 +854,13 @@ class Api:
     def explain_question(self, session_id: str, question: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         """Free-form question about the document: an explanation with verified quotes."""
         question = self._clean_question(question)
-        _, index, doc = self._prepare(session_id)
+        session, index, doc = self._prepare(session_id)
+        name_it = int(session.get("count") or 0) == 0    # the model names the session on its first reply
         history = self._history(session_id)
         scan = self._scan(index, retrieval_query(question, history), session_id)
         usage = Usage()
-        result = answer_open(question, index, self._settings, self._chat(options, usage), history)
+        result = answer_open(question, index, self._settings, self._chat(options, usage), history,
+                             ask_title=name_it)
         first = next((c["quote"] for c in result["citations"] if c.get("quote")), None)
         doc_name, doc_id = self._doc_ref(index, first)
         answer = {

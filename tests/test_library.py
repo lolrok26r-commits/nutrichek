@@ -407,21 +407,49 @@ class LibraryTests(unittest.TestCase):
         self.api.load_document_bytes("a.txt", b64(TEXT_A), session_id=self.s1)
         reply = json.dumps({"status": "answer", "verdict": "no", "title": "Витамины"},
                            ensure_ascii=False)
-        self.api._ai.chat = lambda messages, max_tokens=0, **kw: reply
+        seen = []
+
+        def chat(messages, max_tokens=0, **kw):
+            seen.append(messages[1]["content"])
+            return reply
+
+        self.api._ai.chat = chat
         res = self.api.ask(self.s1, "Пусть эта сессия называется Витамины")["data"]
         self.assertEqual(res["session"]["title"], "Витамины")
         self.assertTrue(res["title_applied"])
+        self.assertIn("FIRST MESSAGE", seen[0])             # the model invents the name itself
         self.assertEqual(self.api._storage.get_session(self.s1)["title"], "Витамины")
 
     def test_explain_renames_the_session_when_the_model_returns_a_title(self):
         self.api.load_document_bytes("a.txt", b64(TEXT_A), session_id=self.s1)
         reply = json.dumps({"status": "answer", "text": "Короткий ответ без цитат.",
                             "title": "Витамины и кальций", "citations": []}, ensure_ascii=False)
-        self.api._ai.chat = lambda messages, max_tokens=0, **kw: reply
+        seen = []
+
+        def chat(messages, max_tokens=0, **kw):
+            seen.append(messages[1]["content"])
+            return reply
+
+        self.api._ai.chat = chat
         res = self.api.explain_question(self.s1, "Пусть эта сессия называется Витамины и кальций")["data"]
         self.assertEqual(res["session"]["title"], "Витамины и кальций")
         self.assertTrue(res["title_applied"])
+        self.assertIn("FIRST MESSAGE", seen[0])
         self.assertEqual(self.api._storage.get_session(self.s1)["title"], "Витамины и кальций")
+
+    def test_only_the_first_answer_asks_the_model_for_a_title(self):
+        self.api.load_document_bytes("a.txt", b64(TEXT_A), session_id=self.s1)
+        seen = []
+
+        def chat(messages, max_tokens=0, **kw):
+            seen.append(messages[1]["content"])
+            return json.dumps({"status": "answer", "verdict": "no"}, ensure_ascii=False)
+
+        self.api._ai.chat = chat
+        self.api.ask(self.s1, "Первый вопрос")
+        self.api.ask(self.s1, "Второй вопрос")
+        self.assertIn("FIRST MESSAGE", seen[0])
+        self.assertNotIn("FIRST MESSAGE", seen[1])
 
     def test_explain_question_is_stored_with_citations(self):
         self.api.load_document_bytes("a.txt", b64(TEXT_A), session_id=self.s1)

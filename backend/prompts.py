@@ -108,7 +108,7 @@ def batch_repair_message(detail: str) -> str:
 
 
 def user_message(question: str, context: str, partial: bool, clarification: str | None,
-                 history: list | None = None) -> str:
+                 history: list | None = None, ask_title: bool = False) -> str:
     if partial:
         note = (
             "PARTIAL excerpts of a large document, selected by keyword search. "
@@ -116,7 +116,11 @@ def user_message(question: str, context: str, partial: bool, clarification: str 
         )
     else:
         note = "FULL document text."
-    parts = [f"{note}\n<document>\n{context}\n</document>"]
+    parts = []
+    if ask_title:
+        parts.append('FIRST MESSAGE: set the "title" field to a short 2-4 word title in the language of '
+                     'the question (even if the user did not ask to rename), then answer.')
+    parts.append(f"{note}\n<document>\n{context}\n</document>")
     memory = history_block(history)
     if memory:
         parts.append(memory)
@@ -196,7 +200,8 @@ def open_system_prompt() -> str:
     return _OPEN
 
 
-def open_user_message(question: str, context: str, partial: bool, history: list | None = None) -> str:
+def open_user_message(question: str, context: str, partial: bool, history: list | None = None,
+                      ask_title: bool = False) -> str:
     if partial:
         note = (
             "PARTIAL excerpts of a large document, selected by keyword search. "
@@ -206,7 +211,9 @@ def open_user_message(question: str, context: str, partial: bool, history: list 
         note = "FULL document text."
     memory = history_block(history)
     middle = f"\n\n{memory}" if memory else ""
-    return f"{note}\n<document>\n{context}\n</document>{middle}\n\nQUESTION:\n{question.strip()}"
+    first = ('FIRST MESSAGE: set the "title" field to a short 2-4 word title in the language of the '
+             'question (even if the user did not ask to rename), then answer.\n\n') if ask_title else ""
+    return f"{first}{note}\n<document>\n{context}\n</document>{middle}\n\nQUESTION:\n{question.strip()}"
 
 
 # ------------------------------------------------------------ free chat

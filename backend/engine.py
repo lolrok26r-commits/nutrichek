@@ -117,6 +117,7 @@ def answer_question(
     settings: Settings,
     chat: ChatFn,
     history: list[dict[str, Any]] | None = None,
+    ask_title: bool = False,
 ) -> dict[str, Any]:
     explain = bool(settings.get("explain"))
     full_limit = int(settings.get("context_chars"))
@@ -130,7 +131,7 @@ def answer_question(
         context = index.build_context(query, full_limit, retrieval_limit, force_retrieval)
         messages = [
             {"role": "system", "content": prompts.system_prompt(explain)},
-            {"role": "user", "content": prompts.user_message(effective_question, context.text, context.partial, clarification, history)},
+            {"role": "user", "content": prompts.user_message(effective_question, context.text, context.partial, clarification, history, ask_title)},
         ]
         try:
             result = _run(messages, index, forced, explain, chat)
@@ -232,7 +233,7 @@ def _run_open(messages: list[dict[str, str]], index: DocumentIndex, chat: ChatFn
 
 
 def answer_open(question: str, index: DocumentIndex, settings: Settings, chat: ChatFn,
-                history: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                history: list[dict[str, Any]] | None = None, ask_title: bool = False) -> dict[str, Any]:
     """Free-form explanation grounded in the document, with verified citations."""
     full_limit = int(settings.get("context_chars"))
     retrieval_limit = int(settings.get("retrieval_chars"))
@@ -242,7 +243,7 @@ def answer_open(question: str, index: DocumentIndex, settings: Settings, chat: C
         context = index.build_context(query, full_limit, retrieval_limit, force, head_fallback=True)
         messages = [
             {"role": "system", "content": prompts.open_system_prompt()},
-            {"role": "user", "content": prompts.open_user_message(question, context.text, context.partial, history)},
+            {"role": "user", "content": prompts.open_user_message(question, context.text, context.partial, history, ask_title)},
         ]
         try:
             result = _run_open(messages, index, chat)
