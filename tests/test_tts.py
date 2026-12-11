@@ -113,6 +113,17 @@ class SynthesizeTests(unittest.TestCase):
         data, mime = tts.synthesize(PROFILE, "x", opener=_opener(wrapped, "application/json"))
         self.assertEqual((data, mime), (MP3, "audio/mpeg"))
 
+    def test_headerless_pcm_in_json_is_wrapped_as_wav(self):
+        pcm = bytes(range(256)) * 240            # 61440 bytes = 1.28 s of 16-bit mono PCM at 24 kHz
+        wrapped = json.dumps({"audio": base64.b64encode(pcm).decode(),
+                              "contentType": "audio/pcm", "duration": len(pcm) / 48000}).encode()
+        data, mime = tts.synthesize(PROFILE, "x", opener=_opener(wrapped, "application/json"))
+        self.assertEqual(mime, "audio/wav")
+        self.assertEqual(data[:4], b"RIFF")
+        self.assertEqual(data[8:12], b"WAVE")
+        self.assertEqual(data[44:], pcm)                              # the PCM payload is preserved
+        self.assertEqual(tts.pcm_rate(len(pcm) / 48000, len(pcm)), 24000)
+
     def test_an_answer_that_is_not_sound_is_an_error(self):
         with self.assertRaises(AppError) as cm:
             tts.synthesize(PROFILE, "x", opener=_opener(b'{"error": "nope"}', "application/json"))

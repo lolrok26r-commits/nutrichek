@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import struct
 import threading
 import urllib.error
 import urllib.request
@@ -27,6 +28,9 @@ CHUNK_CHARS = 800            # one request: short enough for the first sound to 
 MAX_TEXT_CHARS = 30_000      # one answer, upper bound (a safety net against reading a whole book by mistake)
 CACHE_LIMIT = 150 * 1024 * 1024
 SAMPLE_TEXT = "Витамин C участвует в синтезе коллагена."
+PCM_DEFAULT_RATE = 24_000     # polza.ai answers with header-less 16-bit PCM; 24 kHz is its usual rate
+PCM_CHANNELS = 1
+PCM_BITS = 16
 
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
 _SOFT_BREAK = re.compile(r"(?<=[,;:])\s+")
@@ -37,6 +41,14 @@ def default_voice(model_id: str) -> str:
     m = (model_id or "").lower()
     if "elevenlabs" in m:
         return "Rachel"
+    if "mai-voice" in m:
+        return "en-US-Harper:MAI-Voice-2"      # Microsoft MAI-Voice-2 (polza.ai)
+    if "gemini" in m and "tts" in m:
+        return "Kore"                           # Google Gemini TTS (polza.ai)
+    if "minimax" in m or "speech-2" in m:
+        return "English_expressive_narrator"    # MiniMax Speech (polza.ai)
+    if "deepgram" in m or "aura-2" in m:
+        return "aura-2-thalia-en"               # Deepgram Aura-2 (polza.ai)
     return "alloy"
 
 
@@ -95,6 +107,23 @@ def sniff_mime(data: bytes, header: str = "") -> str:
 def _looks_like_audio(data: bytes) -> bool:
     return (data[:3] == b"ID3" or data[:4] in (b"RIFF", b"OggS", b"fLaC") or data[4:8] == b"ftyp"
             or (len(data) > 1 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0))
+
+
+def pcm_rate(duration: float, nbytes: int, channels: int = PCM_CHANNELS, bits: int = PCM_BITS) -> int:
+    """The sample rate of header-less PCM, taken from the service's duration (falls back to 24 kHz)."""
+    if duration and duration > 0:
+        rate = round(nbytes / (duration * channels * (bits // 8)))
+        if 8000 <= rate <= 96000:
+            return rate
+    return PCM_DEFAULT_RATE
+
+
+def pcm_to_wav(pcm: bytes, rate: int, channels: int = PCM_CHANNELS, bits: int = PCM_BITS) -> bytes:
+    """Wrap header-less PCM in a WAV container so a browser can play it."""
+    block = channels * (bits // 8)
+    return (b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVE"
+            + b"fmt " + struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * block, block, bits)
+            + b"data" + struct.pack("<I", len(pcm)) + pcm)
 
 
 class SpeechCache:
@@ -180,14 +209,21 @@ def _http_error(code: int, body: str) -> Exception:
     return err("tts_bad_request")
 
 
-def _audio_from_json(raw: bytes) -> bytes | None:
-    """Some services wrap the sound in JSON as base64. Returns None when there is none."""
+def _audio_from_json(raw: bytes) -> tuple[bytes, str, float] | None:
+    """Some services wrap the sound in JSON as base64. polza.ai answers like
+    {"audio": "<base64 16-bit PCM>", "contentType": "audio/pcm", "duration": 1.8}.
+    Returns (audio, content_type, duration) or None."""
     try:
         obj = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         return None
     if not isinstance(obj, dict):
         return None
+    ctype = str(obj.get("contentType") or obj.get("content_type") or "").lower()
+    try:
+        duration = float(obj.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
     for key in ("audio", "audio_base64", "b64_json", "data"):
         val = obj.get(key)
         if isinstance(val, str) and len(val) > 100:
@@ -195,8 +231,8 @@ def _audio_from_json(raw: bytes) -> bytes | None:
                 data = base64.b64decode(val, validate=False)
             except ValueError:
                 continue
-            if _looks_like_audio(data):
-                return data
+            if data:
+                return data, ctype, duration
     return None
 
 
@@ -246,5 +282,10 @@ def synthesize(profile: dict[str, Any], text: str, timeout: float = 90,
         if wrapped is None:
             log.warning("TTS answer is not audio: %r", data[:200])
             raise err("tts_empty")
-        data = wrapped
+        data, _ctype, duration = wrapped
+        if not _looks_like_audio(data):
+            # Header-less PCM (polza.ai answers like this): wrap it in a WAV so it can be played.
+            rate = pcm_rate(duration, len(data))
+            log.info("Wrapping %d bytes of header-less PCM as WAV at %d Hz", len(data), rate)
+            data = pcm_to_wav(data, rate)
     return data, sniff_mime(data, header)

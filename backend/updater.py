@@ -34,6 +34,15 @@ TIMEOUT = 15
 # Notes shown by the version badge for a build that is not published as a GitHub release yet
 # (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
 LOCAL_NOTES: dict[str, str] = {
+    "1.3.67": (
+        "Что нового в этой версии:\n"
+        "- Починена озвучка на сервисе polza.ai: он отдаёт звук как «сырой» PCM без заголовка, и приложение его "
+        "отбрасывало с ошибкой «Сервис ответил без звука». Теперь такой звук оборачивается в WAV и проигрывается.\n"
+        "- Подставлены подходящие голоса по умолчанию для моделей озвучки polza.ai (Microsoft MAI-Voice-2, Gemini TTS, "
+        "MiniMax, Deepgram).\n"
+        "- Для русского языка выбирайте модель с русской озвучкой, например elevenlabs/eleven-v4: "
+        "у microsoft/mai-voice-2 русского голоса нет."
+    ),
     "1.3.66": (
         "Что нового в этой версии:\n"
         "- Озвучка ответов: кнопка «Слушать» под ответом (или Ctrl + Shift + L) читает вердикт, пояснение и цитату. "
