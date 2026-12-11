@@ -36,9 +36,12 @@ DEFAULTS: dict[str, Any] = {
     "prompt_session_title": "",  # custom instruction for naming a session ("" = the built-in one)
     "prompt_file_name": "",      # custom instruction for naming a file ("" = the built-in one)
     "name_files": True,          # give files a Russian name (for the person) and an English one (for the model)
+    # Reading aloud. The model id lives in the «voice» slot (model_id); without it the system voice is used.
+    # The slot's own key and address are used only when the slot is on, otherwise the main key and address speak.
+    "tts_voice": "",             # a voice of that model ("" = the model's usual one)
 }
 
-SLOT_IDS = ("service",)          # the extra key slots the app knows
+SLOT_IDS = ("service", "voice")  # the extra key slots the app knows. «voice»: the service that reads answers aloud
 
 
 def _blank_slot(slot_id: str) -> dict[str, Any]:
@@ -198,6 +201,8 @@ class Settings:
                     self._data[tk] = str(values[tk] or "").strip()[:2000]
             if "name_files" in values:
                 self._data["name_files"] = bool(values["name_files"])
+            if "tts_voice" in values:
+                self._data["tts_voice"] = str(values["tts_voice"] or "").strip()[:120]
             self._save()
 
     def _update_slots(self, items: list[Any]) -> None:
@@ -251,6 +256,21 @@ class Settings:
                         "price_in": slot["price_in"], "price_out": slot["price_out"], "source": "service"}
             return main
 
+    def voice_profile(self) -> dict[str, Any]:
+        """Key, address, model and voice for reading aloud. The «voice» slot brings its own key and address
+        when it is switched on; otherwise the main key and address are used. `model_id` is always the slot's."""
+        with self._lock:
+            slot = self.slot("voice")
+            own = bool(slot["enabled"] and slot["api_key"])
+            main_url = str(self._data["base_url"])
+            return {
+                "api_key": slot["api_key"] if own else self.api_key,
+                "base_url": (slot["base_url"] or main_url) if own else main_url,
+                "model_id": str(slot["model_id"] or ""),
+                "voice": str(self._data.get("tts_voice") or ""),
+                "source": "voice" if own else "main",
+            }
+
     # ---- UI view (the key is never sent in full) ----------------------
     def public(self) -> dict[str, Any]:
         with self._lock:
@@ -272,6 +292,8 @@ class Settings:
                 "prompt_session_title": str(self._data.get("prompt_session_title") or ""),
                 "prompt_file_name": str(self._data.get("prompt_file_name") or ""),
                 "name_files": bool(self._data.get("name_files", True)),
+                "tts_voice": str(self._data.get("tts_voice") or ""),
+                "tts_model": str(self.slot("voice")["model_id"] or ""),
                 "prompt_defaults": {"session_title": prompts.DEFAULT_TITLE_INSTRUCTION,
                                     "file_name": prompts.DEFAULT_FILE_NAME_INSTRUCTION},
             }

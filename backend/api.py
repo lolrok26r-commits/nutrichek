@@ -18,7 +18,7 @@ import uuid
 import webbrowser
 from typing import Any, Callable
 
-from . import __version__, describe, downloader, exporters, ocr, prompts, updater
+from . import __version__, describe, downloader, exporters, ocr, prompts, tts, updater
 from .history import build_history
 from .ai_client import AiClient, Usage
 from .batch import MAX_CLAIMS, answer_many, items_to_csv, items_to_docx, parse_claims, summarize
@@ -115,6 +115,7 @@ class Api:
         _pin, _pout = self._settings.get("price_in") or 0, self._settings.get("price_out") or 0
         if _pin or _pout:
             self._usage.stamp(_pin, _pout)      # freeze the already-counted days at the current prices
+        self._speech = tts.SpeechCache(os.path.join(base, "tts_cache"))
         self._window: Any = None
         self._gate = threading.BoundedSemaphore(MAX_PARALLEL_CALLS)
         self._indexes: dict[tuple, LibraryIndex] = {}
@@ -306,6 +307,66 @@ class Api:
         if slot not in SLOT_IDS:
             raise err("bad_settings")
         return self._settings.slot(slot)["api_key"]
+
+    # ------------------------------------------------------- reading aloud
+    def _voice_profile(self, values: dict[str, Any] | None = None) -> dict[str, Any]:
+        """The saved voice profile. Values typed on the settings page (`own`, key, address, model, voice) win,
+        so «Проверить озвучку» tries what is on the screen before it is saved."""
+        profile = self._settings.voice_profile()
+        if not values:
+            return profile
+        slot = self._settings.slot("voice")
+        main_url = str(self._settings.get("base_url") or "")
+        model = str(values.get("model_id") or "").strip() or profile["model_id"]
+        voice = str(values.get("voice") if values.get("voice") is not None else profile["voice"]).strip()
+        own = bool(values.get("own", slot["enabled"]))
+        if own:
+            key = str(values.get("api_key") or "").strip() or slot["api_key"]
+            base = str(values.get("base_url") or "").strip().rstrip("/") or slot["base_url"] or main_url
+        else:
+            key, base = self._settings.api_key, main_url
+        if base and not base.lower().startswith(("http://", "https://")):
+            raise err("bad_settings")
+        return {"api_key": key, "base_url": base, "model_id": model, "voice": voice, "source": "voice" if own else "main"}
+
+    @_safe
+    def tts_prepare(self, text: str) -> dict[str, Any]:
+        """Cut an answer into pieces for reading aloud. `cloud` is false when no voice model is chosen:
+        the page then reads with the system voice."""
+        text = str(text or "")
+        if len(text) > tts.MAX_TEXT_CHARS:
+            raise err("tts_too_long")
+        profile = self._voice_profile()
+        return {"chunks": tts.split_text(text), "cloud": bool(profile["model_id"] and profile["api_key"])}
+
+    def _speak(self, profile: dict[str, Any], text: str, use_cache: bool = True) -> dict[str, str]:
+        voice = profile["voice"] or tts.default_voice(profile["model_id"])
+        key = tts.SpeechCache.key(profile["model_id"], voice, text)
+        data = self._speech.get(key) if use_cache else None
+        if data is None:
+            data, mime = tts.synthesize(profile, text)
+            if use_cache:
+                self._speech.put(key, data)
+        else:
+            mime = tts.sniff_mime(data)
+        return {"audio": base64.b64encode(data).decode("ascii"), "mime": mime}
+
+    @_safe
+    def tts_chunk(self, text: str) -> dict[str, str]:
+        """One piece of text as sound ({audio: base64, mime}). A piece heard before comes from the disk cache."""
+        text = str(text or "").strip()
+        if not text:
+            raise err("empty_question")
+        return self._speak(self._voice_profile(), text[: tts.CHUNK_CHARS * 2])
+
+    @_safe
+    def tts_test(self, values: dict[str, Any] | None = None) -> dict[str, str]:
+        """A short sample with the voice settings typed on the page (nothing is cached)."""
+        return self._speak(self._voice_profile(values or {}), tts.SAMPLE_TEXT, use_cache=False)
+
+    @_safe
+    def tts_clear_cache(self) -> int:
+        return self._speech.clear()
 
     @_safe
     def balance(self) -> dict[str, Any] | None:

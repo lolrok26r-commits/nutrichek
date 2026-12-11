@@ -55,6 +55,10 @@
     chat: svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     spark: svg('<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/>'),
     chevron: svg('<path d="M6 9l6 6 6-6"/>'),
+    speaker: svg('<path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
+    pause: svg('<path d="M9 5.5v13M15 5.5v13"/>'),
+    play: svg('<path d="M8 5.5v13l10.5-6.5z"/>'),
+    stop: svg('<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>'),
     word: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 11l1.2 6 1.8-5 1.8 5 1.2-6"/>'),
     search: svg('<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>'),
     star: svg('<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z"/>'),
@@ -960,6 +964,210 @@
     return t.replace(/\*([^*\s][^*\n]*?)\*/g, '$1').replace(RT_STRAY, '').trim();
   }
 
+  /* ------------------------------------------------ reading aloud (v1.4)
+     «Слушать» under an answer. With a voice model chosen in Settings the service reads it (neural voice, piece
+     by piece: the next piece is fetched while the current one plays); without one the system voice reads it.
+     One reading at a time. The speed is applied here, in the player, so a recording is reused at any speed. */
+  const TTS_RATES = [1, 1.25, 1.5, 1.75, 2, 0.85];
+  const tts = { ctl: null };
+  const ttsRate = () => { const r = parseFloat(store.get('nc-tts-rate', '1')); return TTS_RATES.includes(r) ? r : 1; };
+  const ttsRateText = (r) => (r === 1 ? '1' : String(r).replace('.', ',')) + '×';
+  function speechClean(t) {
+    return String(t || '').replace(/Стр\./g, 'Страница').replace(/•/g, '').replace(/\s\|\s/g, ', ')
+      .replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
+  }
+  /* What is read: the verdict, the short explanation and the quote with its place. No «Вопрос:» and no note. */
+  function speechText(m) {
+    if (!m || m.kind === 'batch') return '';
+    const out = [];
+    if (m.kind === 'explain' || m.kind === 'chat') {
+      out.push(stripMarkup(m.text || ''));
+      (m.citations || []).forEach((c) => out.push('Цитата. ' + c.quote + (c.source_location ? '. ' + c.source_location + '.' : '')));
+    } else {
+      out.push(m.verdict === 'yes' ? 'Да. Подтверждается документом.' : m.verdict === 'no' ? 'Нет. В загруженном документе этого нет.' : '');
+      if (m.explanation) out.push(stripMarkup(m.explanation));
+      if (m.quote) out.push('Цитата. ' + m.quote + (m.source_location ? '. ' + m.source_location + '.' : ''));
+    }
+    return speechClean(out.filter(Boolean).join('\n'));
+  }
+  function ttsBlobUrl(d) {
+    const bin = atob(d.audio), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: d.mime || 'audio/mpeg' }));
+  }
+  function ttsStop() {
+    const c = tts.ctl;
+    if (!c) return;
+    tts.ctl = null;
+    c.dead = true;
+    try { if (c.audio) { c.audio.onended = null; c.audio.onerror = null; c.audio.pause(); c.audio.removeAttribute('src'); c.audio.load(); } } catch (e) { /* the player is gone anyway */ }
+    if (c.url) { try { URL.revokeObjectURL(c.url); } catch (e) { /* ignore */ } }
+    try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    c.set('idle');
+  }
+  function ttsFail(c, text) {
+    if (tts.ctl === c) ttsStop();
+    toast(text || 'Не удалось озвучить.');
+  }
+  function ttsPauseToggle(c) {
+    if (c.state === 'playing') {
+      c.paused = true;
+      if (c.audio) c.audio.pause(); else if ('speechSynthesis' in window) window.speechSynthesis.pause();
+      c.set('paused');
+    } else if (c.state === 'paused') {
+      c.paused = false;
+      if (c.audio) c.audio.play().catch(() => {}); else if ('speechSynthesis' in window) window.speechSynthesis.resume();
+      c.set('playing');
+    }
+  }
+  const ttsWait = (ms) => new Promise((r) => setTimeout(r, ms));
+  function ttsFetch(c, i) {                                       // a promise of the sound of piece i (asked once)
+    if (!c.pre[i]) {
+      c.pre[i] = call('tts_chunk', c.chunks[i]).then((r) => {
+        if (!r.ok) throw new Error(r.error);
+        return ttsBlobUrl(r.data);
+      });
+      c.pre[i].catch(() => {});                                   // an unused failure must not reach the console
+    }
+    return c.pre[i];
+  }
+  function ttsPlayUrl(c, url) {
+    return new Promise((resolve, reject) => {
+      const a = new Audio(url);
+      c.audio = a;
+      c.url = url;
+      a.playbackRate = ttsRate();
+      a.onended = () => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } c.url = null; resolve(); };
+      a.onerror = () => reject(new Error('Не удалось воспроизвести звук.'));
+      a.ontimeupdate = () => { if (a.duration) c.set(c.state, (c.i + a.currentTime / a.duration) / c.chunks.length); };
+      a.play().then(() => c.set('playing', c.i / c.chunks.length)).catch(() => reject(new Error('Не удалось воспроизвести звук.')));
+    });
+  }
+  async function ttsCloud(c) {
+    try {
+      for (c.i = 0; c.i < c.chunks.length; c.i++) {
+        if (c.dead) return;
+        const now = ttsFetch(c, c.i);
+        if (c.i + 1 < c.chunks.length) ttsFetch(c, c.i + 1);      // the next piece is made while this one plays
+        c.set('loading');
+        const url = await now;
+        if (c.dead) { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } return; }
+        while (c.paused && !c.dead) await ttsWait(120);
+        if (c.dead) return;
+        await ttsPlayUrl(c, url);
+      }
+      if (tts.ctl === c) ttsStop();
+    } catch (e) {
+      if (!c.dead) ttsFail(c, e && e.message);
+    }
+  }
+  function ttsSmallPieces(chunks) {                               // the system voice stops on long phrases: sentences only
+    const out = [];
+    chunks.forEach((t) => (t.match(/[^.!?…\n]+[.!?…]*/g) || [t]).forEach((s) => { s = s.trim(); if (s) out.push(s); }));
+    return out;
+  }
+  function ttsRuVoice() {                                         // the list of voices may fill in a moment after start
+    const pick = () => window.speechSynthesis.getVoices().find((v) => /^ru/i.test(v.lang));
+    return new Promise((resolve) => {
+      const v = pick();
+      if (v || !('speechSynthesis' in window)) return resolve(v || null);
+      const done = () => { window.speechSynthesis.onvoiceschanged = null; resolve(pick() || null); };
+      window.speechSynthesis.onvoiceschanged = done;
+      setTimeout(done, 1200);
+    });
+  }
+  async function ttsSystem(c) {
+    if (!('speechSynthesis' in window)) return ttsFail(c, 'В этой системе нет встроенной озвучки. Подключите голос в разделе «Озвучка» настроек.');
+    const voice = await ttsRuVoice();
+    if (c.dead) return;
+    if (!voice) return ttsFail(c, 'В системе нет русского голоса. Добавьте его в настройках Windows (Время и язык → Речь) или выберите модель озвучки в настройках приложения.');
+    const pieces = ttsSmallPieces(c.chunks);
+    c.chunks = pieces;
+    for (c.i = 0; c.i < pieces.length; c.i++) {
+      if (c.dead) return;
+      await new Promise((resolve) => {
+        const u = new SpeechSynthesisUtterance(pieces[c.i]);
+        u.voice = voice;
+        u.lang = voice.lang;
+        u.rate = ttsRate();
+        u.onstart = () => c.set(c.paused ? 'paused' : 'playing', c.i / pieces.length);
+        u.onend = resolve;
+        u.onerror = resolve;
+        window.speechSynthesis.speak(u);
+      });
+    }
+    if (tts.ctl === c && !c.dead) ttsStop();
+  }
+  async function ttsStart(text, set, owner) {
+    ttsStop();
+    const c = { dead: false, state: 'loading', paused: false, chunks: [], i: 0, pre: {}, audio: null, url: null, owner,
+      set(state, frac) { this.state = state; set(state, frac); } };
+    tts.ctl = c;
+    c.set('loading');
+    const r = await call('tts_prepare', text);
+    if (c.dead) return;
+    if (!r.ok) return ttsFail(c, r.error);
+    c.chunks = r.data.chunks;
+    if (!c.chunks.length) return ttsFail(c, 'В этом ответе нечего озвучивать.');
+    if (r.data.cloud) ttsCloud(c); else ttsSystem(c);
+  }
+  /* The buttons: «Слушать» (becomes «Пауза» / «Продолжить»), the speed and «Стоп» (the last two only while reading). */
+  function listenEl(getText, node) {
+    const wrap = el('span', 'a-listen');
+    wrap.dataset.state = 'idle';
+    const main = el('button', 'a-tool a-listen-main', `<span class="ico">${ICONS.speaker}</span><span class="lbl">Слушать</span><i class="eq" aria-hidden="true"><b></b><b></b><b></b></i>`);
+    main.type = 'button';
+    main.title = 'Прочитать ответ вслух';
+    const rate = el('button', 'a-tool a-rate', ttsRateText(ttsRate()));
+    rate.type = 'button';
+    rate.title = 'Скорость чтения';
+    const stop = el('button', 'a-tool a-stop', ICONS.stop);
+    stop.type = 'button';
+    stop.title = 'Остановить';
+    stop.setAttribute('aria-label', 'Остановить чтение');
+    const labels = { idle: ['speaker', 'Слушать', 'Прочитать ответ вслух'], loading: ['speaker', 'Готовлю…', 'Отменить'],
+      playing: ['pause', 'Пауза', 'Поставить на паузу'], paused: ['play', 'Продолжить', 'Продолжить чтение'] };
+    const set = (state, frac) => {
+      wrap.dataset.state = state;
+      const [icon, label, title] = labels[state] || labels.idle;
+      $('.ico', main).innerHTML = ICONS[icon];
+      $('.lbl', main).textContent = label;
+      main.title = title;
+      main.setAttribute('aria-label', title);
+      node.classList.toggle('speaking', state !== 'idle');
+      if (state === 'idle') node.style.removeProperty('--listen');
+      else if (typeof frac === 'number') node.style.setProperty('--listen', Math.round(Math.min(1, Math.max(0, frac)) * 100) + '%');
+      rate.textContent = ttsRateText(ttsRate());
+    };
+    const toggle = () => {
+      const c = tts.ctl;
+      if (c && c.owner === wrap) { if (c.state === 'loading') ttsStop(); else ttsPauseToggle(c); return; }
+      const text = getText();
+      if (!text) return toast('В этом ответе нечего озвучивать.');
+      ttsStart(text, set, wrap);
+    };
+    main.addEventListener('click', toggle);
+    stop.addEventListener('click', ttsStop);
+    rate.addEventListener('click', () => {
+      const next = TTS_RATES[(TTS_RATES.indexOf(ttsRate()) + 1) % TTS_RATES.length];
+      store.set('nc-tts-rate', String(next));
+      rate.textContent = ttsRateText(next);
+      const c = tts.ctl;
+      if (c && c.audio) c.audio.playbackRate = next;               // the sound changes at once; the system voice from the next sentence
+    });
+    wrap.append(main, rate, stop);
+    node._listen = toggle;
+    return wrap;
+  }
+  function listenLastAnswer() {
+    if (tts.ctl) return ttsStop();
+    const nodes = [...document.querySelectorAll('#thread .msg.a')].filter((n) => typeof n._listen === 'function');
+    const last = nodes[nodes.length - 1];
+    if (!last) return toast('Пока нечего озвучивать.');
+    last._listen();
+  }
+  window.addEventListener('pagehide', ttsStop);
+
   /* ----------------------------------------------- answer tools (v1.1) */
   const VERDICT_WORD = { yes: 'Да', no: 'Нет', unclear: 'Нужно уточнить', error: 'Ошибка', skipped: 'Не проверено', pending: '' };
   function answerText(m, qText) {
@@ -1016,6 +1224,7 @@
     const row = el('div', 'a-tools');
     const text = () => answerText(m, qText);
     node._copy = text;
+    if (m.kind !== 'batch') row.append(listenEl(() => speechText(m), node));
 
     const copy = toolBtn('copy', 'Копировать', 'Скопировать ответ вместе с цитатой и местом');
     copy.addEventListener('click', async () => {
@@ -1417,6 +1626,7 @@
     return n;
   }
   function renderThread(messages) {
+    ttsStop();
     const th = $('#thread');
     th.innerHTML = '';
     if (!messages.length) { th.append(emptyState()); return; }
@@ -3285,7 +3495,7 @@
   const HOTKEYS = [
     ['Ctrl + N', 'Новая сессия'], ['Ctrl + F', 'Поиск по истории'], ['Ctrl + L', 'Поле вопроса'],
     ['Ctrl + K', 'Командная палитра'], ['Ctrl + Z', 'Вернуть удалённую сессию (5 секунд)'], ['Ctrl + B', 'Проверка списка'], ['Ctrl + 1 / 2', 'Режим «Проверка» / «Объяснение»'],
-    ['Ctrl + Shift + C', 'Скопировать последний ответ'], ['Ctrl + E', 'Сохранить сессию'],
+    ['Ctrl + Shift + C', 'Скопировать последний ответ'], ['Ctrl + Shift + L', 'Озвучить последний ответ / стоп'], ['Ctrl + E', 'Сохранить сессию'],
     ['Alt + ↑ / ↓', 'Предыдущая / следующая сессия'], ['Ctrl + Shift + D', 'Сменить тему'],
     ['Ctrl + + / − / 0', 'Размер интерфейса'], ['Ctrl + ,', 'Настройки'], ['Esc', 'Закрыть панель'],
   ];
@@ -3320,7 +3530,9 @@
       case 'KeyN': if (!e.shiftKey) return done(newSession); break;
       case 'KeyF': if (!e.shiftKey) return done(() => openSide('search')); break;
       case 'KeyE': if (!e.shiftKey) return done(() => openSide('export')); break;
-      case 'KeyL': if (!e.shiftKey) return done(() => { closeSide(); if (!activeRun()) qInput.focus(); }); break;
+      case 'KeyL':
+        if (e.shiftKey) return done(listenLastAnswer);
+        return done(() => { closeSide(); if (!activeRun()) qInput.focus(); });
       case 'KeyK': if (!e.shiftKey) return done(openPalette); break;
       case 'KeyZ': if (!e.shiftKey && undoId && !/^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName)) return done(undoDelete); break;
       case 'KeyB': if (!e.shiftKey) return done(() => (S.batchOpen ? closeBatch() : openBatch())); break;
@@ -3959,6 +4171,7 @@
   const settingsPanel = $('#settings');
   function fillSettings() {
     buildExtraKeys();
+    buildVoice();
     const s = S.settings;
     $('#model-id').value = s.model_id;
     $('#base-url').value = s.base_url;
@@ -3980,6 +4193,7 @@
     $('#price-in').value = s.price_in ? String(s.price_in) : store.get('nc-price-in', '');
     $('#price-out').value = s.price_out ? String(s.price_out) : store.get('nc-price-out', '');
     fillExtraKeys();
+    fillVoice();
     fillHotkeys();
     setResult('');
   }
@@ -4204,6 +4418,126 @@
   }
 
 
+  /* ------------------------------------------------------ voice settings (v1.4)
+     The «Озвучка» block of the settings page: the model that reads answers aloud, its voice, and, when it lives
+     at another service than the chat, its own key and address. The model id is saved in the «voice» key slot. */
+  const VC = 'voice';
+  const VC_PRESETS = [
+    { label: 'Polza · ElevenLabs', model: 'elevenlabs/text-to-speech-turbo-2-5', voice: 'Rachel', url: 'https://polza.ai/api/v1' },
+    { label: 'Polza · OpenAI', model: 'openai/tts-1', voice: 'alloy', url: 'https://polza.ai/api/v1' },
+  ];
+  const vcSlot = () => ((S.settings && S.settings.extra_keys) || []).find((x) => x.id === VC) || { id: VC, enabled: false, has_key: false, key_mask: '', base_url: '', model_id: '' };
+  function buildVoice() {
+    if ($('#vc-block') || !$('#xk-block')) return;
+    const st = document.createElement('style');
+    st.textContent = `
+      .vc-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+      .vc-chip { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-2); font-size: 12.5px; transition: color .3s var(--ease), border-color .3s var(--ease), box-shadow .4s var(--ease); }
+      .vc-chip:hover { color: var(--accent); border-color: var(--accent); box-shadow: 0 0 18px var(--glow); }
+      #vc-own-box { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .5s var(--ease); }
+      #vc-own-box > div { overflow: hidden; min-height: 0; }
+      #vc-own-box[data-open="1"] { grid-template-rows: 1fr; }
+      @media (prefers-reduced-motion: reduce) { #vc-own-box { transition: none; } }`;
+    document.head.appendChild(st);
+    const block = el('div', 'vc-block');
+    block.id = 'vc-block';
+    block.innerHTML = `
+      <div class="divider"><b class="dot"></b><span>Озвучка</span></div>
+      <div class="set-group">
+        <p class="hint">Кнопка «Слушать» под ответом читает его вслух. Пока модель не выбрана, читает голос системы. Голос нейросети звучит живее, но платный: каждый ответ озвучивается один раз, потом берётся с диска.</p>
+        <div class="xk-row"><label class="lbl" for="vc-model">Модель озвучки</label>
+          <div class="field"><input id="vc-model" type="text" autocomplete="off" spellcheck="false" placeholder="Пусто: голос системы"></div>
+          <div class="vc-presets" id="vc-presets"></div></div>
+        <div class="xk-row"><label class="lbl" for="vc-voice">Голос</label>
+          <div class="field"><input id="vc-voice" type="text" autocomplete="off" spellcheck="false" placeholder="Пусто: стандартный для модели"></div></div>
+        <div class="xk-row"><label class="xk-line" for="vc-own" style="cursor:pointer"><span class="xk-sw"><input id="vc-own" type="checkbox"><span></span></span>
+            <span>Озвучка у другого сервиса: свой ключ и адрес</span></label></div>
+        <div id="vc-own-box"><div>
+          <div class="xk-row"><label class="lbl" for="vc-key">Ключ API озвучки</label>
+            <div class="field"><input id="vc-key" type="password" autocomplete="off" spellcheck="false"></div></div>
+          <div class="xk-row"><label class="lbl" for="vc-url">Адрес сервиса озвучки</label>
+            <div class="field"><input id="vc-url" type="text" autocomplete="off" spellcheck="false"></div></div>
+        </div></div>
+        <div class="xk-row xk-line"><button id="vc-test" class="btn btn-soft sm" type="button">Проверить озвучку</button>
+          <button id="vc-clear" class="kb-link" type="button">Удалить сохранённые записи</button><span id="vc-result" class="result"></span></div>
+      </div>`;
+    $('#xk-block').after(block);
+    const presets = $('#vc-presets');
+    VC_PRESETS.forEach((p) => {
+      const b = el('button', 'vc-chip', p.label);
+      b.type = 'button';
+      b.title = p.model + ', голос ' + p.voice;
+      b.addEventListener('click', () => vcPreset(p));
+      presets.append(b);
+    });
+    $('#vc-own').addEventListener('change', vcOwn);
+    $('#vc-test').addEventListener('click', vcTest);
+    $('#vc-clear').addEventListener('click', vcClear);
+  }
+  function vcOwn() { $('#vc-own-box').dataset.open = $('#vc-own').checked ? '1' : '0'; }
+  function setVc(text, kind) {
+    const r = $('#vc-result');
+    r.classList.remove('show');
+    if (!text) return;
+    setTimeout(() => { r.textContent = text; r.className = 'result ' + (kind || '') + ' show'; }, 120);
+  }
+  function vcPreset(p) {
+    $('#vc-model').value = p.model;
+    $('#vc-voice').value = p.voice;
+    const main = String(($('#base-url') || {}).value || S.settings.base_url || '');
+    const sameService = (() => { try { return new URL(main).hostname === new URL(p.url).hostname; } catch (e) { return false; } })();
+    $('#vc-own').checked = !sameService;                          // the chat is at another service: the voice needs its own key
+    $('#vc-url').value = sameService ? '' : p.url;
+    vcOwn();
+    setVc(sameService ? 'Подставлено. Озвучка пойдёт через ваш основной ключ. Нажмите «Сохранить».'
+      : 'Подставлено. Чат идёт через другой сервис, поэтому вставьте ключ для озвучки и нажмите «Сохранить».', 'ok');
+    if (!sameService) setTimeout(() => $('#vc-key').focus(), 400);
+  }
+  function fillVoice() {
+    if (!$('#vc-block')) return;
+    const s = S.settings, slot = vcSlot();
+    $('#vc-model').value = slot.model_id || '';
+    $('#vc-voice').value = s.tts_voice || '';
+    $('#vc-own').checked = !!slot.enabled;
+    $('#vc-key').value = '';
+    $('#vc-key').placeholder = slot.has_key ? slot.key_mask + '  (сохранён, вставьте новый, чтобы заменить)' : 'Вставьте ключ';
+    $('#vc-url').value = slot.base_url || '';
+    $('#vc-url').placeholder = s.base_url || '';
+    vcOwn();
+    setVc('');
+  }
+  /* Adds the voice settings to the values the page saves. */
+  function voiceMerge(v) {
+    if (!$('#vc-block')) return v;
+    const slot = { id: VC, enabled: $('#vc-own').checked, base_url: $('#vc-own').checked ? $('#vc-url').value.trim() : '', model_id: $('#vc-model').value.trim() };
+    const key = $('#vc-key').value.trim();
+    if (key) slot.api_key = key;
+    v.extra_keys = [...(v.extra_keys || []), slot];
+    v.tts_voice = $('#vc-voice').value.trim();
+    return v;
+  }
+  async function vcTest() {
+    const btn = $('#vc-test');
+    ttsStop();
+    btn.disabled = true;
+    setVc('Запрашиваю образец…');
+    const own = $('#vc-own').checked;
+    const r = await call('tts_test', { own, api_key: $('#vc-key').value.trim(), base_url: $('#vc-url').value.trim(),
+      model_id: $('#vc-model').value.trim(), voice: $('#vc-voice').value.trim() });
+    btn.disabled = false;
+    if (!r.ok) return setVc(r.error, 'bad');
+    try {
+      const url = ttsBlobUrl(r.data), a = new Audio(url);
+      a.onended = () => URL.revokeObjectURL(url);
+      await a.play();
+      setVc('Работает. Если слышите голос, нажмите «Сохранить».', 'ok');
+    } catch (e) { setVc('Сервис ответил, но звук не воспроизвёлся. Попробуйте другую модель.', 'bad'); }
+  }
+  async function vcClear() {
+    const r = await call('tts_clear_cache');
+    setVc(r.ok ? (r.data ? 'Удалено записей: ' + r.data + '.' : 'Сохранённых записей нет.') : r.error, r.ok ? 'ok' : 'bad');
+  }
+
   function setResult(text, kind) {
     const r = $('#test-result');
     r.classList.remove('show');
@@ -4245,7 +4579,7 @@
     };
     const key = $('#key-input').value.trim();
     if (key) v.api_key = key;
-    return Object.assign(v, extraValues());
+    return voiceMerge(Object.assign(v, extraValues()));
   }
   async function testConnection() {
     const btn = $('#test-conn');
