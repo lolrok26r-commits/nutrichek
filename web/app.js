@@ -55,7 +55,9 @@
     chat: svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
     spark: svg('<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/>'),
     chevron: svg('<path d="M6 9l6 6 6-6"/>'),
-    speaker: svg('<path d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'),
+    speaker: svg('<path class="sp-body" d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z"/><path class="sp-w1" d="M15.4 9.3a3.7 3.7 0 0 1 0 5.4"/><path class="sp-w2" d="M18.3 6.6a7.6 7.6 0 0 1 0 10.8"/>'),
+    coin: svg('<circle class="co-r" cx="12" cy="12" r="8.5"/><path class="co-p" d="M10 16.6V7.8h3.1a2.3 2.3 0 0 1 0 4.6H10M8.9 14.4h4.9"/>'),
+    wave: svg('<path class="wv-1" d="M4 10v4"/><path class="wv-2" d="M8 6.5v11"/><path class="wv-3" d="M12 3.5v17"/><path class="wv-4" d="M16 7.5v9"/><path class="wv-5" d="M20 10v4"/>'),
     pause: svg('<path d="M9 5.5v13M15 5.5v13"/>'),
     play: svg('<path d="M8 5.5v13l10.5-6.5z"/>'),
     stop: svg('<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>'),
@@ -964,29 +966,36 @@
     return t.replace(/\*([^*\s][^*\n]*?)\*/g, '$1').replace(RT_STRAY, '').trim();
   }
 
-  /* ------------------------------------------------ reading aloud (v1.4)
-     «Слушать» under an answer. With a voice model chosen in Settings the service reads it (neural voice, piece
-     by piece: the next piece is fetched while the current one plays); without one the system voice reads it.
-     One reading at a time. The speed is applied here, in the player, so a recording is reused at any speed. */
+  /* ------------------------------------------------ reading aloud (v1.5)
+     «Слушать» under an answer. With a voice model chosen in Settings the service reads it (neural voice, piece by
+     piece: the next piece is made while the current one plays); without one the system voice reads it, for free.
+     A paid reading is confirmed first: the window shows the characters and the price (pieces already on disk are
+     free) and the daily limit. One reading at a time. The speed is applied here, in the player, so a recording is
+     reused at any speed. What was really paid is shown after the reading and counted in the statistics. */
   const TTS_RATES = [1, 1.25, 1.5, 1.75, 2, 0.85];
-  const tts = { ctl: null };
+  const tts = { ctl: null, pop: null };
   const ttsRate = () => { const r = parseFloat(store.get('nc-tts-rate', '1')); return TTS_RATES.includes(r) ? r : 1; };
   const ttsRateText = (r) => (r === 1 ? '1' : String(r).replace('.', ',')) + '×';
+  const ttsReady = () => !!(S.settings && S.settings.tts_ready && S.settings.tts_model);
+  const fmtSigns = (n) => fmtNum(n) + '\u00A0' + plural(n, ['знак', 'знака', 'знаков']);
+  const fmtMins = (m) => (m < 0.1 ? 'меньше 0,1 мин' : String(m).replace('.', ',') + ' мин');
+  function syncTtsFlag() { document.documentElement.dataset.tts = ttsReady() ? '1' : '0'; }
   function speechClean(t) {
     return String(t || '').replace(/Стр\./g, 'Страница').replace(/•/g, '').replace(/\s\|\s/g, ', ')
       .replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
   }
-  /* What is read: the verdict, the short explanation and the quote with its place. No «Вопрос:» and no note. */
+  /* What is read: the verdict, the short explanation and (if switched on) the quote with its place. */
   function speechText(m) {
     if (!m || m.kind === 'batch') return '';
+    const quotes = !S.settings || S.settings.tts_read_quote !== false;
     const out = [];
     if (m.kind === 'explain' || m.kind === 'chat') {
       out.push(stripMarkup(m.text || ''));
-      (m.citations || []).forEach((c) => out.push('Цитата. ' + c.quote + (c.source_location ? '. ' + c.source_location + '.' : '')));
+      if (quotes) (m.citations || []).forEach((c) => out.push('Цитата. ' + c.quote + (c.source_location ? '. ' + c.source_location + '.' : '')));
     } else {
       out.push(m.verdict === 'yes' ? 'Да. Подтверждается документом.' : m.verdict === 'no' ? 'Нет. В загруженном документе этого нет.' : '');
       if (m.explanation) out.push(stripMarkup(m.explanation));
-      if (m.quote) out.push('Цитата. ' + m.quote + (m.source_location ? '. ' + m.source_location + '.' : ''));
+      if (quotes && m.quote) out.push('Цитата. ' + m.quote + (m.source_location ? '. ' + m.source_location + '.' : ''));
     }
     return speechClean(out.filter(Boolean).join('\n'));
   }
@@ -995,7 +1004,7 @@
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return URL.createObjectURL(new Blob([bytes], { type: d.mime || 'audio/mpeg' }));
   }
-  function ttsStop() {
+  function ttsStop(silent) {
     const c = tts.ctl;
     if (!c) return;
     tts.ctl = null;
@@ -1004,9 +1013,11 @@
     if (c.url) { try { URL.revokeObjectURL(c.url); } catch (e) { /* ignore */ } }
     try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
     c.set('idle');
+    if (c.paid > 0 && c.spent) { c.spent(c.paid, c.chars); c.paid = 0; }
+    if (!silent && c.started) announce('Озвучка остановлена');
   }
   function ttsFail(c, text) {
-    if (tts.ctl === c) ttsStop();
+    if (tts.ctl === c) ttsStop(true);
     toast(text || 'Не удалось озвучить.');
   }
   function ttsPauseToggle(c) {
@@ -1025,6 +1036,8 @@
     if (!c.pre[i]) {
       c.pre[i] = call('tts_chunk', c.chunks[i]).then((r) => {
         if (!r.ok) throw new Error(r.error);
+        c.paid += r.data.cost || 0;                               // paid when made, even if the person stops before it is heard
+        c.chars += r.data.cached ? 0 : (r.data.chars || 0);
         return ttsBlobUrl(r.data);
       });
       c.pre[i].catch(() => {});                                   // an unused failure must not reach the console
@@ -1040,7 +1053,8 @@
       a.onended = () => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } c.url = null; resolve(); };
       a.onerror = () => reject(new Error('Не удалось воспроизвести звук.'));
       a.ontimeupdate = () => { if (a.duration) c.set(c.state, (c.i + a.currentTime / a.duration) / c.chunks.length); };
-      a.play().then(() => c.set('playing', c.i / c.chunks.length)).catch(() => reject(new Error('Не удалось воспроизвести звук.')));
+      a.play().then(() => { if (!c.started) { c.started = true; announce('Озвучка началась'); } c.set('playing', c.i / c.chunks.length); })
+        .catch(() => reject(new Error('Не удалось воспроизвести звук.')));
     });
   }
   async function ttsCloud(c) {
@@ -1090,7 +1104,7 @@
         u.voice = voice;
         u.lang = voice.lang;
         u.rate = ttsRate();
-        u.onstart = () => c.set(c.paused ? 'paused' : 'playing', c.i / pieces.length);
+        u.onstart = () => { if (!c.started) { c.started = true; announce('Озвучка началась'); } c.set(c.paused ? 'paused' : 'playing', c.i / pieces.length); };
         u.onend = resolve;
         u.onerror = resolve;
         window.speechSynthesis.speak(u);
@@ -1098,26 +1112,133 @@
     }
     if (tts.ctl === c && !c.dead) ttsStop();
   }
-  async function ttsStart(text, set, owner) {
-    ttsStop();
-    const c = { dead: false, state: 'loading', paused: false, chunks: [], i: 0, pre: {}, audio: null, url: null, owner,
-      set(state, frac) { this.state = state; set(state, frac); } };
+  /* est: the answer of tts_estimate (its pieces and whether the voice is the service's). */
+  function ttsStart(est, set, owner, spent) {
+    ttsStop(true);
+    const c = { dead: false, started: false, state: 'loading', paused: false, chunks: est.chunks.slice(), i: 0, pre: {}, audio: null, url: null,
+      owner, paid: 0, chars: 0, spent, set(state, frac) { this.state = state; set(state, frac); } };
     tts.ctl = c;
     c.set('loading');
-    const r = await call('tts_prepare', text);
-    if (c.dead) return;
-    if (!r.ok) return ttsFail(c, r.error);
-    c.chunks = r.data.chunks;
-    if (!c.chunks.length) return ttsFail(c, 'В этом ответе нечего озвучивать.');
-    if (r.data.cloud) ttsCloud(c); else ttsSystem(c);
+    if (est.cloud) ttsCloud(c); else ttsSystem(c);
   }
-  /* The buttons: «Слушать» (becomes «Пауза» / «Продолжить»), the speed and «Стоп» (the last two only while reading). */
-  function listenEl(getText, node) {
+
+  /* ---- the confirmation window: what will be paid, before it is paid ---- */
+  function ttsPopClose(result) {
+    const p = tts.pop;
+    if (!p) return;
+    tts.pop = null;
+    p.node.classList.add('closing');
+    document.removeEventListener('keydown', p.onKey, true);
+    document.removeEventListener('pointerdown', p.onDown, true);
+    window.removeEventListener('resize', p.onAway);
+    document.removeEventListener('scroll', p.onScroll, true);
+    setTimeout(() => p.node.remove(), reduced ? 0 : 260);
+    p.resolve(result);
+  }
+  function ttsPopPlace(node, anchor) {
+    const r = anchor.getBoundingClientRect(), w = node.offsetWidth, h = node.offsetHeight;
+    const left = Math.max(12, Math.min(r.left, window.innerWidth - w - 12));
+    const below = window.innerHeight - r.bottom - 14, up = below < h + 6 && r.top > below;
+    node.style.left = left + 'px';
+    node.style.top = Math.max(12, up ? r.top - h - 10 : r.bottom + 10) + 'px';
+    node.classList.toggle('up', up);
+    node.style.setProperty('--ox', Math.max(18, Math.min(w - 18, r.left + r.width / 2 - left)) + 'px');
+  }
+  /* Resolves to {action: 'play' | 'download', est} or null (cancelled). */
+  function ttsPop(est, anchor, primary) {
+    ttsPopClose(null);
+    return new Promise((resolve) => {
+      const node = el('div', 'tts-pop');
+      node.setAttribute('role', 'dialog');
+      node.setAttribute('aria-label', 'Подтверждение озвучки');
+      node.innerHTML = `
+        <div class="tp-head"><span class="tp-coin">${ICONS.coin}</span><b>Озвучить ответ?</b></div>
+        <div class="tp-meta"><span class="tp-chars"></span><i></i><span class="tp-mins"></span></div>
+        <div class="tp-cost"><small>Примерная стоимость</small><b class="tp-rub">—</b></div>
+        <div class="tp-notes"></div>
+        <div class="tp-limit" hidden><div class="tp-bar"><i></i></div><span></span></div>
+        <div class="tp-actions"></div>`;
+      $('.tp-chars', node).textContent = fmtSigns(est.chars);
+      $('.tp-mins', node).textContent = '≈ ' + fmtMins(est.minutes);
+      const notes = $('.tp-notes', node);
+      const note = (text, cls) => { const p = el('p', 'tp-note' + (cls ? ' ' + cls : '')); p.textContent = text; notes.append(p); };
+      if (est.has_price) countUp($('.tp-rub', node), est.cost, (x) => fmtRub(x, true));
+      else note('Цена озвучки не указана, поэтому стоимость не посчитать. Укажите её в настройках, раздел «Озвучка».', 'warn');
+      if (est.cached_chars > 0) note(`Уже на диске: ${fmtSigns(est.cached_chars)}. За них платить второй раз не нужно.`, 'ok');
+      if (est.model) note(est.model + (est.voice ? ' · голос ' + est.voice : ''), 'dim');
+      if (est.limit > 0) {
+        const lim = $('.tp-limit', node);
+        lim.hidden = false;
+        const use = est.today + est.cost;
+        lim.style.setProperty('--w', Math.min(100, (use / est.limit) * 100) + '%');
+        lim.classList.toggle('over', est.over_limit);
+        $('span', lim).textContent = est.over_limit
+          ? `Не хватает дневного лимита: ${fmtRub(est.today)} из ${fmtRub(est.limit)} уже потрачено. Лимит меняется в настройках.`
+          : `Сегодня ${fmtRub(est.today)} из ${fmtRub(est.limit)}, после этого будет ${fmtRub(use)}.`;
+      }
+      const actions = $('.tp-actions', node);
+      const mk = (act, label, icon, cls) => {
+        const b = el('button', 'btn sm ' + cls, `${ICONS[icon]}<span></span>`);
+        b.type = 'button';
+        $('span', b).textContent = label;
+        b.disabled = est.over_limit;
+        b.addEventListener('click', () => ttsPopClose({ action: act, est }));
+        return b;
+      };
+      const play = mk('play', 'Озвучить', 'play', primary === 'download' ? 'btn-soft' : 'btn-primary');
+      const buttons = [play];
+      if (ttsReady()) buttons.push(mk('download', 'Скачать MP3', 'download', primary === 'download' ? 'btn-primary' : 'btn-soft'));
+      const cancel = el('button', 'kb-link tp-cancel', 'Отмена');
+      cancel.type = 'button';
+      cancel.addEventListener('click', () => ttsPopClose(null));
+      actions.append(...(primary === 'download' ? buttons.reverse() : buttons), cancel);
+      const onKey = (e) => {
+        if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); ttsPopClose(null); }
+        else if (e.key === 'Tab') {                                 // the focus stays inside the window
+          const f = [...node.querySelectorAll('button:not(:disabled)')];
+          if (!f.length) return;
+          const first = f[0], last = f[f.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+        }
+      };
+      const onDown = (e) => { if (!node.contains(e.target) && !anchor.contains(e.target)) ttsPopClose(null); };
+      const onAway = () => ttsPopClose(null);
+      const onScroll = (e) => { if (!node.contains(e.target)) ttsPopClose(null); };
+      tts.pop = { node, anchor, resolve, onKey, onDown, onAway, onScroll };
+      document.body.append(node);
+      ttsPopPlace(node, anchor);
+      document.addEventListener('keydown', onKey, true);
+      document.addEventListener('pointerdown', onDown, true);
+      window.addEventListener('resize', onAway);
+      document.addEventListener('scroll', onScroll, true);
+      requestAnimationFrame(() => { const first = node.querySelector('.tp-actions .btn:not(:disabled)') || node.querySelector('.tp-cancel'); if (first) first.focus({ preventScroll: true }); });
+    });
+  }
+  /* The gate before a reading: asks the price; opens the window only when money is really at stake.
+     Resolves to {action, est} or null. */
+  async function ttsGate(text, anchor, primary) {
+    const r = await call('tts_estimate', text);
+    if (!r.ok) { toast(r.error); return null; }
+    const est = r.data;
+    if (!est.chars) { toast('В этом ответе нечего озвучивать.'); return null; }
+    if (!est.cloud) {
+      if (primary === 'download') { toast('Чтобы скачать звук, выберите модель озвучки в настройках.'); return null; }
+      return { action: 'play', est };                              // the system voice is free
+    }
+    if (!est.over_limit && (est.billable_chars === 0 || !est.confirm)) return { action: primary, est };
+    return ttsPop(est, anchor, primary);
+  }
+
+  /* ---- the buttons: «Слушать» (becomes «Пауза» / «Продолжить»), «Скачать», the speed and «Стоп» ---- */
+  function listenEl(getText, node, fileName) {
     const wrap = el('span', 'a-listen');
     wrap.dataset.state = 'idle';
-    const main = el('button', 'a-tool a-listen-main', `<span class="ico">${ICONS.speaker}</span><span class="lbl">Слушать</span><i class="eq" aria-hidden="true"><b></b><b></b><b></b></i>`);
+    const main = el('button', 'a-tool a-listen-main', `<span class="ico">${ICONS.speaker}${ICONS.pause}${ICONS.play}</span><span class="lbl">Слушать</span>`);
     main.type = 'button';
-    main.title = 'Прочитать ответ вслух';
+    const dl = el('button', 'a-tool a-dl', `${ICONS.download}<span>Скачать</span>`);
+    dl.type = 'button';
+    dl.title = 'Сохранить озвучку в файл MP3';
     const rate = el('button', 'a-tool a-rate', ttsRateText(ttsRate()));
     rate.type = 'button';
     rate.title = 'Скорость чтения';
@@ -1125,12 +1246,11 @@
     stop.type = 'button';
     stop.title = 'Остановить';
     stop.setAttribute('aria-label', 'Остановить чтение');
-    const labels = { idle: ['speaker', 'Слушать', 'Прочитать ответ вслух'], loading: ['speaker', 'Готовлю…', 'Отменить'],
-      playing: ['pause', 'Пауза', 'Поставить на паузу'], paused: ['play', 'Продолжить', 'Продолжить чтение'] };
+    const labels = { idle: ['Слушать', 'Прочитать ответ вслух'], loading: ['Готовлю…', 'Отменить'],
+      playing: ['Пауза', 'Поставить на паузу'], paused: ['Продолжить', 'Продолжить чтение'] };
     const set = (state, frac) => {
       wrap.dataset.state = state;
-      const [icon, label, title] = labels[state] || labels.idle;
-      $('.ico', main).innerHTML = ICONS[icon];
+      const [label, title] = labels[state] || labels.idle;
       $('.lbl', main).textContent = label;
       main.title = title;
       main.setAttribute('aria-label', title);
@@ -1139,15 +1259,50 @@
       else if (typeof frac === 'number') node.style.setProperty('--listen', Math.round(Math.min(1, Math.max(0, frac)) * 100) + '%');
       rate.textContent = ttsRateText(ttsRate());
     };
-    const toggle = () => {
+    const spent = (rub, chars) => {                                  // what was really paid, floating up next to the buttons
+      const chip = el('span', 'a-spent', `${ICONS.coin}<b></b>`);
+      $('b', chip).textContent = '−' + fmtRub(rub);
+      chip.title = 'Списано за озвучку: ' + fmtSigns(chars || 0);
+      wrap.append(chip);
+      setTimeout(() => { chip.classList.add('out'); setTimeout(() => chip.remove(), 600); }, 7000);
+    };
+    const toggle = async () => {
       const c = tts.ctl;
       if (c && c.owner === wrap) { if (c.state === 'loading') ttsStop(); else ttsPauseToggle(c); return; }
       const text = getText();
       if (!text) return toast('В этом ответе нечего озвучивать.');
-      ttsStart(text, set, wrap);
+      main.disabled = true;
+      const go = await ttsGate(text, main, 'play');
+      main.disabled = false;
+      if (!go) { main.focus({ preventScroll: true }); return; }
+      if (go.action === 'download') return download(go.est);
+      ttsStart(go.est, set, wrap, spent);
     };
+    async function download(known) {
+      const text = getText();
+      if (!text) return toast('В этом ответе нечего озвучивать.');
+      let est = known;
+      if (!est) {
+        dl.disabled = true;
+        const go = await ttsGate(text, dl, 'download');
+        dl.disabled = false;
+        if (!go) { dl.focus({ preventScroll: true }); return; }
+        if (go.action === 'play') return ttsStart(go.est, set, wrap, spent);
+        est = go.est;
+      }
+      dl.disabled = true;
+      dl.classList.add('busy');
+      const r = await call('tts_download', text, fileName || '');
+      dl.disabled = false;
+      dl.classList.remove('busy');
+      if (!r.ok) return toast(r.error);
+      if (r.data.cancelled) return;
+      if (r.data.cost > 0) spent(r.data.cost, r.data.chars);
+      toast('Сохранено: ' + r.data.path + (r.data.cost > 0 ? ' · ' + fmtRub(r.data.cost) : ''));
+    }
     main.addEventListener('click', toggle);
-    stop.addEventListener('click', ttsStop);
+    dl.addEventListener('click', () => download(null));
+    stop.addEventListener('click', () => ttsStop());
     rate.addEventListener('click', () => {
       const next = TTS_RATES[(TTS_RATES.indexOf(ttsRate()) + 1) % TTS_RATES.length];
       store.set('nc-tts-rate', String(next));
@@ -1155,7 +1310,7 @@
       const c = tts.ctl;
       if (c && c.audio) c.audio.playbackRate = next;               // the sound changes at once; the system voice from the next sentence
     });
-    wrap.append(main, rate, stop);
+    wrap.append(main, dl, rate, stop);
     node._listen = toggle;
     return wrap;
   }
@@ -1166,7 +1321,7 @@
     if (!last) return toast('Пока нечего озвучивать.');
     last._listen();
   }
-  window.addEventListener('pagehide', ttsStop);
+  window.addEventListener('pagehide', () => ttsStop(true));
 
   /* ----------------------------------------------- answer tools (v1.1) */
   const VERDICT_WORD = { yes: 'Да', no: 'Нет', unclear: 'Нужно уточнить', error: 'Ошибка', skipped: 'Не проверено', pending: '' };
@@ -1224,7 +1379,7 @@
     const row = el('div', 'a-tools');
     const text = () => answerText(m, qText);
     node._copy = text;
-    if (m.kind !== 'batch') row.append(listenEl(() => speechText(m), node));
+    if (m.kind !== 'batch') row.append(listenEl(() => speechText(m), node, String(qText || '').replace(/\s+/g, ' ').trim().slice(0, 50)));
 
     const copy = toolBtn('copy', 'Копировать', 'Скопировать ответ вместе с цитатой и местом');
     copy.addEventListener('click', async () => {
@@ -3430,6 +3585,7 @@
     body.append(el('p', 'hint', hasPrice
       ? 'Учёт идёт по дням и не зависит от сессий: удалили сессию, а траты остались. Рубли считаются по ценам из настроек.'
       : 'Укажите цену входа и выхода в настройках, и здесь появятся рубли. Пока считаются токены.'));
+    await buildVoiceStats(body, sp, hasPrice);
 
     body.append(el('div', 'divider', '<b class="dot"></b><span>Последние 14 дней</span>'));
     const max = Math.max(1, ...d.timeline.map((t) => t.count));
@@ -4382,6 +4538,7 @@
     const r = await call('save_settings', { extra_keys: [{ id: XK, clear_key: true }] });
     if (!r.ok) return setXk(r.error, 'bad');
     S.settings = r.data;
+    syncTtsFlag();
     fillExtraKeys();
     setXk('Ключ удалён, служебные задачи снова идут через основной.', 'ok');
   }
@@ -4418,61 +4575,190 @@
   }
 
 
-  /* ------------------------------------------------------ voice settings (v1.4)
-     The «Озвучка» block of the settings page: the model that reads answers aloud, its voice, and, when it lives
-     at another service than the chat, its own key and address. The model id is saved in the «voice» key slot. */
-  const VC = 'voice';
-  const VC_PRESETS = [
-    { label: 'Polza · ElevenLabs', model: 'elevenlabs/text-to-speech-turbo-2-5', voice: 'Rachel', url: 'https://polza.ai/api/v1' },
-    { label: 'Polza · OpenAI', model: 'openai/tts-1', voice: 'alloy', url: 'https://polza.ai/api/v1' },
-  ];
+  /* ------------------------------------------------------ voice settings (v1.5)
+     The «Озвучка» block of the settings page. Everything is chosen from lists (the model, then that model's
+     voices); the price and the daily limit are numbers; a typed model or voice is still possible («Другая…»).
+     The model id is saved in the «voice» key slot, the rest in the ordinary settings. */
+  const VC = 'voice', VC_OTHER = '__other', VC_NONE = '';
+  const vc = { catalog: null, model: '', voice: '', prevCatalogPrice: null };
   const vcSlot = () => ((S.settings && S.settings.extra_keys) || []).find((x) => x.id === VC) || { id: VC, enabled: false, has_key: false, key_mask: '', base_url: '', model_id: '' };
+  const CHECK_SVG = '<svg class="dd-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"/></svg>';
+  /* A dropdown in the look of the settings page's own one (same classes), built from a list of {value, label, hint}. */
+  function makeDropdown(ariaLabel, onChange) {
+    const root = el('div', 'field dd vc-dd');
+    root.innerHTML = `<button class="dd-btn" type="button" aria-haspopup="listbox" aria-expanded="false"><span class="dd-label"></span>
+      <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <div class="dd-menu vc-menu" role="listbox"><i class="dd-hl"></i></div>`;
+    const btn = $('.dd-btn', root), menu = $('.dd-menu', root), hl = $('.dd-hl', root), label = $('.dd-label', root);
+    btn.setAttribute('aria-label', ariaLabel);
+    menu.setAttribute('aria-label', ariaLabel);
+    let opts = [], items = [], value = '', active = -1;
+    const isOpen = () => root.classList.contains('open');
+    const paint = (anim) => {
+      const cur = opts.find((o) => o.value === value) || opts[0];
+      items.forEach((li, k) => li.setAttribute('aria-selected', opts[k].value === value ? 'true' : 'false'));
+      const txt = cur ? cur.label : '';
+      if (label.textContent !== txt) { label.textContent = txt; if (anim && !reduced) { label.classList.remove('swap'); void label.offsetWidth; label.classList.add('swap'); } }
+    };
+    const moveHl = (i, instant) => {
+      const li = items[i];
+      if (!li) return;
+      li.scrollIntoView({ block: 'nearest' });
+      if (instant) hl.classList.add('jump');
+      hl.style.setProperty('--y', li.offsetTop + 'px');
+      hl.style.setProperty('--h', li.offsetHeight + 'px');
+      hl.classList.add('on');
+      if (instant) { void hl.offsetWidth; hl.classList.remove('jump'); }
+    };
+    const setActive = (i, instant) => { active = i; if (i >= 0) { moveHl(i, instant); btn.setAttribute('aria-activedescendant', items[i].id); } };
+    const open = () => {
+      if (isOpen() || !opts.length) return;
+      const body = root.closest('.panel-body'), r = btn.getBoundingClientRect(), k = r.height / (btn.offsetHeight || 1);
+      const need = Math.min(menu.scrollHeight, 296) + 12, below = body ? (body.getBoundingClientRect().bottom - r.bottom) / k : 999;
+      const above = body ? (r.top - body.getBoundingClientRect().top) / k : 0;
+      root.classList.toggle('up', below < need && above > below);
+      root.classList.add('open');
+      btn.setAttribute('aria-expanded', 'true');
+      setActive(Math.max(0, opts.findIndex((o) => o.value === value)), true);
+    };
+    const close = (focusBtn) => {
+      if (!isOpen()) return;
+      root.classList.remove('open');
+      btn.setAttribute('aria-expanded', 'false');
+      hl.classList.remove('on');
+      if (focusBtn) btn.focus();
+    };
+    const choose = (i) => {
+      const v = opts[i].value, changed = v !== value;
+      value = v;
+      paint(true);
+      close(true);
+      if (changed && onChange) onChange(v);
+    };
+    btn.addEventListener('click', () => (isOpen() ? close() : open()));
+    btn.addEventListener('keydown', (e) => {
+      const n = items.length, k = e.key;
+      if (k === 'ArrowDown' || k === 'ArrowUp') { e.preventDefault(); if (!isOpen()) return open(); setActive((active + (k === 'ArrowDown' ? 1 : -1) + n) % n); }
+      else if (k === 'Home' || k === 'End') { if (isOpen()) { e.preventDefault(); setActive(k === 'Home' ? 0 : n - 1); } }
+      else if (k === 'Enter' || k === ' ') { e.preventDefault(); if (isOpen()) choose(active < 0 ? 0 : active); else open(); }
+      else if (k === 'Escape') { if (isOpen()) { e.preventDefault(); e.stopPropagation(); close(true); } }
+      else if (k === 'Tab') close();
+    });
+    document.addEventListener('pointerdown', (e) => { if (isOpen() && !root.contains(e.target)) close(); }, true);
+    const panel = $('#settings');
+    if (panel) new MutationObserver(() => { if (!panel.classList.contains('open')) close(); }).observe(panel, { attributes: true, attributeFilter: ['class'] });
+    return {
+      root,
+      get value() { return value; },
+      set(options, v) {
+        opts = options;
+        value = options.some((o) => o.value === v) ? v : (options[0] ? options[0].value : '');
+        [...menu.querySelectorAll('.dd-item')].forEach((n) => n.remove());
+        items = options.map((o, i) => {
+          const li = el('div', 'dd-item');
+          li.setAttribute('role', 'option');
+          li.id = 'vc-opt-' + ariaLabel.length + '-' + i + '-' + Math.random().toString(36).slice(2, 6);
+          li.style.setProperty('--i', i);
+          li.innerHTML = `<span class="dd-main"><span class="dd-name"></span><small class="dd-hint"></small></span>${CHECK_SVG}`;
+          $('.dd-name', li).textContent = o.label;
+          $('.dd-hint', li).textContent = o.hint || '';
+          li.addEventListener('pointermove', () => { if (active !== i) setActive(i); });
+          li.addEventListener('click', () => choose(i));
+          menu.append(li);
+          return li;
+        });
+        paint(false);
+      },
+    };
+  }
+  const vcModels = () => (vc.catalog ? vc.catalog.models : []);
+  const vcModelOpts = () => [
+    { value: VC_NONE, label: 'Голос системы', hint: 'бесплатно' },
+    ...vcModels().map((m) => ({ value: m.id, label: m.label, hint: m.price ? fmtNum(Math.round(m.price)) + ' ₽ / 1 млн' : 'цена в каталоге' })),
+    { value: VC_OTHER, label: 'Другая модель…', hint: 'ввести ID' },
+  ];
+  const vcVoicesOf = (id) => {
+    const m = vcModels().find((x) => x.id === id);
+    if (m) return m.voices || [];
+    const l = String(id || '').toLowerCase();
+    const fam = vcModels().find((x) => x.voices && x.voices.length && ((l.includes('elevenlabs') && x.id.includes('elevenlabs')) || (l.startsWith('openai/') && x.id.startsWith('openai/'))));
+    return fam ? fam.voices : [];
+  };
+  const vcVoiceOpts = (modelId) => [
+    { value: VC_NONE, label: 'Стандартный голос', hint: 'выбирает сервис' },
+    ...vcVoicesOf(modelId).map((v) => ({ value: v.id, label: v.name, hint: v.hint })),
+    { value: VC_OTHER, label: 'Другой голос…', hint: 'ввести имя' },
+  ];
+  const vcEffModel = () => (vc.ddModel.value === VC_OTHER ? $('#vc-model-other').value.trim() : vc.ddModel.value);
+  const vcEffVoice = () => (vc.ddVoice.value === VC_OTHER ? $('#vc-voice-other').value.trim() : vc.ddVoice.value);
+  function vcFlash(node) { if (reduced) return; node.classList.remove('flash'); void node.offsetWidth; node.classList.add('flash'); }
+  function vcModelChanged(fromUser) {
+    const id = vcEffModel(), spoken = !!id;
+    $('#vc-model-other-row').hidden = vc.ddModel.value !== VC_OTHER;
+    const known = vcModels().find((m) => m.id === id);
+    const priceBox = $('#vc-price');
+    if (fromUser && known && known.price && (!priceBox.value || Number(String(priceBox.value).replace(',', '.')) === vc.prevCatalogPrice)) {
+      priceBox.value = String(known.price);                       // the catalog price, unless the person typed their own
+      vcFlash(priceBox);
+    }
+    vc.prevCatalogPrice = known && known.price ? known.price : null;
+    const note = $('#vc-model-note');
+    note.textContent = !spoken ? 'Читает голос Windows или macOS. Нужен русский голос в системе.'
+      : known ? known.note + (known.price ? ` Цена из каталога polza.ai на ${vc.catalog.price_date.split('-').reverse().join('.')}: проверьте её у своего сервиса.` : '')
+        : 'Модель не из списка: цену и голос укажите сами.';
+    vc.ddVoice.set(vcVoiceOpts(id), vc.ddVoice.value === VC_OTHER ? VC_OTHER : (vcVoicesOf(id).some((v) => v.id === vc.ddVoice.value) ? vc.ddVoice.value : VC_NONE));
+    $('#vc-voice-other-row').hidden = vc.ddVoice.value !== VC_OTHER;
+    $('#vc-paid').hidden = !spoken;
+    $('#vc-voice-row').hidden = !spoken;
+  }
   function buildVoice() {
     if ($('#vc-block') || !$('#xk-block')) return;
     const st = document.createElement('style');
-    st.textContent = `
-      .vc-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-      .vc-chip { padding: 4px 12px; border-radius: 999px; border: 1px solid var(--border); color: var(--text-2); font-size: 12.5px; transition: color .3s var(--ease), border-color .3s var(--ease), box-shadow .4s var(--ease); }
-      .vc-chip:hover { color: var(--accent); border-color: var(--accent); box-shadow: 0 0 18px var(--glow); }
-      #vc-own-box { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .5s var(--ease); }
-      #vc-own-box > div { overflow: hidden; min-height: 0; }
-      #vc-own-box[data-open="1"] { grid-template-rows: 1fr; }
-      @media (prefers-reduced-motion: reduce) { #vc-own-box { transition: none; } }`;
+    st.textContent = '#vc-own-box{display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--ease)}#vc-own-box>div{overflow:hidden;min-height:0}#vc-own-box[data-open="1"]{grid-template-rows:1fr}@media (prefers-reduced-motion:reduce){#vc-own-box{transition:none}}';
     document.head.appendChild(st);
     const block = el('div', 'vc-block');
     block.id = 'vc-block';
+    const sw = (id, text) => `<label class="xk-line vc-sw" for="${id}" style="cursor:pointer"><span class="xk-sw"><input id="${id}" type="checkbox"><span></span></span><span>${text}</span></label>`;
     block.innerHTML = `
       <div class="divider"><b class="dot"></b><span>Озвучка</span></div>
       <div class="set-group">
-        <p class="hint">Кнопка «Слушать» под ответом читает его вслух. Пока модель не выбрана, читает голос системы. Голос нейросети звучит живее, но платный: каждый ответ озвучивается один раз, потом берётся с диска.</p>
-        <div class="xk-row"><label class="lbl" for="vc-model">Модель озвучки</label>
-          <div class="field"><input id="vc-model" type="text" autocomplete="off" spellcheck="false" placeholder="Пусто: голос системы"></div>
-          <div class="vc-presets" id="vc-presets"></div></div>
-        <div class="xk-row"><label class="lbl" for="vc-voice">Голос</label>
-          <div class="field"><input id="vc-voice" type="text" autocomplete="off" spellcheck="false" placeholder="Пусто: стандартный для модели"></div></div>
-        <div class="xk-row"><label class="xk-line" for="vc-own" style="cursor:pointer"><span class="xk-sw"><input id="vc-own" type="checkbox"><span></span></span>
-            <span>Озвучка у другого сервиса: свой ключ и адрес</span></label></div>
-        <div id="vc-own-box"><div>
-          <div class="xk-row"><label class="lbl" for="vc-key">Ключ API озвучки</label>
-            <div class="field"><input id="vc-key" type="password" autocomplete="off" spellcheck="false"></div></div>
-          <div class="xk-row"><label class="lbl" for="vc-url">Адрес сервиса озвучки</label>
-            <div class="field"><input id="vc-url" type="text" autocomplete="off" spellcheck="false"></div></div>
-        </div></div>
-        <div class="xk-row xk-line"><button id="vc-test" class="btn btn-soft sm" type="button">Проверить озвучку</button>
-          <button id="vc-clear" class="kb-link" type="button">Удалить сохранённые записи</button><span id="vc-result" class="result"></span></div>
+        <p class="hint">Кнопка «Слушать» под ответом читает его вслух. Голос системы бесплатный. Голос нейросети звучит живее, но платный: перед каждой озвучкой показывается цена, а готовые записи хранятся на диске и повторно не оплачиваются.</p>
+        <div class="xk-row"><label class="lbl">Модель озвучки</label><div id="vc-model-slot"></div>
+          <div class="xk-row" id="vc-model-other-row" hidden><div class="field"><input id="vc-model-other" type="text" autocomplete="off" spellcheck="false" placeholder="ID модели, например vendor/model"></div></div>
+          <p class="hint vc-note" id="vc-model-note"></p></div>
+        <div id="vc-paid">
+          <div class="xk-row" id="vc-voice-row"><label class="lbl">Голос</label>
+            <div class="vc-pair"><div id="vc-voice-slot"></div><button id="vc-preview" class="btn btn-soft sm vc-preview" type="button" title="Прослушать образец голоса">${ICONS.play}<span>Образец</span></button></div>
+            <div class="xk-row" id="vc-voice-other-row" hidden><div class="field"><input id="vc-voice-other" type="text" autocomplete="off" spellcheck="false" placeholder="Имя голоса у этого сервиса"></div></div></div>
+          <div class="vc-grid">
+            <div class="xk-row"><label class="lbl" for="vc-price">Цена, ₽ за 1 млн знаков</label><div class="field"><input id="vc-price" type="text" inputmode="decimal" autocomplete="off" placeholder="0"></div></div>
+            <div class="xk-row"><label class="lbl" for="vc-limit">Лимит на день, ₽</label><div class="field"><input id="vc-limit" type="text" inputmode="decimal" autocomplete="off" placeholder="Без лимита"></div></div>
+          </div>
+          <p class="hint">Цена нужна, чтобы показывать стоимость до озвучки и считать расходы. Её берут в каталоге вашего сервиса. Лимит не даст потратить на озвучку больше за день: когда он исчерпан, платная озвучка отказывает, а записи с диска продолжают играть.</p>
+          ${sw('vc-confirm', 'Спрашивать подтверждение с ценой перед каждой платной озвучкой')}
+          ${sw('vc-quote', 'Читать цитату после пояснения')}
+          ${sw('vc-own', 'Озвучка у другого сервиса: свой ключ и адрес')}
+          <div id="vc-own-box"><div>
+            <div class="xk-row"><label class="lbl" for="vc-key">Ключ API озвучки</label><div class="field"><input id="vc-key" type="password" autocomplete="off" spellcheck="false"></div></div>
+            <div class="xk-row"><label class="lbl" for="vc-url">Адрес сервиса озвучки</label><div class="field"><input id="vc-url" type="text" autocomplete="off" spellcheck="false"></div></div>
+          </div></div>
+          <div class="xk-row xk-line"><button id="vc-test" class="btn btn-soft sm" type="button">Проверить озвучку</button>
+            <button id="vc-clear" class="kb-link" type="button">Удалить сохранённые записи</button></div>
+        </div>
+        <span id="vc-result" class="result"></span>
       </div>`;
     $('#xk-block').after(block);
-    const presets = $('#vc-presets');
-    VC_PRESETS.forEach((p) => {
-      const b = el('button', 'vc-chip', p.label);
-      b.type = 'button';
-      b.title = p.model + ', голос ' + p.voice;
-      b.addEventListener('click', () => vcPreset(p));
-      presets.append(b);
-    });
+    vc.ddModel = makeDropdown('Модель озвучки', () => vcModelChanged(true));
+    vc.ddVoice = makeDropdown('Голос', () => { $('#vc-voice-other-row').hidden = vc.ddVoice.value !== VC_OTHER; });
+    $('#vc-model-slot').append(vc.ddModel.root);
+    $('#vc-voice-slot').append(vc.ddVoice.root);
+    $('#vc-model-other').addEventListener('input', () => vcModelChanged(false));
     $('#vc-own').addEventListener('change', vcOwn);
     $('#vc-test').addEventListener('click', vcTest);
+    $('#vc-preview').addEventListener('click', vcTest);
     $('#vc-clear').addEventListener('click', vcClear);
+    vc.ddModel.set(vcModelOpts(), VC_NONE);
+    vc.ddVoice.set(vcVoiceOpts(''), VC_NONE);
   }
   function vcOwn() { $('#vc-own-box').dataset.open = $('#vc-own').checked ? '1' : '0'; }
   function setVc(text, kind) {
@@ -4481,61 +4767,142 @@
     if (!text) return;
     setTimeout(() => { r.textContent = text; r.className = 'result ' + (kind || '') + ' show'; }, 120);
   }
-  function vcPreset(p) {
-    $('#vc-model').value = p.model;
-    $('#vc-voice').value = p.voice;
-    const main = String(($('#base-url') || {}).value || S.settings.base_url || '');
-    const sameService = (() => { try { return new URL(main).hostname === new URL(p.url).hostname; } catch (e) { return false; } })();
-    $('#vc-own').checked = !sameService;                          // the chat is at another service: the voice needs its own key
-    $('#vc-url').value = sameService ? '' : p.url;
-    vcOwn();
-    setVc(sameService ? 'Подставлено. Озвучка пойдёт через ваш основной ключ. Нажмите «Сохранить».'
-      : 'Подставлено. Чат идёт через другой сервис, поэтому вставьте ключ для озвучки и нажмите «Сохранить».', 'ok');
-    if (!sameService) setTimeout(() => $('#vc-key').focus(), 400);
-  }
-  function fillVoice() {
+  async function fillVoice() {
     if (!$('#vc-block')) return;
+    if (!vc.catalog) {
+      const r = await call('tts_catalog');
+      if (r.ok && r.data) vc.catalog = r.data;
+      else vc.catalog = { models: [], price_date: '2026-11-06' };
+    }
     const s = S.settings, slot = vcSlot();
-    $('#vc-model').value = slot.model_id || '';
-    $('#vc-voice').value = s.tts_voice || '';
+    const known = vcModels().some((m) => m.id === slot.model_id);
+    vc.ddModel.set(vcModelOpts(), !slot.model_id ? VC_NONE : known ? slot.model_id : VC_OTHER);
+    $('#vc-model-other').value = known ? '' : (slot.model_id || '');
+    const voices = vcVoicesOf(slot.model_id);
+    const vKnown = !s.tts_voice || voices.some((v) => v.id === s.tts_voice);
+    vc.ddVoice.set(vcVoiceOpts(slot.model_id), !s.tts_voice ? VC_NONE : vKnown ? s.tts_voice : VC_OTHER);
+    $('#vc-voice-other').value = vKnown ? '' : s.tts_voice;
+    $('#vc-price').value = s.tts_price ? String(s.tts_price).replace('.', ',') : '';
+    $('#vc-limit').value = s.tts_daily_limit ? String(s.tts_daily_limit).replace('.', ',') : '';
+    $('#vc-confirm').checked = s.tts_confirm !== false;
+    $('#vc-quote').checked = s.tts_read_quote !== false;
     $('#vc-own').checked = !!slot.enabled;
     $('#vc-key').value = '';
     $('#vc-key').placeholder = slot.has_key ? slot.key_mask + '  (сохранён, вставьте новый, чтобы заменить)' : 'Вставьте ключ';
     $('#vc-url').value = slot.base_url || '';
     $('#vc-url').placeholder = s.base_url || '';
+    vc.prevCatalogPrice = (vcModels().find((m) => m.id === slot.model_id) || {}).price || null;
     vcOwn();
+    vcModelChanged(false);
     setVc('');
+    syncTtsFlag();
   }
   /* Adds the voice settings to the values the page saves. */
   function voiceMerge(v) {
-    if (!$('#vc-block')) return v;
-    const slot = { id: VC, enabled: $('#vc-own').checked, base_url: $('#vc-own').checked ? $('#vc-url').value.trim() : '', model_id: $('#vc-model').value.trim() };
+    if (!$('#vc-block') || !vc.ddModel) return v;
+    const own = $('#vc-own').checked;
+    const slot = { id: VC, enabled: own, base_url: own ? $('#vc-url').value.trim() : '', model_id: vcEffModel() };
     const key = $('#vc-key').value.trim();
     if (key) slot.api_key = key;
     v.extra_keys = [...(v.extra_keys || []), slot];
-    v.tts_voice = $('#vc-voice').value.trim();
+    v.tts_voice = vcEffVoice();
+    v.tts_price = $('#vc-price').value.trim();
+    v.tts_daily_limit = $('#vc-limit').value.trim();
+    v.tts_confirm = $('#vc-confirm').checked;
+    v.tts_read_quote = $('#vc-quote').checked;
     return v;
   }
   async function vcTest() {
-    const btn = $('#vc-test');
-    ttsStop();
-    btn.disabled = true;
+    ttsStop(true);
+    const btns = [$('#vc-test'), $('#vc-preview')];
+    btns.forEach((b) => { b.disabled = true; });
     setVc('Запрашиваю образец…');
-    const own = $('#vc-own').checked;
-    const r = await call('tts_test', { own, api_key: $('#vc-key').value.trim(), base_url: $('#vc-url').value.trim(),
-      model_id: $('#vc-model').value.trim(), voice: $('#vc-voice').value.trim() });
-    btn.disabled = false;
+    const r = await call('tts_test', { own: $('#vc-own').checked, api_key: $('#vc-key').value.trim(), base_url: $('#vc-url').value.trim(),
+      model_id: vcEffModel(), voice: vcEffVoice() });
+    btns.forEach((b) => { b.disabled = false; });
     if (!r.ok) return setVc(r.error, 'bad');
     try {
       const url = ttsBlobUrl(r.data), a = new Audio(url);
       a.onended = () => URL.revokeObjectURL(url);
       await a.play();
-      setVc('Работает. Если слышите голос, нажмите «Сохранить».', 'ok');
+      const pr = Number(String($('#vc-price').value).replace(',', '.')) || 0;
+      setVc('Работает. Образец стоил ' + (pr ? fmtRub(((r.data.chars || 0) * pr) / 1e6) : fmtSigns(r.data.chars || 0)) + '. Если слышите голос, нажмите «Сохранить».', 'ok');
     } catch (e) { setVc('Сервис ответил, но звук не воспроизвёлся. Попробуйте другую модель.', 'bad'); }
   }
   async function vcClear() {
     const r = await call('tts_clear_cache');
-    setVc(r.ok ? (r.data ? 'Удалено записей: ' + r.data + '.' : 'Сохранённых записей нет.') : r.error, r.ok ? 'ok' : 'bad');
+    setVc(r.ok ? (r.data ? 'Удалено записей: ' + r.data + '. Повторное прослушивание снова будет платным.' : 'Сохранённых записей нет.') : r.error, r.ok ? 'ok' : 'bad');
+  }
+
+  /* ---------------------------------------------- speech in the statistics panel (v1.5) */
+  async function buildVoiceStats(body, sp, hasPrice) {
+    const r = await call('tts_stats');
+    if (!r.ok || !r.data) return;
+    const st = r.data, t = st.total;
+    if (!t.calls && !t.hit && !ttsReady()) return;
+    body.append(el('div', 'divider', '<b class="dot"></b><span>Озвучка</span>'));
+    const grid = el('div', 'stat-grid');
+    const cards = [
+      ['Озвучено', t.chars, (x) => fmtNum(Math.round(x)), 'знаков, ' + fmtNum(t.calls) + ' ' + plural(t.calls, ['запрос', 'запроса', 'запросов'])],
+      ['Потрачено', st.price > 0 ? t.rub : t.chars, st.price > 0 ? (x) => fmtRub(x) : (x) => fmtNum(Math.round(x)), st.price > 0 ? (t.per_1k ? fmtRub(t.per_1k) + ' за 1000 знаков' : 'пока ничего') : 'знаков, цена не указана'],
+      ['Сэкономил кэш', st.price > 0 ? t.saved_rub : t.hit, st.price > 0 ? (x) => fmtRub(x) : (x) => fmtNum(Math.round(x)), t.hit_share + '% повторов бесплатно'],
+    ];
+    cards.forEach(([label, v, f, small], i) => {
+      const c = el('div', 'stat-card sm vs-card', '<b></b><small></small><span></span>');
+      c.style.setProperty('--i', i);
+      countUp($('b', c), v, f);
+      $('small', c).textContent = small;
+      $('span', c).textContent = label;
+      grid.append(c);
+    });
+    body.append(grid);
+    if (st.limit > 0) {                                              // today against the daily limit
+      const pct = Math.min(100, (st.today / st.limit) * 100);
+      const g = el('div', 'vs-gauge' + (pct >= 100 ? ' over' : pct >= 80 ? ' warn' : ''), '<div class="vs-gh"><span>Сегодня</span><b></b></div><div class="tp-bar"><i></i></div>');
+      $('b', g).textContent = fmtRub(st.today) + ' из ' + fmtRub(st.limit);
+      g.style.setProperty('--w', pct + '%');
+      body.append(g);
+    }
+    const key = st.price > 0 ? 'rub' : 'chars', maxd = Math.max(1e-9, ...st.days.map((x) => x[key]));
+    const sk = el('div', 'spark spend vs-spark');
+    st.days.forEach((x, i) => {
+      const col = el('div', x[key] ? '' : 'zero');
+      col.style.height = (x[key] ? Math.max(8, (100 * x[key]) / maxd) : 4) + '%';
+      col.style.setProperty('--i', i);
+      col.title = `${x.date}: ${fmtSigns(x.chars)}` + (st.price > 0 ? ' · ' + fmtRub(x.rub) : '');
+      sk.append(col);
+    });
+    body.append(sk, el('div', 'spark-axis', `<span>${st.days[0].date.slice(5)}</span><span>${st.days[st.days.length - 1].date.slice(5)}</span>`));
+    if (st.models.length) {
+      const ul = el('ul', 'rank vs-rank');
+      const top = Math.max(1e-9, ...st.models.map((m) => (st.price > 0 ? m.rub : m.chars)));
+      st.models.forEach((m, i) => {
+        const val = st.price > 0 ? m.rub : m.chars;
+        const li = el('li', null, '<span><span class="rv-t"></span><small></small><i class="vs-share"></i></span><span></span>');
+        li.style.setProperty('--i', i);
+        $('.rv-t', li).textContent = m.model;
+        $('small', li).textContent = fmtSigns(m.chars) + ' · ' + fmtNum(m.calls) + ' ' + plural(m.calls, ['запрос', 'запроса', 'запросов']);
+        $('.vs-share', li).style.setProperty('--w', Math.max(4, (100 * val) / top) + '%');
+        li.lastElementChild.textContent = st.price > 0 ? fmtRub(m.rub) : '';
+        ul.append(li);
+      });
+      body.append(ul);
+    }
+    if (hasPrice || st.price > 0) {                                   // tokens + speech together, and a forecast
+      const tokRub = sp.all.rub, voiceRub = t.rub, sum = tokRub + voiceRub;
+      const recent = sp.days.reduce((a, x) => a + (x.rub || 0), 0) + st.days.reduce((a, x) => a + x.rub, 0);
+      const split = el('div', 'vs-split', '<div class="vs-sh"><span>Всего за всё время</span><b></b></div><div class="vs-sbar"><i class="a"></i><i class="b"></i></div><div class="vs-legend"><span class="a"></span><span class="b"></span></div>');
+      countUp($('b', split), sum, (x) => fmtRub(x));
+      split.style.setProperty('--a', sum > 0 ? (100 * tokRub) / sum + '%' : '50%');
+      split.style.setProperty('--b', sum > 0 ? (100 * voiceRub) / sum + '%' : '50%');
+      $('.vs-legend .a', split).textContent = 'Ответы модели ' + fmtRub(tokRub);
+      $('.vs-legend .b', split).textContent = 'Озвучка ' + fmtRub(voiceRub);
+      body.append(split);
+      if (recent > 0) body.append(el('p', 'hint', 'За последние 14 дней вы тратили в среднем ' + fmtRub(recent / 14) + ' в день. При таком темпе за месяц выйдет около ' + fmtRub((recent / 14) * 30) + ' (ответы модели и озвучка вместе).'));
+    }
+    body.append(el('p', 'hint', st.price > 0
+      ? 'Озвучка считается по цене из настроек и записывается в день, когда была сделана. Повторное прослушивание с диска ничего не стоит и попадает в «Сэкономил кэш».'
+      : 'Укажите цену озвучки в настройках, и здесь появятся рубли. Пока считаются знаки.'));
   }
 
   function setResult(text, kind) {
@@ -4629,6 +4996,7 @@
     renderSpend();
     refreshBalance();                     // the account may be on another service now
     S.settings = res.data;
+    syncTtsFlag();
     $('#model-label').textContent = res.data.model_label;
     fillSettings();
     setResult('Настройки сохранены.', 'ok');
@@ -4793,6 +5161,7 @@
     }
     const d = r.data;
     S.settings = d.settings;
+    syncTtsFlag();
     S.version = d.version;
     showVersion();
     S.features = d.features || {};

@@ -1,0 +1,38 @@
+"""Runs the interface smoke test (tests/ui/voice_smoke.js) when node and jsdom are available; skipped otherwise."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+UI = os.path.join(ROOT, "tests", "ui")
+sys.path.insert(0, ROOT)
+
+
+def _jsdom_ready() -> bool:
+    node = shutil.which("node")
+    if not node:
+        return False
+    return subprocess.run([node, "-e", "require('jsdom')"], cwd=UI, capture_output=True).returncode == 0
+
+
+@unittest.skipUnless(_jsdom_ready(), "node + jsdom are not installed (cd tests/ui && npm install)")
+class VoiceInterfaceSmoke(unittest.TestCase):
+    def test_voice_interface(self):
+        from backend import voices
+        with tempfile.TemporaryDirectory() as tmp:
+            catalog = os.path.join(tmp, "catalog.json")
+            with open(catalog, "w", encoding="utf-8") as f:
+                json.dump(voices.catalog(), f, ensure_ascii=False)
+            run = subprocess.run([shutil.which("node"), "voice_smoke.js"], cwd=UI, capture_output=True, text=True,
+                                 encoding="utf-8", env={**os.environ, "NC_CATALOG": catalog}, timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1500:])
+        self.assertNotIn("FAIL", run.stdout)
+        self.assertGreaterEqual(run.stdout.count("PASS"), 40)
+
+
+if __name__ == "__main__":
+    unittest.main()

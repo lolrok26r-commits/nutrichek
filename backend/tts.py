@@ -37,19 +37,22 @@ _SOFT_BREAK = re.compile(r"(?<=[,;:])\s+")
 
 
 def default_voice(model_id: str) -> str:
-    """A voice that exists for the model when the person left the field empty."""
+    """The voice to send when the person chose none. polza.ai (and some other services) reject an empty voice,
+    so known model families get a valid one; otherwise the field is left out for the service to decide."""
     m = (model_id or "").lower()
+    if m.startswith("openai/") or "/tts-" in m:
+        return "alloy"
     if "elevenlabs" in m:
-        return "Rachel"
+        return "JBFqnCBsd6RMkjVDRZzb"           # ElevenLabs «George» — polza.ai expects a voice id, not a name
     if "mai-voice" in m:
-        return "en-US-Harper:MAI-Voice-2"      # Microsoft MAI-Voice-2 (polza.ai)
-    if "gemini" in m and "tts" in m:
-        return "Kore"                           # Google Gemini TTS (polza.ai)
+        return "en-US-Harper:MAI-Voice-2"        # Microsoft MAI-Voice-2 (it has no Russian voice)
     if "minimax" in m or "speech-2" in m:
-        return "English_expressive_narrator"    # MiniMax Speech (polza.ai)
+        return "English_expressive_narrator"
     if "deepgram" in m or "aura-2" in m:
-        return "aura-2-thalia-en"               # Deepgram Aura-2 (polza.ai)
-    return "alloy"
+        return "aura-2-thalia-en"
+    if "gemini" in m and "tts" in m:
+        return "Kore"
+    return ""
 
 
 def split_text(text: str, limit: int = CHUNK_CHARS) -> list[str]:
@@ -137,6 +140,9 @@ class SpeechCache:
     @staticmethod
     def key(model: str, voice: str, text: str) -> str:
         return hashlib.sha256(f"{model}\x00{voice}\x00{text}".encode("utf-8")).hexdigest()
+
+    def has(self, key: str) -> bool:
+        return (self.folder / (key + ".audio")).is_file()
 
     def get(self, key: str) -> bytes | None:
         path = self.folder / (key + ".audio")
@@ -247,9 +253,11 @@ def synthesize(profile: dict[str, Any], text: str, timeout: float = 90,
     if not model:
         raise err("tts_no_model")
     voice = str(profile.get("voice") or "").strip() or default_voice(model)
-    body: dict[str, Any] = {"model": model, "input": text, "voice": voice}
+    body: dict[str, Any] = {"model": model, "input": text}
+    if voice:
+        body["voice"] = voice
     if "elevenlabs" in model.lower():
-        body["language_code"] = "ru"                       # the only family that takes a language hint
+        body["language_code"] = "ru"                       # read Russian, whatever the voice's native language
     req = urllib.request.Request(
         base + "/audio/speech",
         data=json.dumps(body, ensure_ascii=False).encode("utf-8"),
@@ -289,3 +297,42 @@ def synthesize(profile: dict[str, Any], text: str, timeout: float = 90,
             log.info("Wrapping %d bytes of header-less PCM as WAV at %d Hz", len(data), rate)
             data = pcm_to_wav(data, rate)
     return data, sniff_mime(data, header)
+
+
+def _strip_id3(data: bytes) -> bytes:
+    """Remove a leading ID3v2 tag (it is only wanted once, at the start of a joined file)."""
+    if data[:3] == b"ID3" and len(data) >= 10:
+        size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F)
+        return data[10 + size:]
+    return data
+
+
+def merge_audio(parts: list[tuple[bytes, str]]) -> tuple[bytes, str]:
+    """Join the pieces of one answer into a single file. Returns (audio, extension).
+
+    MP3 pieces are simply laid one after another (players handle that); WAV pieces are joined properly.
+    Other formats cannot be joined safely, so a single piece is returned as it is and several are refused.
+    """
+    if not parts:
+        raise err("tts_empty")
+    mimes = {m for _d, m in parts}
+    if len(parts) == 1:
+        data, mime = parts[0]
+        return data, {"audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg", "audio/flac": "flac", "audio/mp4": "m4a"}.get(mime, "mp3")
+    if mimes == {"audio/mpeg"}:
+        return parts[0][0] + b"".join(_strip_id3(d) for d, _m in parts[1:]), "mp3"
+    if mimes == {"audio/wav"}:
+        import io
+        import wave
+        out = io.BytesIO()
+        try:
+            with wave.open(out, "wb") as dst:
+                for i, (d, _m) in enumerate(parts):
+                    with wave.open(io.BytesIO(d), "rb") as src:
+                        if i == 0:
+                            dst.setparams(src.getparams())
+                        dst.writeframes(src.readframes(src.getnframes()))
+        except (wave.Error, EOFError):
+            raise err("tts_merge") from None
+        return out.getvalue(), "wav"
+    raise err("tts_merge")

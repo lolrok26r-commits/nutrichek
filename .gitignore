@@ -5,3 +5,6 @@ dist/
 .venv/
 dmg/
 *.dmg
+
+tests/ui/node_modules/
+tests/ui/package-lock.json

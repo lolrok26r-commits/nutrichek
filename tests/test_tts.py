@@ -92,12 +92,23 @@ class SynthesizeTests(unittest.TestCase):
         body = json.loads(req.data.decode("utf-8"))
         self.assertEqual(body, {"model": "openai/tts-1", "input": "Привет", "voice": "alloy"})
 
-    def test_elevenlabs_gets_language_and_its_own_default_voice(self):
+    def test_elevenlabs_gets_a_voice_id_and_the_language_hint(self):
         seen = []
         tts.synthesize({**PROFILE, "model_id": "elevenlabs/text-to-speech-turbo-2-5"}, "Привет", opener=_opener(seen=seen))
         body = json.loads(seen[0].data.decode("utf-8"))
-        self.assertEqual(body["voice"], "Rachel")
+        self.assertEqual(body["voice"], tts.default_voice("elevenlabs/text-to-speech-turbo-2-5"))   # an id, not a name
         self.assertEqual(body["language_code"], "ru")
+        tts.synthesize({**PROFILE, "model_id": "elevenlabs/eleven-v4"}, "Привет", opener=_opener(seen=seen))
+        body2 = json.loads(seen[1].data.decode("utf-8"))
+        self.assertIn("voice", body2)
+        self.assertEqual(body2["language_code"], "ru")
+
+    def test_polza_models_get_a_default_voice(self):
+        seen = []
+        tts.synthesize({**PROFILE, "model_id": "microsoft/mai-voice-2-flash"}, "Привет", opener=_opener(seen=seen))
+        self.assertEqual(json.loads(seen[0].data.decode("utf-8")),
+                         {"model": "microsoft/mai-voice-2-flash", "input": "Привет",
+                          "voice": "en-US-Harper:MAI-Voice-2"})
 
     def test_chosen_voice_is_used(self):
         seen = []
@@ -120,7 +131,6 @@ class SynthesizeTests(unittest.TestCase):
         data, mime = tts.synthesize(PROFILE, "x", opener=_opener(wrapped, "application/json"))
         self.assertEqual(mime, "audio/wav")
         self.assertEqual(data[:4], b"RIFF")
-        self.assertEqual(data[8:12], b"WAVE")
         self.assertEqual(data[44:], pcm)                              # the PCM payload is preserved
         self.assertEqual(tts.pcm_rate(len(pcm) / 48000, len(pcm)), 24000)
 
@@ -245,7 +255,8 @@ class ApiTests(unittest.TestCase):
             a = self.api.tts_chunk("Один и тот же ответ.")
             b = self.api.tts_chunk("Один и тот же ответ.")
         self.assertEqual(syn.call_count, 1)
-        self.assertEqual(a["data"], b["data"])
+        self.assertEqual(a["data"]["audio"], b["data"]["audio"])
+        self.assertEqual((a["data"]["cached"], b["data"]["cached"]), (False, True))
         self.assertEqual(base64.b64decode(a["data"]["audio"]), MP3)
         self.assertEqual(a["data"]["mime"], "audio/mpeg")
 

@@ -34,6 +34,14 @@ TIMEOUT = 15
 # Notes shown by the version badge for a build that is not published as a GitHub release yet
 # (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
 LOCAL_NOTES: dict[str, str] = {
+    "1.3.68": (
+        "Что нового в этой версии:\n"
+        "- Озвучка вынесена в отдельный сервис: цена до озвучки (окно с числом знаков, минут и рублей), дневной лимит "
+        "в рублях, кнопка «Скачать» сохраняет ответ одним MP3, а в статистике появился раздел «Озвучка».\n"
+        "- Модель и голос выбираются из каталога; для русского языка — elevenlabs/eleven-v4.\n"
+        "- Совместимость с polza.ai: «сырой» PCM снова оборачивается в WAV, а голоса ElevenLabs шлются идентификаторами.\n"
+        "- GitHub Actions гоняет тесты (Python и интерфейс) на каждый push."
+    ),
     "1.3.67": (
         "Что нового в этой версии:\n"
         "- Починена озвучка на сервисе polza.ai: он отдаёт звук как «сырой» PCM без заголовка, и приложение его "

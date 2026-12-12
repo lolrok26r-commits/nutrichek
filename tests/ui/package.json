@@ -1,0 +1,6 @@
+{
+  "name": "nutrichek-ui-tests",
+  "private": true,
+  "description": "Smoke test of the web interface in a simulated window (jsdom). Run: npm install && node voice_smoke.js",
+  "devDependencies": { "jsdom": "^26.0.0" }
+}

@@ -39,6 +39,10 @@ DEFAULTS: dict[str, Any] = {
     # Reading aloud. The model id lives in the «voice» slot (model_id); without it the system voice is used.
     # The slot's own key and address are used only when the slot is on, otherwise the main key and address speak.
     "tts_voice": "",             # a voice of that model ("" = the model's usual one)
+    "tts_price": 0.0,            # rubles per 1M characters of speech (0 = unknown: only characters are counted)
+    "tts_confirm": True,         # ask before every paid reading, showing the price
+    "tts_daily_limit": 0.0,      # roubles of speech per day, 0 = no limit
+    "tts_read_quote": True,      # read the quote after the explanation
 }
 
 SLOT_IDS = ("service", "voice")  # the extra key slots the app knows. «voice»: the service that reads answers aloud
@@ -203,6 +207,12 @@ class Settings:
                 self._data["name_files"] = bool(values["name_files"])
             if "tts_voice" in values:
                 self._data["tts_voice"] = str(values["tts_voice"] or "").strip()[:120]
+            for nk in ("tts_price", "tts_daily_limit"):
+                if nk in values:
+                    self._data[nk] = min(_num(values[nk]), 10_000_000.0)
+            for bk in ("tts_confirm", "tts_read_quote"):
+                if bk in values:
+                    self._data[bk] = bool(values[bk])
             self._save()
 
     def _update_slots(self, items: list[Any]) -> None:
@@ -294,6 +304,11 @@ class Settings:
                 "name_files": bool(self._data.get("name_files", True)),
                 "tts_voice": str(self._data.get("tts_voice") or ""),
                 "tts_model": str(self.slot("voice")["model_id"] or ""),
+                "tts_price": float(self._data.get("tts_price") or 0.0),
+                "tts_confirm": bool(self._data.get("tts_confirm", True)),
+                "tts_daily_limit": float(self._data.get("tts_daily_limit") or 0.0),
+                "tts_read_quote": bool(self._data.get("tts_read_quote", True)),
+                "tts_ready": bool(self.slot("voice")["model_id"] and self.voice_profile()["api_key"]),
                 "prompt_defaults": {"session_title": prompts.DEFAULT_TITLE_INSTRUCTION,
                                     "file_name": prompts.DEFAULT_FILE_NAME_INSTRUCTION},
             }

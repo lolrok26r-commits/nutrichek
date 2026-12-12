@@ -56,13 +56,82 @@ class UsageLedger:
             rub = (int(prompt or 0) * float(price_in or 0) + int(completion or 0) * float(price_out or 0)) / 1_000_000
         with self._lock:
             key = _day()
-            d = self._data.get(key) or {"inn": 0, "out": 0, "unsplit": 0, "total": 0, "rub": 0.0}
+            d = self._data.get(key) or self._blank()
             d["inn"] += int(prompt or 0)
             d["out"] += int(completion or 0)
             d["total"] += total
             d["rub"] = float(d.get("rub") or 0) + rub
             self._data[key] = d
             self._save()
+
+    @staticmethod
+    def _blank() -> dict[str, Any]:
+        return {"inn": 0, "out": 0, "unsplit": 0, "total": 0, "rub": 0.0}
+
+    def add_voice(self, chars: int, rub: float, model: str, cached: bool = False) -> None:
+        """One piece of speech. A piece made by the service adds its characters and roubles (and a call);
+        a piece taken from the disk cache only adds to `hit`, the characters that did not have to be paid for.
+
+        Speech is kept in its own `v` block of the day, apart from the tokens, so the token figures stay as they were.
+        """
+        chars = max(0, int(chars or 0))
+        if chars <= 0:
+            return
+        with self._lock:
+            d = self._data.get(_day()) or self._blank()
+            v = d.get("v") or {"chars": 0, "rub": 0.0, "calls": 0, "hit": 0, "models": {}}
+            if cached:
+                v["hit"] = int(v.get("hit", 0)) + chars
+            else:
+                v["chars"] = int(v.get("chars", 0)) + chars
+                v["rub"] = float(v.get("rub", 0.0)) + max(0.0, float(rub or 0.0))
+                v["calls"] = int(v.get("calls", 0)) + 1
+                m = v.setdefault("models", {}).setdefault(model or "?", {"chars": 0, "rub": 0.0, "calls": 0})
+                m["chars"] += chars
+                m["rub"] += max(0.0, float(rub or 0.0))
+                m["calls"] += 1
+            d["v"] = v
+            self._data[_day()] = d
+            self._save()
+
+    def voice_today(self) -> float:
+        """Roubles of speech spent today (for the daily limit)."""
+        with self._lock:
+            return float(((self._data.get(_day()) or {}).get("v") or {}).get("rub", 0.0))
+
+    def voice_stats(self, days: int = 14, price_per_m: float = 0.0) -> dict[str, Any]:
+        """Speech spending: totals, the last `days` days, a split by model and what the cache saved."""
+        import datetime as _dt
+        with self._lock:
+            data = json.loads(json.dumps(self._data))
+        total = {"chars": 0, "rub": 0.0, "calls": 0, "hit": 0}
+        models: dict[str, dict[str, Any]] = {}
+        for d in data.values():
+            v = d.get("v") or {}
+            total["chars"] += int(v.get("chars", 0))
+            total["rub"] += float(v.get("rub", 0.0))
+            total["calls"] += int(v.get("calls", 0))
+            total["hit"] += int(v.get("hit", 0))
+            for name, mv in (v.get("models") or {}).items():
+                m = models.setdefault(name, {"model": name, "chars": 0, "rub": 0.0, "calls": 0})
+                m["chars"] += int(mv.get("chars", 0))
+                m["rub"] += float(mv.get("rub", 0.0))
+                m["calls"] += int(mv.get("calls", 0))
+        today = _dt.date.today()
+        series = []
+        for back in range(days - 1, -1, -1):
+            key = (today - _dt.timedelta(days=back)).isoformat()
+            v = (data.get(key) or {}).get("v") or {}
+            series.append({"date": key, "chars": int(v.get("chars", 0)), "rub": float(v.get("rub", 0.0)),
+                           "hit": int(v.get("hit", 0))})
+        served = total["chars"] + total["hit"]
+        return {
+            "total": {**total, "saved_rub": total["hit"] * float(price_per_m or 0) / 1_000_000,
+                      "hit_share": round(100 * total["hit"] / served) if served else 0,
+                      "per_1k": (total["rub"] / total["chars"] * 1000) if total["chars"] else 0.0},
+            "days": series,
+            "models": sorted(models.values(), key=lambda m: (-m["rub"], -m["chars"])),
+        }
 
     def data(self) -> dict[str, Any]:
         with self._lock:
