@@ -9,8 +9,11 @@ const webDir = path.join(__dirname, '..', '..', 'web') + path.sep;
 let html = fs.readFileSync(webDir + 'index.html', 'utf8').replace(/^\uFEFF/, '');
 html = html.replace(/<link[^>]+fonts\.(googleapis|gstatic)[^>]*>/g, '');
 const catalog = process.env.NC_CATALOG ? JSON.parse(fs.readFileSync(process.env.NC_CATALOG, 'utf8'))
-  : { price_date: '2026-11-06', models: [{ id: 'elevenlabs/eleven-v4', label: 'ElevenLabs v4', price: 9663, note: 'n', voices: [{ id: 'Rachel', name: 'Rachel', hint: 'h' }, { id: 'Aria', name: 'Aria', hint: 'h' }] },
-    { id: 'microsoft/mai-voice-2-flash', label: 'MAI Flash', price: 1812, note: 'n', voices: [] }] };
+  : { price_date: '2026-11-06', models: [
+    { id: 'elevenlabs/eleven-v4', label: 'ElevenLabs v4', price: 9663, note: 'n',
+      voices: [{ id: 'EXAVITQu4vr4xnSDxMaL', name: 'Sarah', hint: 'h' }, { id: 'JBFqnCBsd6RMkjVDRZzb', name: 'George', hint: 'h' }] },
+    { id: 'microsoft/mai-voice-2-flash', label: 'MAI Flash', price: 1812, note: 'n',
+      voices: [{ id: 'en-US-Harper:MAI-Voice-2', name: 'Harper', hint: 'h' }] }] };
 
 const errors = [];
 const vcon = new VirtualConsole();
@@ -144,25 +147,26 @@ const count = (name) => calls.filter((c) => c[0] === name).length;
   ok('the model list is a dropdown with the catalog', d.querySelectorAll('#vc-model-slot .dd-item').length === catalog.models.length + 2);
   ok('current model is selected', d.querySelector('#vc-model-slot .dd-label').textContent === 'MAI Flash' || /MAI/.test(d.querySelector('#vc-model-slot .dd-label').textContent));
   ok('the price field shows the saved price', d.querySelector('#vc-price').value === '1812');
-  ok('a model without a voice list offers only standard and other', d.querySelectorAll('#vc-voice-slot .dd-item').length === 2);
+  ok('the current model shows standard, other and its own voices', d.querySelectorAll('#vc-voice-slot .dd-item').length === 2 + catalog.models.find((m) => m.id === 'microsoft/mai-voice-2-flash').voices.length);
   const items = [...d.querySelectorAll('#vc-model-slot .dd-item')];
   const eleven = items.find((li) => /ElevenLabs v4/.test(li.textContent));
   eleven.click(); await sleep(100);
   ok('choosing a model fills its catalog price', d.querySelector('#vc-price').value === '9663');
   ok('and offers that model\'s voices to choose from', d.querySelectorAll('#vc-voice-slot .dd-item').length === 2 + catalog.models.find((m) => m.id === 'elevenlabs/eleven-v4').voices.length);
-  const rachel = [...d.querySelectorAll('#vc-voice-slot .dd-item')].find((li) => /Rachel/.test(li.textContent));
-  rachel.click(); await sleep(60);
+  const firstVoice = catalog.models.find((m) => m.id === 'elevenlabs/eleven-v4').voices[0];
+  const voiceItem = [...d.querySelectorAll('#vc-voice-slot .dd-item')].find((li) => li.textContent.includes(firstVoice.name));
+  voiceItem.click(); await sleep(60);
   d.querySelector('#vc-limit').value = '20';
   d.querySelector('#vc-confirm').checked = false;
   d.querySelector('#vc-quote').checked = false;
   d.querySelector('#vc-preview').click(); await sleep(150);
   const tc = calls.find((c) => c[0] === 'tts_test');
-  ok('the sample uses what is chosen on the page', !!tc && tc[1].model_id === 'elevenlabs/eleven-v4' && tc[1].voice === 'Rachel');
+  ok('the sample uses what is chosen on the page', !!tc && tc[1].model_id === 'elevenlabs/eleven-v4' && tc[1].voice === firstVoice.id);
   ok('the sample reports its price', /Образец стоил/.test(d.querySelector('#vc-result').textContent));
   d.querySelector('#save-settings').click(); await sleep(150);
   const sv = calls.filter((c) => c[0] === 'save_settings').pop();
   const slot = sv && sv[1].extra_keys.find((x) => x.id === 'voice');
-  ok('save sends the model, voice, price, limit and switches', !!slot && slot.model_id === 'elevenlabs/eleven-v4' && sv[1].tts_voice === 'Rachel'
+  ok('save sends the model, voice, price, limit and switches', !!slot && slot.model_id === 'elevenlabs/eleven-v4' && sv[1].tts_voice === firstVoice.id
     && sv[1].tts_price === '9663' && sv[1].tts_daily_limit === '20' && sv[1].tts_confirm === false && sv[1].tts_read_quote === false);
   ok('the chat service slot is still sent', sv && sv[1].extra_keys.some((x) => x.id === 'service'));
   d.querySelector('#vc-clear').click(); await sleep(100);

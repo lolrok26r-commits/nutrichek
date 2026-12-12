@@ -41,3 +41,5 @@ jobs:
           python -c "import json; from backend import voices; open('/tmp/catalog.json','w',encoding='utf-8').write(json.dumps(voices.catalog(), ensure_ascii=False))"
           NC_CATALOG=/tmp/catalog.json node voice_smoke.js
         working-directory: tests/ui
+        env:
+          PYTHONPATH: ${{ github.workspace }}
