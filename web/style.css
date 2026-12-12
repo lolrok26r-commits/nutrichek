@@ -1128,7 +1128,7 @@ kbd { line-height: 1.5; }
 .a-listen[data-state="playing"] .ico .ic-pause, .a-listen[data-state="paused"] .ico .ic-play { opacity: 1; transform: none; }
 .a-listen[data-state="loading"] .ic-speaker .sp-w1 { animation: spWave .9s ease-in-out infinite; }
 .a-listen[data-state="loading"] .ic-speaker .sp-w2 { animation: spWave .9s ease-in-out .2s infinite; }
-.a-listen[data-state="playing"] .a-listen-main, .a-listen[data-state="loading"] .a-listen-main { color: var(--accent); border-color: var(--accent); box-shadow: 0 0 20px var(--glow); }
+.a-listen[data-state="playing"] .a-listen-main, .a-listen[data-state="loading"] .a-listen-main { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .a-listen[data-state="paused"] .a-listen-main { color: var(--gold-text); border-color: var(--gold); }
 /* Скачать */
 .a-dl { display: none; }
@@ -1152,7 +1152,7 @@ kbd { line-height: 1.5; }
 @keyframes spentIn { from { opacity: 0; transform: translateY(10px) scale(.7); filter: blur(4px); } }
 
 /* ---- Читаемый ответ: мягкая подсветка и золотая линия прогресса внизу карточки ---- */
-.msg.a.speaking { position: relative; border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); box-shadow: 0 14px 34px -16px var(--shadow), 0 0 26px var(--glow); transition: box-shadow .4s var(--ease), border-color .4s var(--ease); }
+.msg.a.speaking { position: relative; border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); transition: border-color .4s var(--ease); }
 .msg.a.speaking::after { content: ""; position: absolute; left: 20px; right: 20px; bottom: 7px; height: 3px; border-radius: 3px; pointer-events: none;
   background: linear-gradient(to right, var(--gold) var(--listen, 0%), color-mix(in srgb, var(--text) 9%, transparent) var(--listen, 0%)); }
 
@@ -1202,12 +1202,6 @@ kbd { line-height: 1.5; }
 .vc-preview svg { width: 14px; height: 14px; }
 .vc-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .vc-sw { margin-top: 12px; }
-.vc-dd .dd-item { gap: 12px; }
-.dd-main { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1; overflow: hidden; }
-.dd-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.dd-hint { margin-left: auto; flex: none; font-size: 11.5px; font-weight: 400; color: var(--text-2); }
-.vc-menu { max-height: 296px; overflow-y: auto; overscroll-behavior: contain; }
-.vc-menu::-webkit-scrollbar { width: 6px; } .vc-menu::-webkit-scrollbar-thumb { background: var(--accent); border-radius: 6px; }
 .field.flash input, input.flash { animation: vcFlash .9s var(--ease); }
 @keyframes vcFlash { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 45%, transparent); } }
 
@@ -1238,3 +1232,57 @@ kbd { line-height: 1.5; }
   :is(button, [role="button"], a):hover :is(.ic-speaker, .ic-coin, .ic-wave) * { animation: none !important; }
   .a-listen-main .ico svg { transition: opacity .2s; }
 }
+
+/* =====================================================================
+   v1.5.1 — правки вёрстки по скриншотам: блок «Озвучка» больше не выпирает за панель,
+   «Слушать» такого же размера, как соседние кнопки, список голосов открывается всегда одинаково
+   ===================================================================== */
+
+/* Кнопка: подпись не должна подхватывать общий класс .lbl настроек (он блочный, с отступами). */
+.a-listen-main { gap: 7px; white-space: nowrap; }
+.a-listen-main .al { font: inherit; line-height: 1; }
+.a-listen .a-tool { height: 30px; }
+
+/* Панель настроек: колонка сетки по умолчанию растягивается под самый широкий элемент (min-content),
+   из-за этого весь блок уезжал вправо. Колонка задана явно, а ширина дочерних элементов может сжиматься. */
+#settings .panel-body { overflow-x: hidden; }
+#vc-block, #vc-block .set-group { min-width: 0; max-width: 100%; }
+#vc-block .set-group { grid-template-columns: minmax(0, 1fr); }
+#vc-block .xk-row, #vc-block .field, #vc-block .vc-pair, #vc-block .vc-grid > * { min-width: 0; max-width: 100%; }
+#vc-block .hint, #vc-block p { overflow-wrap: anywhere; }
+#vc-block .vc-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+#vc-block .vc-grid .xk-row { margin-top: 0; }
+#vc-block .vc-grid .field input { width: 100%; }
+#vc-block .vc-pair { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: stretch; }
+#vc-block .vc-pair > div:first-child { min-width: 0; }
+/* Переключатели: значок слева, текст переносится рядом с ним, а не под ним */
+#vc-block .vc-sw { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 12px; margin-top: 12px; }
+#vc-block .vc-sw .xk-sw { flex: none; }
+#vc-block .vc-sw > span:last-child { flex: 1 1 0; min-width: 0; line-height: 1.4; padding-top: 3px; }
+#vc-block .xk-line:not(.vc-sw) { flex-wrap: wrap; }
+
+/* Список моделей и голосов: отдельный слой поверх страницы (не обрезается панелью) в стиле остальных меню */
+.vc-pop { position: fixed; z-index: 340; margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain; border-radius: 16px;
+  border: 1px solid var(--border); background: var(--bg); box-shadow: 0 26px 50px -20px var(--shadow), 0 0 32px var(--glow);
+  transform-origin: 50% 0; opacity: 0; transform: translateY(-8px) scale(.96); transition: opacity .2s var(--ease), transform .35s var(--spring); }
+.vc-pop.up { transform-origin: 50% 100%; transform: translateY(8px) scale(.96); }
+.vc-pop.in { opacity: 1; transform: none; }
+.vc-pop::-webkit-scrollbar { width: 6px; } .vc-pop::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--accent) 70%, transparent); border-radius: 6px; }
+.vc-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; padding: 7px 12px 7px 14px; border-radius: 11px; cursor: pointer; color: var(--text);
+  transition: background .2s var(--ease), color .3s var(--ease); }
+.vc-opt.active { background: color-mix(in srgb, var(--accent) 11%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
+.vc-opt[aria-selected="true"] { font-weight: 600; color: var(--accent); }
+.vc-opt[aria-selected="true"] .dd-check path { stroke-dashoffset: 0; }
+.vc-pop.in .vc-opt { animation: ddItem .4s var(--ease-out) backwards; }
+.vc-pop.in .vc-opt:nth-child(-n+10) { animation-delay: calc(var(--n, 0) * 28ms); }
+.vc-pop .vc-opt:nth-child(1) { --n: 1; } .vc-pop .vc-opt:nth-child(2) { --n: 2; } .vc-pop .vc-opt:nth-child(3) { --n: 3; } .vc-pop .vc-opt:nth-child(4) { --n: 4; } .vc-pop .vc-opt:nth-child(5) { --n: 5; }
+.vc-opt-main { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 1; }
+.vc-opt-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vc-opt-hint { margin-left: auto; flex: none; font-size: 11.5px; font-weight: 400; color: var(--text-2); }
+.vc-dd.open .dd-chev { transform: rotate(180deg); }
+
+/* `код` в списке изменений */
+.rt code, .wn-body code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .9em; padding: 1px 6px; border-radius: 6px;
+  background: color-mix(in srgb, var(--text) 8%, transparent); border: 1px solid var(--border); overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) { .vc-pop, .vc-pop.in .vc-opt { transition: none; animation: none; } }

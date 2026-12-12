@@ -47,6 +47,7 @@ const handlers = {
     models: [{ model: 'microsoft/mai-voice-2-flash', chars: 5000, rub: 9.06, calls: 4 }, { model: 'elevenlabs/eleven-v4', chars: 100, rub: 1, calls: 1 }] }),
   get_stats: () => ({ checks: 3, explain: 1, yes: 2, yes_share: 66, sessions: 1, timeline: Array.from({ length: 14 }, (_, i) => ({ date: '2026-12-' + String(i + 1).padStart(2, '0'), count: i % 3 })), review: [], places: [] }),
   usage_stats: () => ({}),
+  changelog: () => new Promise((r) => setTimeout(() => r({ version: '1.3.68', notes: 'Что нового в этой версии:\n- Озвучка: файл `elevenlabs/eleven-v4` и **цена**.\n- Второй пункт.' }), 300)),
   save_settings: (v) => ({ ...SETTINGS, saved: v }),
 };
 const dom = new JSDOM(html, { url: 'file://' + webDir + 'index.html', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vcon });
@@ -57,7 +58,7 @@ w.URL.createObjectURL = () => 'blob:fake'; w.URL.revokeObjectURL = () => {};
 const audios = [];
 w.Audio = function (src) { const a = { src, paused: true, playbackRate: 1, duration: 10, currentTime: 0,
   play() { a.paused = false; audios.push(a); return Promise.resolve(); }, pause() { a.paused = true; }, removeAttribute() {}, load() {} }; return a; };
-w.pywebview = { api: new Proxy({}, { get: (_, name) => async (...args) => { calls.push([name, ...args]); const h = handlers[name]; return { ok: true, data: h ? h(...args) : null }; } }) };
+w.pywebview = { api: new Proxy({}, { get: (_, name) => async (...args) => { calls.push([name, ...args]); const h = handlers[name]; return { ok: true, data: h ? await h(...args) : null }; } }) };
 const code = fs.readFileSync(webDir + 'app.js', 'utf8').replace(/^\uFEFF/, '');
 try { w.eval(code); } catch (e) { errors.push('eval app.js: ' + e.stack); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,6 +77,7 @@ const count = (name) => calls.filter((c) => c[0] === name).length;
   ok('listen group under each answer', groups().length === 2);
   ok('the download pill exists next to it', !!d.querySelector('.a-listen .a-dl') && d.documentElement.dataset.tts === '1');
   ok('the speaker icon carries its animated parts', !!d.querySelector('.a-listen-main .ic-speaker .sp-w1'));
+  ok('the button label does not reuse the settings page\'s global .lbl class (it made the button tall)', !d.querySelector('.a-listen .lbl') && !!d.querySelector('.a-listen-main .al'));
 
   /* 1. paid reading asks first */
   await click(groups()[0].querySelector('.a-listen-main'));
@@ -93,7 +95,7 @@ const count = (name) => calls.filter((c) => c[0] === name).length;
   await click(groups()[0].querySelector('.a-listen-main'));
   await click(pop().querySelector('.tp-actions .btn-primary'), 250);
   ok('confirming starts the reading', state() === 'playing' && count('tts_chunk') >= 1);
-  ok('the button says Пауза and the card is marked', groups()[0].querySelector('.lbl').textContent === 'Пауза' && groups()[0].closest('.msg').classList.contains('speaking'));
+  ok('the button says Пауза and the card is marked', groups()[0].querySelector('.al').textContent === 'Пауза' && groups()[0].closest('.msg').classList.contains('speaking'));
   ok('the download pill is replaced by speed and stop', groups()[0].querySelector('.a-rate') && groups()[0].querySelector('.a-stop'));
   await click(groups()[0].querySelector('.a-listen-main'), 30);
   ok('pause', state() === 'paused' && audios[0].paused);
@@ -144,18 +146,31 @@ const count = (name) => calls.filter((c) => c[0] === name).length;
   /* 5. settings */
   d.querySelector('#gear').click(); await sleep(500);
   ok('voice settings are built', !!d.querySelector('#vc-block') && !!d.querySelector('#vc-model-slot .dd'));
-  ok('the model list is a dropdown with the catalog', d.querySelectorAll('#vc-model-slot .dd-item').length === catalog.models.length + 2);
-  ok('current model is selected', d.querySelector('#vc-model-slot .dd-label').textContent === 'MAI Flash' || /MAI/.test(d.querySelector('#vc-model-slot .dd-label').textContent));
+  const openList = async (slot) => { d.querySelector(slot + ' .dd-btn').click(); await sleep(60); return [...d.querySelectorAll('.vc-pop .vc-opt')]; };
+  let list = await openList('#vc-model-slot');
+  ok('the model list is a dropdown with the catalog', list.length === catalog.models.length + 2);
+  ok('the list is its own layer on the page, not inside the settings panel (so it cannot be cut off)', d.querySelector('.vc-pop').parentElement === d.body && !d.querySelector('#settings .vc-pop'));
+  ok('it opens the same way every time (no random flip)', !d.querySelector('.vc-pop').classList.contains('up'));
+  d.querySelector('#vc-model-slot .dd-btn').click(); await sleep(300);
+  ok('a second click closes it', !d.querySelector('.vc-pop'));
+  list = await openList('#vc-model-slot');
+  ok('and opens it again the same way', list.length === catalog.models.length + 2 && !d.querySelector('.vc-pop').classList.contains('up'));
+  d.dispatchEvent(new w.KeyboardEvent('pointerdown', { bubbles: true })); await sleep(300);
+  ok('current model is selected', /MAI/.test(d.querySelector('#vc-model-slot .dd-label').textContent));
   ok('the price field shows the saved price', d.querySelector('#vc-price').value === '1812');
-  ok('the current model shows standard, other and its own voices', d.querySelectorAll('#vc-voice-slot .dd-item').length === 2 + catalog.models.find((m) => m.id === 'microsoft/mai-voice-2-flash').voices.length);
-  const items = [...d.querySelectorAll('#vc-model-slot .dd-item')];
-  const eleven = items.find((li) => /ElevenLabs v4/.test(li.textContent));
-  eleven.click(); await sleep(100);
-  ok('choosing a model fills its catalog price', d.querySelector('#vc-price').value === '9663');
-  ok('and offers that model\'s voices to choose from', d.querySelectorAll('#vc-voice-slot .dd-item').length === 2 + catalog.models.find((m) => m.id === 'elevenlabs/eleven-v4').voices.length);
+  list = await openList('#vc-voice-slot');
+  const mai = catalog.models.find((m) => m.id === 'microsoft/mai-voice-2-flash');
+  ok('the current model\'s own voices are offered, plus standard and other', list.length === 2 + mai.voices.length);
+  d.querySelector('#vc-voice-slot .dd-btn').click(); await sleep(300);
+  list = await openList('#vc-model-slot');
+  const eleven = list.find((li) => /ElevenLabs v4/.test(li.textContent));
+  eleven.click(); await sleep(350);
+  ok('choosing a model closes the list and fills its catalog price', !d.querySelector('.vc-pop') && d.querySelector('#vc-price').value === '9663');
+  list = await openList('#vc-voice-slot');
+  ok('and offers that model\'s voices to choose from', list.length === 2 + catalog.models.find((m) => m.id === 'elevenlabs/eleven-v4').voices.length);
   const firstVoice = catalog.models.find((m) => m.id === 'elevenlabs/eleven-v4').voices[0];
-  const voiceItem = [...d.querySelectorAll('#vc-voice-slot .dd-item')].find((li) => li.textContent.includes(firstVoice.name));
-  voiceItem.click(); await sleep(60);
+  list.find((li) => li.textContent.includes(firstVoice.name)).click(); await sleep(300);
+  ok('the chosen voice is shown by name on the button', d.querySelector('#vc-voice-slot .dd-label').textContent === firstVoice.name);
   d.querySelector('#vc-limit').value = '20';
   d.querySelector('#vc-confirm').checked = false;
   d.querySelector('#vc-quote').checked = false;
@@ -172,7 +187,17 @@ const count = (name) => calls.filter((c) => c[0] === name).length;
   d.querySelector('#vc-clear').click(); await sleep(100);
   ok('the saved recordings can be deleted', count('tts_clear_cache') === 1);
 
-  /* 6. statistics */
+  /* 6. «Что нового»: the loading line must not stay above the notes */
+  if (d.querySelector('#whats-new')) { d.querySelector('#wn-close').click(); await sleep(450); }   // the one shown after an update
+  d.querySelector('#gear').click(); await sleep(200);
+  d.querySelector('#app-ver').click(); await sleep(60);
+  ok('the dialog first says it is loading', /Загрузка/.test(d.querySelector('.wn-body').textContent));
+  await sleep(600);
+  ok('then the notes replace that line (no «Загрузка…» left over)', !/Загрузка/.test(d.querySelector('.wn-body').textContent) && /Озвучка/.test(d.querySelector('.wn-body').textContent));
+  ok('`code` in the notes is shown as code, without backticks', d.querySelectorAll('.wn-body code').length === 1 && !d.querySelector('.wn-body').textContent.includes('`'));
+  d.querySelector('#wn-close').click(); await sleep(450);
+
+  /* 7. statistics */
   d.querySelector('#btn-stats').click(); await sleep(1800);
   const body = d.querySelector('#side-body') || d.body;
   ok('statistics has a speech section', !!d.querySelector('.vs-card') && d.querySelectorAll('.vs-card').length === 3);

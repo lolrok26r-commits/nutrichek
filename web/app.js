@@ -860,7 +860,7 @@
   /* The model may use: **bold** *italic* {green:..} {red:..} {orange:..} {blue:..} {gray:..}, "- " and "1. " lists,
      "## " headings and | tables |. Everything is built from elements, never from raw HTML. */
   const RT_COLORS = 'green|red|orange|blue|gray';
-  const RT_SRC = '\\{(' + RT_COLORS + '):([^{}]*)\\}|\\*\\*(.+?)\\*\\*|\\*([^*\\s][^*\\n]*?)\\*';
+  const RT_SRC = '\\{(' + RT_COLORS + '):([^{}]*)\\}|\\*\\*(.+?)\\*\\*|\\*([^*\\s][^*\\n]*?)\\*|`([^`\\n]+)`';
   /* The prompt asks for {red:text}, but the model sometimes answers in the BBCode-like {red}text{/red}.
      Convert that form and drop any stray colour token, so text is coloured and never shows raw braces. */
   const RT_PAIR = new RegExp('\\{(' + RT_COLORS + ')\\}([\\s\\S]*?)\\{\\/\\1\\}', 'g');
@@ -885,10 +885,14 @@
         const b = document.createElement('strong');
         richInline(b, m[3]);
         parent.append(b);
-      } else {
+      } else if (m[4] !== undefined) {
         const i = document.createElement('em');
         i.textContent = m[4];
         parent.append(i);
+      } else {
+        const c = document.createElement('code');
+        c.textContent = m[5];
+        parent.append(c);
       }
       pos = re.lastIndex;
     }
@@ -981,7 +985,7 @@
   const fmtMins = (m) => (m < 0.1 ? 'меньше 0,1 мин' : String(m).replace('.', ',') + ' мин');
   function syncTtsFlag() { document.documentElement.dataset.tts = ttsReady() ? '1' : '0'; }
   function speechClean(t) {
-    return String(t || '').replace(/Стр\./g, 'Страница').replace(/•/g, '').replace(/\s\|\s/g, ', ')
+    return String(t || '').replace(/Стр\./g, 'Страница').replace(/•|`/g, '').replace(/\s\|\s/g, ', ')
       .replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').trim();
   }
   /* What is read: the verdict, the short explanation and (if switched on) the quote with its place. */
@@ -1234,7 +1238,7 @@
   function listenEl(getText, node, fileName) {
     const wrap = el('span', 'a-listen');
     wrap.dataset.state = 'idle';
-    const main = el('button', 'a-tool a-listen-main', `<span class="ico">${ICONS.speaker}${ICONS.pause}${ICONS.play}</span><span class="lbl">Слушать</span>`);
+    const main = el('button', 'a-tool a-listen-main', `<span class="ico">${ICONS.speaker}${ICONS.pause}${ICONS.play}</span><span class="al">Слушать</span>`);
     main.type = 'button';
     const dl = el('button', 'a-tool a-dl', `${ICONS.download}<span>Скачать</span>`);
     dl.type = 'button';
@@ -1251,7 +1255,7 @@
     const set = (state, frac) => {
       wrap.dataset.state = state;
       const [label, title] = labels[state] || labels.idle;
-      $('.lbl', main).textContent = label;
+      $('.al', main).textContent = label;
       main.title = title;
       main.setAttribute('aria-label', title);
       node.classList.toggle('speaking', state !== 'idle');
@@ -3911,11 +3915,13 @@
     const r = await call('changelog');
     const box = $('#whats-new');
     if (!box) return;
+    const body = $('.wn-body', box);
+    body.replaceChildren();                      // drop «Загрузка…» before the real text
     if (r && r.ok && r.data) {
       $('.wn-ver', box).textContent = r.data.version || S.version;
-      richBlocks($('.wn-body', box), r.data.notes || 'Нет заметок об изменениях.');
+      richBlocks(body, r.data.notes || 'Нет заметок об изменениях.');
     } else {
-      richBlocks($('.wn-body', box), 'Не удалось загрузить список изменений. Проверьте подключение к интернету.');
+      richBlocks(body, 'Не удалось загрузить список изменений. Проверьте подключение к интернету.');
     }
   }
 
@@ -4583,57 +4589,104 @@
   const vc = { catalog: null, model: '', voice: '', prevCatalogPrice: null };
   const vcSlot = () => ((S.settings && S.settings.extra_keys) || []).find((x) => x.id === VC) || { id: VC, enabled: false, has_key: false, key_mask: '', base_url: '', model_id: '' };
   const CHECK_SVG = '<svg class="dd-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"/></svg>';
-  /* A dropdown in the look of the settings page's own one (same classes), built from a list of {value, label, hint}. */
+  /* A dropdown with the look of the settings page's own one. The list is a separate layer on the page (fixed, not
+     inside the settings panel), so it is never cut off by the panel, and it opens the same way every time: below
+     the button if it fits there, otherwise above, with the height trimmed to the room that is left. */
   function makeDropdown(ariaLabel, onChange) {
     const root = el('div', 'field dd vc-dd');
     root.innerHTML = `<button class="dd-btn" type="button" aria-haspopup="listbox" aria-expanded="false"><span class="dd-label"></span>
-      <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-      <div class="dd-menu vc-menu" role="listbox"><i class="dd-hl"></i></div>`;
-    const btn = $('.dd-btn', root), menu = $('.dd-menu', root), hl = $('.dd-hl', root), label = $('.dd-label', root);
+      <svg class="dd-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>`;
+    const btn = $('.dd-btn', root), label = $('.dd-label', root);
     btn.setAttribute('aria-label', ariaLabel);
-    menu.setAttribute('aria-label', ariaLabel);
-    let opts = [], items = [], value = '', active = -1;
-    const isOpen = () => root.classList.contains('open');
-    const paint = (anim) => {
+    const uid = 'vc-list-' + Math.random().toString(36).slice(2, 8);
+    btn.setAttribute('aria-controls', uid);
+    let opts = [], value = '', active = -1, menu = null, items = [], handlers = null;
+    const isOpen = () => !!menu;
+    const paintLabel = (anim) => {
       const cur = opts.find((o) => o.value === value) || opts[0];
-      items.forEach((li, k) => li.setAttribute('aria-selected', opts[k].value === value ? 'true' : 'false'));
       const txt = cur ? cur.label : '';
-      if (label.textContent !== txt) { label.textContent = txt; if (anim && !reduced) { label.classList.remove('swap'); void label.offsetWidth; label.classList.add('swap'); } }
+      if (label.textContent === txt) return;
+      label.textContent = txt;
+      if (anim && !reduced) { label.classList.remove('swap'); void label.offsetWidth; label.classList.add('swap'); }
     };
-    const moveHl = (i, instant) => {
-      const li = items[i];
-      if (!li) return;
-      li.scrollIntoView({ block: 'nearest' });
-      if (instant) hl.classList.add('jump');
-      hl.style.setProperty('--y', li.offsetTop + 'px');
-      hl.style.setProperty('--h', li.offsetHeight + 'px');
-      hl.classList.add('on');
-      if (instant) { void hl.offsetWidth; hl.classList.remove('jump'); }
+    const place = () => {
+      if (!menu) return;
+      const r = btn.getBoundingClientRect(), pad = 10, gap = 6;
+      const width = Math.min(Math.max(r.width, 240), window.innerWidth - 2 * pad);
+      menu.style.width = width + 'px';
+      menu.style.maxHeight = 'none';
+      const natural = menu.scrollHeight, cap = 300;
+      const below = window.innerHeight - r.bottom - pad - gap, above = r.top - pad - gap;
+      const down = below >= Math.min(natural, 220) || below >= above;
+      const h = Math.max(96, Math.min(natural, cap, down ? below : above));
+      menu.style.maxHeight = h + 'px';
+      menu.style.left = Math.max(pad, Math.min(r.left, window.innerWidth - width - pad)) + 'px';
+      menu.style.top = (down ? r.bottom + gap : r.top - gap - Math.min(h, natural)) + 'px';
+      menu.classList.toggle('up', !down);
     };
-    const setActive = (i, instant) => { active = i; if (i >= 0) { moveHl(i, instant); btn.setAttribute('aria-activedescendant', items[i].id); } };
-    const open = () => {
-      if (isOpen() || !opts.length) return;
-      const body = root.closest('.panel-body'), r = btn.getBoundingClientRect(), k = r.height / (btn.offsetHeight || 1);
-      const need = Math.min(menu.scrollHeight, 296) + 12, below = body ? (body.getBoundingClientRect().bottom - r.bottom) / k : 999;
-      const above = body ? (r.top - body.getBoundingClientRect().top) / k : 0;
-      root.classList.toggle('up', below < need && above > below);
-      root.classList.add('open');
-      btn.setAttribute('aria-expanded', 'true');
-      setActive(Math.max(0, opts.findIndex((o) => o.value === value)), true);
+    const setActive = (i) => {
+      active = i;
+      items.forEach((li, k) => li.classList.toggle('active', k === i));
+      if (i >= 0 && items[i]) { items[i].scrollIntoView({ block: 'nearest' }); btn.setAttribute('aria-activedescendant', items[i].id); }
     };
     const close = (focusBtn) => {
-      if (!isOpen()) return;
+      if (!menu) return;
+      const m = menu;
+      menu = null;
+      items = [];
+      active = -1;
+      document.removeEventListener('pointerdown', handlers.down, true);
+      document.removeEventListener('scroll', handlers.scroll, true);
+      window.removeEventListener('resize', handlers.away);
       root.classList.remove('open');
       btn.setAttribute('aria-expanded', 'false');
-      hl.classList.remove('on');
+      btn.removeAttribute('aria-activedescendant');
+      m.classList.remove('in');
+      setTimeout(() => m.remove(), reduced ? 0 : 200);
       if (focusBtn) btn.focus();
     };
     const choose = (i) => {
       const v = opts[i].value, changed = v !== value;
       value = v;
-      paint(true);
+      paintLabel(true);
       close(true);
       if (changed && onChange) onChange(v);
+    };
+    const open = () => {
+      if (menu || !opts.length) return;
+      menu = el('div', 'vc-pop');
+      menu.id = uid;
+      menu.setAttribute('role', 'listbox');
+      menu.setAttribute('aria-label', ariaLabel);
+      items = opts.map((o, i) => {
+        const li = el('div', 'vc-opt');
+        li.setAttribute('role', 'option');
+        li.id = uid + '-' + i;
+        li.setAttribute('aria-selected', o.value === value ? 'true' : 'false');
+        li.innerHTML = `<span class="vc-opt-main"><span class="vc-opt-name"></span><small class="vc-opt-hint"></small></span>${CHECK_SVG}`;
+        $('.vc-opt-name', li).textContent = o.label;
+        $('.vc-opt-hint', li).textContent = o.hint || '';
+        li.addEventListener('pointermove', () => { if (active !== i) setActive(i); });
+        li.addEventListener('click', () => choose(i));
+        menu.append(li);
+        return li;
+      });
+      menu.style.visibility = 'hidden';
+      document.body.append(menu);
+      place();
+      menu.style.visibility = '';
+      root.classList.add('open');
+      btn.setAttribute('aria-expanded', 'true');
+      setActive(Math.max(0, opts.findIndex((o) => o.value === value)));
+      handlers = {
+        down: (e) => { if (!root.contains(e.target) && !(menu && menu.contains(e.target))) close(); },
+        scroll: (e) => { if (menu && !menu.contains(e.target)) close(); },
+        away: () => close(),
+      };
+      document.addEventListener('pointerdown', handlers.down, true);
+      document.addEventListener('scroll', handlers.scroll, true);
+      window.addEventListener('resize', handlers.away);
+      requestAnimationFrame(() => { if (menu) menu.classList.add('in'); });
     };
     btn.addEventListener('click', () => (isOpen() ? close() : open()));
     btn.addEventListener('keydown', (e) => {
@@ -4644,30 +4697,17 @@
       else if (k === 'Escape') { if (isOpen()) { e.preventDefault(); e.stopPropagation(); close(true); } }
       else if (k === 'Tab') close();
     });
-    document.addEventListener('pointerdown', (e) => { if (isOpen() && !root.contains(e.target)) close(); }, true);
     const panel = $('#settings');
     if (panel) new MutationObserver(() => { if (!panel.classList.contains('open')) close(); }).observe(panel, { attributes: true, attributeFilter: ['class'] });
     return {
       root,
       get value() { return value; },
+      open, close,
       set(options, v) {
+        close();
         opts = options;
         value = options.some((o) => o.value === v) ? v : (options[0] ? options[0].value : '');
-        [...menu.querySelectorAll('.dd-item')].forEach((n) => n.remove());
-        items = options.map((o, i) => {
-          const li = el('div', 'dd-item');
-          li.setAttribute('role', 'option');
-          li.id = 'vc-opt-' + ariaLabel.length + '-' + i + '-' + Math.random().toString(36).slice(2, 6);
-          li.style.setProperty('--i', i);
-          li.innerHTML = `<span class="dd-main"><span class="dd-name"></span><small class="dd-hint"></small></span>${CHECK_SVG}`;
-          $('.dd-name', li).textContent = o.label;
-          $('.dd-hint', li).textContent = o.hint || '';
-          li.addEventListener('pointermove', () => { if (active !== i) setActive(i); });
-          li.addEventListener('click', () => choose(i));
-          menu.append(li);
-          return li;
-        });
-        paint(false);
+        paintLabel(false);
       },
     };
   }
