@@ -74,6 +74,7 @@ def _digest(chunks: list[dict[str, str]]) -> str:
 
 
 from .richtext import strip_markup  # noqa: E402
+from .textutil import shorten  # noqa: E402
 
 
 def _load(payload: str) -> dict[str, Any]:
@@ -184,7 +185,7 @@ class Storage:
         return self.get_session(sid)  # type: ignore[return-value]
 
     def rename_session(self, session_id: str, title: str) -> dict[str, Any] | None:
-        title = " ".join(title.split())[:80] or DEFAULT_TITLE
+        title = shorten(title, 80) or DEFAULT_TITLE
         with self._lock:
             self._db.execute(
                 "UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?", (title, time.time(), session_id)

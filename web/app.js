@@ -56,6 +56,7 @@
     spark: svg('<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/>'),
     chevron: svg('<path d="M6 9l6 6 6-6"/>'),
     speaker: svg('<path class="sp-body" d="M4 9.5v5h3.5l4.5 4v-13l-4.5 4z"/><path class="sp-w1" d="M15.4 9.3a3.7 3.7 0 0 1 0 5.4"/><path class="sp-w2" d="M18.3 6.6a7.6 7.6 0 0 1 0 10.8"/>'),
+    page: svg('<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h5M10 16h5"/>'),
     coin: svg('<circle class="co-r" cx="12" cy="12" r="8.5"/><path class="co-p" d="M10 16.6V7.8h3.1a2.3 2.3 0 0 1 0 4.6H10M8.9 14.4h4.9"/>'),
     wave: svg('<path class="wv-1" d="M4 10v4"/><path class="wv-2" d="M8 6.5v11"/><path class="wv-3" d="M12 3.5v17"/><path class="wv-4" d="M16 7.5v9"/><path class="wv-5" d="M20 10v4"/>'),
     pause: svg('<path d="M9 5.5v13M15 5.5v13"/>'),
@@ -213,6 +214,37 @@
     t.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+  /* Short messages (the toast and «session deleted · Undo») are shown above the input bar, not over it: the
+     bar's place is measured and put into CSS variables. */
+  function syncDockVars() {
+    const dock = $('#dock');
+    if (!dock) return;
+    const r = dock.getBoundingClientRect(), root = document.documentElement.style;
+    if (!r.width || !r.height) { ['--dock-up', '--dock-cx', '--dock-w'].forEach((k) => root.removeProperty(k)); return; }
+    root.setProperty('--dock-up', Math.round(window.innerHeight - r.top + 12) + 'px');
+    root.setProperty('--dock-cx', Math.round(r.left + r.width / 2) + 'px');
+    root.setProperty('--dock-w', Math.round(r.width) + 'px');
+  }
+  function initDockVars() {
+    const dock = $('#dock');
+    if (!dock) return;
+    syncDockVars();
+    window.addEventListener('resize', syncDockVars);
+    if (window.ResizeObserver) new ResizeObserver(syncDockVars).observe(dock);   // the bar grows with the text and folds away
+  }
+  /* A text made shorter for a title: by the end of a sentence or at a word, never in the middle of a word
+     (the same rule as backend/textutil.py). */
+  function shortenText(text, max) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (t.length <= max) return t;
+    const head = t.slice(0, max);
+    let end = -1;
+    head.replace(/[.!?…](?=\s)/g, (m, i) => { end = i + 1; return m; });
+    if (end >= max * 0.55) return head.slice(0, end).trim();
+    const at = head.lastIndexOf(' ');
+    const cut = /\s/.test(t.charAt(max)) ? head : (at >= max * 0.4 ? head.slice(0, at) : head);
+    return cut.replace(/[\s,;:–—-]+$/, '') + '…';
   }
   function announce(text) {                              // read aloud by screen readers: «answer is ready»
     let r = $('#sr-live');
@@ -682,7 +714,8 @@
       document.body.append(bar);
       $('.undo-btn', bar).addEventListener('click', undoDelete);
     }
-    $('.undo-text', bar).textContent = 'Сессия «' + (title.length > 38 ? title.slice(0, 37) + '…' : title) + '» удалена';
+    $('.undo-text', bar).textContent = 'Сессия «' + shortenText(title, 44) + '» удалена';
+    bar.title = title;
     bar.classList.remove('on');
     void bar.offsetWidth;
     bar.classList.add('on');
@@ -3352,27 +3385,150 @@
   /* ------------------------------------------------- document viewer */
   const V = { docId: null, start: 0, end: 0, total: 0, opener: null };
   function viewerOpen() { return $('#viewer').classList.contains('open'); }
-  function chunkEl(c, hl) {
-    const box = el('div', 'v-chunk' + (hl ? ' target' : ''));
-    box.dataset.i = c.i;
-    const label = el('div', 'v-label');
-    label.textContent = c.label;
-    const text = el('div', 'v-text');
-    if (hl && hl.ranges && hl.ranges.length) {
-      let pos = 0;
-      hl.ranges.forEach(([a, b]) => {
-        if (a > pos) text.append(document.createTextNode(c.text.slice(pos, a)));
-        const mk = document.createElement('mark');
-        mk.textContent = c.text.slice(a, b);
-        text.append(mk);
-        pos = b;
+  /* ------------------------------------------------ the document viewer reads like text (v1.7)
+     Text taken from a PDF arrives hard-wrapped at the width of the page, with big empty gaps. Here it is put back
+     together: the lines of one paragraph are joined, bullets become a list, a short line standing alone becomes a
+     heading and the gaps disappear. The highlighted quote still lands on the right words, because every piece
+     remembers where it was in the original text. Font size is adjustable and a thin line shows the reading progress. */
+  const V_BULLET = /^\s*(?:[●•▪◦■□◆◇▸▹►·*]|[-–—]|\d{1,2}[.)])\s+/;
+  const V_SIZES = [14, 15, 16, 17.5, 19, 21];
+  const vSize = () => { const n = parseFloat(store.get('nc-v-size', '')); return V_SIZES.includes(n) ? n : 16; };
+  function reflowChunk(text) {
+    text = String(text || '');
+    const lines = [];
+    let pos = 0;
+    text.split('\n').forEach((raw) => {
+      const t = raw.replace(/\r$/, '');
+      lines.push({ s: pos, e: pos + t.length, t });
+      pos += raw.length + 1;
+    });
+    const lens = lines.map((l) => l.t.trim().length).filter(Boolean).sort((a, b) => a - b);
+    const typical = lens.length ? lens[Math.min(lens.length - 1, Math.floor(lens.length * 0.8))] : 0;
+    const blocks = [];
+    let cur = null, afterBlank = true;
+    lines.forEach((ln) => {
+      const t = ln.t.trim();
+      if (!t) { if (cur) cur.blankAfter = true; cur = null; afterBlank = true; return; }
+      const lead = ln.t.length - ln.t.trimStart().length, bullet = V_BULLET.exec(ln.t);
+      const s = ln.s + (bullet ? bullet[0].length : lead), e = ln.e - (ln.t.length - ln.t.trimEnd().length);
+      if (cur && !bullet) {
+        const prev = cur.parts[cur.parts.length - 1], pt = text.slice(prev.s, prev.e);
+        const full = pt.length >= typical * 0.72;                       // the previous line ran to the edge of the page
+        const goesOn = /^[a-zа-яё0-9(«"]/.test(t) && !/[.!?…:;]$/.test(pt);
+        if (full || goesOn) {
+          const dash = /[A-Za-zА-Яа-яЁё]-$/.test(pt) && /^[a-zа-яё]/.test(t);   // a word broken by a hyphen: glued back
+          if (dash) prev.e -= 1;
+          cur.parts.push({ s, e, glue: dash });
+          return;
+        }
+      }
+      cur = { type: bullet ? 'li' : 'p', parts: [{ s, e }], lone: afterBlank };
+      blocks.push(cur);
+      afterBlank = false;
+    });
+    if (cur) cur.blankAfter = true;
+    blocks.forEach((b) => {
+      if (b.type !== 'p' || b.parts.length !== 1 || !b.lone || !b.blankAfter) return;
+      const t = text.slice(b.parts[0].s, b.parts[0].e);
+      if (t.length <= 70 && !/[.!?…,;:]$/.test(t) && t.split(/\s+/).length <= 9 && /^[A-ZА-ЯЁ0-9«"]/.test(t)) b.type = 'h';
+    });
+    return blocks;
+  }
+  function appendRanged(parent, text, from, to, ranges) {              // text[from:to] with the highlighted ranges as <mark>
+    let pos = from;
+    (ranges || []).forEach(([a, b]) => {
+      const s = Math.max(a, from), e = Math.min(b, to);
+      if (e <= s) return;
+      if (s > pos) parent.append(document.createTextNode(text.slice(pos, s)));
+      const mk = document.createElement('mark');
+      mk.textContent = text.slice(s, e);
+      parent.append(mk);
+      pos = e;
+    });
+    if (pos < to) parent.append(document.createTextNode(text.slice(pos, to)));
+  }
+  function renderBlocks(host, text, ranges) {
+    const blocks = reflowChunk(text);
+    if (!blocks.length) { host.textContent = text; return; }
+    let list = null;
+    blocks.forEach((b) => {
+      let node;
+      if (b.type === 'li') {
+        if (!list) { list = el('ul', 'v-list'); host.append(list); }
+        node = el('li');
+        list.append(node);
+      } else {
+        list = null;
+        node = el(b.type === 'h' ? 'h4' : 'p', b.type === 'h' ? 'v-h' : 'v-p');
+        host.append(node);
+      }
+      b.parts.forEach((p, i) => {
+        if (i && !p.glue) {                                           // the line break turns into a space (inside a highlight too)
+          const brk = b.parts[i - 1].e;
+          if ((ranges || []).some(([a, z]) => a <= brk && brk < z)) { const mk = document.createElement('mark'); mk.textContent = ' '; node.append(mk); }
+          else node.append(document.createTextNode(' '));
+        }
+        appendRanged(node, text, p.s, p.e, ranges);
       });
-      if (pos < c.text.length) text.append(document.createTextNode(c.text.slice(pos)));
-    } else {
-      text.textContent = c.text;
-    }
-    box.append(label, text);
+    });
+  }
+  function chunkEl(c, hl, n) {
+    const box = el('article', 'v-chunk' + (hl ? ' target' : ''));
+    box.dataset.i = c.i;
+    box.style.setProperty('--i', String(Math.min(8, n || 0)));
+    const label = el('span', 'v-label', ICONS.page + '<b></b>');
+    $('b', label).textContent = c.label;
+    const num = el('span', 'v-num');
+    num.textContent = '№ ' + (c.i + 1);
+    const copy = el('button', 'v-copy', ICONS.copy);
+    copy.type = 'button';
+    copy.title = 'Скопировать фрагмент';
+    copy.setAttribute('aria-label', 'Скопировать фрагмент');
+    copy.addEventListener('click', async () => {
+      await copyText(c.text);
+      copy.classList.add('done');
+      copy.innerHTML = ICONS.check || ICONS.copy;
+      setTimeout(() => { copy.classList.remove('done'); copy.innerHTML = ICONS.copy; }, 1400);
+    });
+    const meta = el('header', 'v-meta');
+    meta.append(label, num, copy);
+    const text = el('div', 'v-text');
+    renderBlocks(text, c.text, hl && hl.ranges ? hl.ranges : []);
+    box.append(meta, text);
     return box;
+  }
+  function vApplySize() { $('#viewer').style.setProperty('--v-size', vSize() + 'px'); }
+  function vStep(dir) {
+    const i = V_SIZES.indexOf(vSize()), n = V_SIZES[Math.max(0, Math.min(V_SIZES.length - 1, i + dir))];
+    store.set('nc-v-size', String(n));
+    vApplySize();
+  }
+  function ensureViewerTools() {
+    const head = $('.viewer-head');
+    if (!head || $('.v-tools', head)) return;
+    const tools = el('div', 'v-tools');
+    [['A−', 'Мельче шрифт', -1], ['A+', 'Крупнее шрифт', 1]].forEach(([txt, title, dir]) => {
+      const b = el('button', 'v-tool', txt);
+      b.type = 'button';
+      b.title = title;
+      b.setAttribute('aria-label', title);
+      b.addEventListener('click', () => vStep(dir));
+      tools.append(b);
+    });
+    $('#viewer-close').before(tools);
+    const bar = el('div', 'v-progress', '<i></i>');
+    head.after(bar);
+    const body = $('#viewer-body');
+    let queued = false;
+    body.addEventListener('scroll', () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        const max = body.scrollHeight - body.clientHeight;
+        bar.style.setProperty('--vp', (max > 0 ? Math.min(100, Math.max(0, (100 * body.scrollTop) / max)) : 0).toFixed(1) + '%');
+      });
+    });
   }
   function moreBtn(label, handler) {
     const b = el('button', 'btn btn-soft sm v-more', label);
@@ -3396,14 +3552,14 @@
       if (!r.ok) return toast(r.error);
       const prevH = body.scrollHeight;
       const first = $('.v-chunk', body);
-      r.data.chunks.forEach((c) => body.insertBefore(chunkEl(c), first));
+      r.data.chunks.forEach((c, n) => body.insertBefore(chunkEl(c, null, n), first));
       V.start = r.data.start;
       renderViewerEdges();
       body.scrollTop += body.scrollHeight - prevH;
     } else {
       const r = await call('document_view', V.docId, null, V.end, step);
       if (!r.ok) return toast(r.error);
-      r.data.chunks.forEach((c) => body.append(chunkEl(c)));
+      r.data.chunks.forEach((c, n) => body.append(chunkEl(c, null, n)));
       V.end = r.data.end;
       renderViewerEdges();
     }
@@ -3416,9 +3572,12 @@
     V.docId = docId; V.start = d.start; V.end = d.end; V.total = d.total;
     V.opener = document.activeElement;
     $('#viewer-name').textContent = d.name;
+    ensureViewerTools();
+    vApplySize();
     const body = $('#viewer-body');
     body.replaceChildren();
-    d.chunks.forEach((c) => body.append(chunkEl(c, d.highlight && d.highlight.chunk === c.i ? d.highlight : null)));
+    $('.v-progress')?.style.setProperty('--vp', '0%');
+    d.chunks.forEach((c, n) => body.append(chunkEl(c, d.highlight && d.highlight.chunk === c.i ? d.highlight : null, n)));
     renderViewerEdges();
     const v = $('#viewer');
     v.classList.add('open');
@@ -5382,6 +5541,7 @@
     bindScrollers();
     bindStatic();
     initResizers();
+    initDockVars();
     await whenReady();
     const r = await call('bootstrap');
     if (!r.ok) {

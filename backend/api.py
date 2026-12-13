@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 from . import __version__, describe, downloader, exporters, ocr, prompts, tts, updater
 from .speech import SpeechService
+from .textutil import shorten
 from .history import build_history
 from .ai_client import AiClient, Usage
 from .batch import MAX_CLAIMS, answer_many, items_to_csv, items_to_docx, parse_claims, summarize
@@ -824,14 +825,14 @@ class Api:
         session = self._storage.get_session(session_id)
         if session and session["title"] == DEFAULT_TITLE and session["count"] <= 1:
             # A quick name from the first message; the chat can refine it with the model's [[TITLE: …]].
-            session = self._storage.rename_session(session_id, title_hint[:48])
+            session = self._storage.rename_session(session_id, shorten(title_hint, 48))
         return session, message_id
 
     @staticmethod
     def _clean_title(raw: str) -> str:
         title = " ".join((raw or "").split()).strip(' "\'«»“”').strip()
-        title = re.sub(r"[.!?;:,]+\s*$", "", title).strip()
-        return title[:60]
+        title = shorten(title, 60, ellipsis=False)
+        return re.sub(r"[.!?;:,]+\s*$", "", title).strip()
 
     _TITLE_DIRECTIVE = re.compile(r"\[\[\s*TITLE:\s*(.+?)\]\]", re.I | re.S)
 
@@ -1025,7 +1026,7 @@ class Api:
                       "cancelled": job.cancel.is_set(), "note": job.error, "document": job.document,
                       "document_id": job.document_id, "reasoning": job.reasoning, "usage": job.usage.as_dict()}
             try:
-                job.session, job.message_id = self._store(job.session_id, question, answer, "Список: " + job.claims[0][:40])
+                job.session, job.message_id = self._store(job.session_id, question, answer, "Список: " + shorten(job.claims[0], 40))
             except AppError:
                 job.error = job.error or err("session_gone").message  # the session was deleted meanwhile
         job.state = "cancelled" if job.cancel.is_set() else ("failed" if job.error else "done")

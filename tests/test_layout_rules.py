@@ -50,6 +50,21 @@ class LayoutRules(unittest.TestCase):
             js = f.read()
         self.assertNotIn('<span class="lbl">Слушать</span>', js)
 
+    def test_short_messages_are_placed_above_the_input_bar(self):
+        self.assertIn("--dock-up", final("#toast", "bottom") or "")
+        self.assertIn("--dock-cx", final("#toast", "left") or "")
+        self.assertIn("--dock-up", final("#undo-bar", "bottom") or "")
+        self.assertIn("--dock-cx", final("#undo-bar", "left") or "")
+        self.assertEqual(final("#toast", "white-space"), "normal")       # a long message wraps instead of running wide
+
+    def test_the_viewer_text_is_reflowed_not_pre_wrapped(self):
+        self.assertEqual(final(".v-text", "white-space"), "normal")
+        self.assertEqual(final(".viewer-title span", "white-space"), "normal")
+        self.assertEqual(final(".viewer-title span", "text-overflow"), "clip")
+
+    def test_the_viewer_font_size_variable_is_not_shadowed_inside(self):
+        self.assertIsNone(final(".viewer-body", "--v-size"))
+
     def test_widths_come_from_variables_the_resizers_set(self):
         self.assertIn("--pw", final(".panel", "width") or "")
         self.assertIn("--pw", final(".panel.wide", "width") or "")
