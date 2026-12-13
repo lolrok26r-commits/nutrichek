@@ -50,7 +50,7 @@ const handlers = {
   changelog: () => new Promise((r) => setTimeout(() => r({ version: '1.3.68', notes: 'Что нового в этой версии:\n- Озвучка: файл `elevenlabs/eleven-v4` и **цена**.\n- Второй пункт.' }), 300)),
   save_settings: (v) => ({ ...SETTINGS, saved: v }),
 };
-const dom = new JSDOM(html, { url: 'file://' + webDir + 'index.html', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vcon });
+const dom = new JSDOM(html, { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: vcon });
 const w = dom.window;
 w.matchMedia = w.matchMedia || (() => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 w.HTMLElement.prototype.scrollTo = function () {}; w.Element.prototype.scrollTo = function () {}; w.Element.prototype.scrollIntoView = function () {};
@@ -205,6 +205,37 @@ const count = (name) => calls.filter((c) => c[0] === name).length;
   ok('today against the limit is drawn', !!d.querySelector('.vs-gauge'));
   ok('a combined total with a bar', !!d.querySelector('.vs-split .vs-sbar'));
   ok('the 14-day chart is there', d.querySelectorAll('.vs-spark div').length === 14);
+
+  /* 8. adjustable widths */
+  const hs = d.querySelector('#settings > .resizer'), hside = d.querySelector('#side > .resizer'), hbar = d.querySelector('#sidebar > .resizer');
+  ok('the sidebar and both drawers have a handle', !!hs && !!hside && !!hbar && d.querySelectorAll('.resizer').length === 3);
+  ok('the handle is a proper separator for keyboard and screen readers', hs.getAttribute('role') === 'separator' && hs.tabIndex === 0 && !!hs.getAttribute('aria-valuenow') && !!hs.getAttribute('aria-label'));
+  const ptr = (node, type, x) => node.dispatchEvent(new w.MouseEvent(type, { clientX: x, bubbles: true, cancelable: true }));
+  const key = (node, k, shift) => node.dispatchEvent(new w.KeyboardEvent('keydown', { key: k, shiftKey: !!shift, bubbles: true, cancelable: true }));
+  const pw = () => d.querySelector('#settings').style.getPropertyValue('--pw');
+  ptr(hs, 'pointerdown', 600); ptr(hs, 'pointermove', 500);
+  ok('dragging the left edge of a drawer to the left makes it wider', pw() === '520px' && d.documentElement.classList.contains('resizing') && hs.classList.contains('drag'));
+  ptr(hs, 'pointerup', 500);
+  ok('letting go saves the width and ends the drag', w.localStorage.getItem('nc-w-settings') === '520' && !d.documentElement.classList.contains('resizing'));
+  key(hs, 'ArrowRight');
+  ok('arrow keys change it in steps (Right narrows)', pw() === '496px');
+  key(hs, 'ArrowLeft', true);
+  ok('Shift makes the step bigger (Left widens)', pw() === '592px');
+  key(hs, 'Home');
+  ok('Home = narrowest, never below the minimum', pw() === '340px');
+  key(hs, 'End');
+  ok('End = widest, never wider than the window leaves room for', parseInt(pw(), 10) <= w.innerWidth - 80 && parseInt(pw(), 10) > 800);
+  hs.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
+  ok('double-click goes back to the usual width and forgets the saved one', pw() === '' && w.localStorage.getItem('nc-w-settings') === '');
+  ptr(hs, 'pointerdown', 600); ptr(hs, 'pointermove', 100);
+  ok('a drag cannot make a drawer wider than the window allows', parseInt(pw(), 10) <= w.innerWidth - 80);
+  ptr(hs, 'pointerup', 100);
+  ptr(hs, 'pointerdown', 600); ptr(hs, 'pointermove', 1500); ptr(hs, 'pointerup', 1500);
+  ok('nor narrower than the minimum', pw() === '340px');
+  ptr(hbar, 'pointerdown', 300); ptr(hbar, 'pointermove', 400); ptr(hbar, 'pointerup', 400);
+  ok('the sidebar widens when its right edge is dragged to the right', d.querySelector('#app').style.getPropertyValue('--sb-w') === '390px' && w.localStorage.getItem('nc-w-sidebar') === '390');
+  ptr(hside, 'pointerdown', 700); ptr(hside, 'pointermove', 600); ptr(hside, 'pointerup', 600);
+  ok('the statistics panel keeps its own width', d.querySelector('#side').style.getPropertyValue('--pw') === '620px' && w.localStorage.getItem('nc-w-side') === '620');
 
   console.log(results.join('\n'));
   console.log(errors.length ? 'ERRORS:\n' + errors.slice(0, 8).join('\n') : 'no script errors');

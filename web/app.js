@@ -3885,6 +3885,7 @@
       if (c.ok && c.data) showWhatsNew(c.data);
     }
   }
+  function stagger(host) { [...host.children].forEach((c, i) => c.style.setProperty('--i', Math.min(i, 14))); }
   function showWhatsNew(d, loading) {
     if ($('#whats-new')) return;
     const scrim = el('div', 'wn-scrim');
@@ -3895,6 +3896,7 @@
       '<button class="icon-btn" id="wn-close" type="button" aria-label="Закрыть">✕</button></header><div class="wn-body rt"></div>';
     $('.wn-ver', box).textContent = d.version || '';
     richBlocks($('.wn-body', box), d.notes || (loading ? 'Загрузка…' : 'Нет заметок об изменениях.'));
+    stagger($('.wn-body', box));
     scrim.append(box);
     document.body.append(scrim);
     const onKey = (e) => { if (e.key === 'Escape') close(); };
@@ -3907,6 +3909,10 @@
     scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
     document.addEventListener('keydown', onKey);
     requestAnimationFrame(() => scrim.classList.add('open'));
+    if (!loading) setTimeout(() => {            // opened by an update (not by a click on the badge): a small celebration
+      const q = $('.wn-ver', box).getBoundingClientRect();
+      sparkBurst(q.left + q.width / 2, q.top + q.height / 2, { n: 14, min: 30, spread: 60 });
+    }, 480);
   }
   /* The «Что нового» dialog: the changelog of the running version, opened from the version badge. */
   async function openWhatsNew() {
@@ -3923,6 +3929,7 @@
     } else {
       richBlocks(body, 'Не удалось загрузить список изменений. Проверьте подключение к интернету.');
     }
+    stagger(body);
   }
 
   async function installUpdate() {
@@ -3991,7 +3998,96 @@
     `;
     document.head.appendChild(st);
   }
+  /* ------------------------------------------------ the update arrives (v1.6)
+     When an update is found, a small gold comet flies along an arc to the place of the «Обновиться» button, hits it
+     with a ring and a burst of sparks, and the button springs open from a dot with a sheen across it. Every few
+     seconds afterwards it gives a small nudge so it is not forgotten. The old stage-light version is still there:
+     localStorage 'nc-upd-anim' = 'classic'. With «reduce motion» it only fades in. */
+  function sparkBurst(cx, cy, opts) {
+    const o = opts || {};
+    if (reduced || !document.body.animate) return;
+    const layer = o.layer || el('div', 'upd-fx');
+    if (!o.layer) { document.body.append(layer); setTimeout(() => layer.remove(), 1500); }
+    const n = o.n || 18, colors = ['var(--gold)', 'var(--accent)', '#fff7d6'];
+    for (let i = 0; i < n; i++) {
+      const sp = el('i', 'upd-spark'), size = 3 + Math.random() * 4;
+      sp.style.cssText = `left:${cx}px;top:${cy}px;width:${size}px;height:${size}px;background:${colors[i % 3]}`;
+      layer.append(sp);
+      const a = (Math.PI * 2 * i) / n + Math.random() * 0.5, d = (o.min || 46) + Math.random() * (o.spread || 74), g = 14 + Math.random() * 18;
+      sp.animate([{ transform: 'translate(-50%, -50%) scale(1)', opacity: 1 },
+        { transform: `translate(calc(-50% + ${(Math.cos(a) * d).toFixed(1)}px), calc(-50% + ${(Math.sin(a) * d + g).toFixed(1)}px)) scale(.15)`, opacity: 0 }],
+      { duration: 650 + Math.random() * 400, easing: 'cubic-bezier(.12,.7,.3,1)', fill: 'forwards' });
+    }
+  }
+  function updReveal(b, fancy) {
+    b.classList.remove('pre');
+    if (reduced || !b.animate) return;
+    if (!fancy) { b.animate([{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' }); return; }
+    const natural = b.offsetWidth;
+    b.animate([
+      { maxWidth: '34px', opacity: 0, transform: 'scale(.4) rotate(-8deg)', filter: 'blur(6px)' },
+      { opacity: 1, transform: 'scale(1.12) rotate(2deg)', filter: 'blur(0px)', offset: 0.5 },
+      { maxWidth: (natural || 160) + 'px', transform: 'scale(.97) rotate(0deg)', offset: 0.78 },
+      { maxWidth: (natural || 160) + 'px', transform: 'none', filter: 'none' },
+    ], { duration: 900, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+    const label = b.querySelector('span:nth-of-type(2)');
+    if (label) label.animate([{ opacity: 0, transform: 'translateX(-8px)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'none' }],
+      { duration: 520, delay: 300, easing: 'ease-out', fill: 'backwards' });
+    const sheen = el('i', 'upd-shine');
+    b.append(sheen);
+    const run = sheen.animate([{ transform: 'translateX(-130%) skewX(-20deg)' }, { transform: 'translateX(330%) skewX(-20deg)' }], { duration: 800, delay: 520, easing: 'ease-in-out' });
+    run.onfinish = () => sheen.remove();
+    setTimeout(() => sheen.remove(), 1600);
+  }
+  function scheduleUpdateWiggle(b) {
+    if (reduced || !b.animate) return;
+    let n = 0;
+    const t = setInterval(() => {
+      if (!document.contains(b) || ++n > 8) { clearInterval(t); return; }
+      if (b.disabled || b.matches(':hover')) return;
+      b.animate([{ transform: 'none' }, { transform: 'rotate(-4deg) scale(1.06)' }, { transform: 'rotate(4deg) scale(1.06)' },
+        { transform: 'rotate(-2deg) scale(1.03)' }, { transform: 'none' }], { duration: 760, easing: 'ease-in-out' });
+    }, 30000);
+  }
   function playUpdateArrival(b) {
+    if (store.get('nc-upd-anim', '') === 'classic') return playUpdateArrivalClassic(b);
+    const r = b.getBoundingClientRect();
+    const T = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    if (reduced || !b.animate) { updReveal(b, false); return; }
+    b.classList.add('pre');                                // takes no room and is invisible while the comet flies
+    const layer = el('div', 'upd-fx');
+    document.body.append(layer);
+    const W = window.innerWidth || 1000, H = window.innerHeight || 700;
+    const S = { x: -40, y: H * 0.58 }, C = { x: T.x * 0.55, y: H * 0.9 }, N = 36, DUR = 980;
+    const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+    const at = (t) => { const u = ease(t), v = 1 - u; return { x: v * v * S.x + 2 * v * u * C.x + u * u * T.x, y: v * v * S.y + 2 * v * u * C.y + u * u * T.y }; };
+    const frames = (k, o) => Array.from({ length: N + 1 }, (_, i) => {
+      const t = i / N, p = at(t), sc = (0.45 + 0.75 * Math.sin(Math.PI * Math.min(1, t * 1.05))) * k;
+      return { offset: t, transform: `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -50%) scale(${sc.toFixed(3)})`,
+        opacity: Math.min(1, t * 12) * o * (t > 0.96 ? (1 - t) * 25 : 1) };
+    });
+    layer.append(el('i', 'upd-orb'));
+    layer.firstChild.animate(frames(1, 1), { duration: DUR, easing: 'linear', fill: 'both' });
+    for (let i = 1; i <= 9; i++) {                         // the tail: copies of the comet that follow it a little later
+      const g = el('i', 'upd-orb ghost');
+      layer.append(g);
+      g.animate(frames(1 - i * 0.07, 0.5 * (1 - i / 10)), { duration: DUR, delay: i * 32, easing: 'linear', fill: 'both' });
+    }
+    setTimeout(() => {                                     // the hit
+      [0, 130].forEach((delay, k) => {
+        const ring = el('i', 'upd-ring' + (k ? ' b' : ''));
+        ring.style.cssText = `left:${T.x}px;top:${T.y}px`;
+        layer.append(ring);
+        ring.animate([{ transform: 'translate(-50%, -50%) scale(.25)', opacity: 0.95 },
+          { transform: `translate(-50%, -50%) scale(${k ? 5 : 3.6})`, opacity: 0 }], { duration: 760, delay, easing: 'cubic-bezier(.16,.8,.3,1)', fill: 'both' });
+      });
+      sparkBurst(T.x, T.y, { layer, n: 20 });
+      updReveal(b, true);
+      setTimeout(() => layer.remove(), 1500);
+      scheduleUpdateWiggle(b);
+    }, DUR);
+  }
+  function playUpdateArrivalClassic(b) {
     if (reduced) return;
     const natural = b.offsetWidth;                      // its real width, measured before it is folded
     const r = b.getBoundingClientRect();
@@ -4612,7 +4708,7 @@
     const place = () => {
       if (!menu) return;
       const r = btn.getBoundingClientRect(), pad = 10, gap = 6;
-      const width = Math.min(Math.max(r.width, 240), window.innerWidth - 2 * pad);
+      const width = Math.min(Math.max(r.width, 300), window.innerWidth - 2 * pad);
       menu.style.width = width + 'px';
       menu.style.maxHeight = 'none';
       const natural = menu.scrollHeight, cap = 300;
@@ -4872,6 +4968,100 @@
   async function vcClear() {
     const r = await call('tts_clear_cache');
     setVc(r.ok ? (r.data ? 'Удалено записей: ' + r.data + '. Повторное прослушивание снова будет платным.' : 'Сохранённых записей нет.') : r.error, r.ok ? 'ok' : 'bad');
+  }
+
+  /* ------------------------------------------------ adjustable widths (v1.5.2)
+     The sidebar and the two drawers (settings; statistics and the other side panels) have a handle on their inner
+     edge: drag it, use the arrow keys (Shift = bigger steps, Home / End = narrowest / widest) or double-click to go
+     back to the usual width. The width is remembered. The page may be zoomed (the interface scale), so pointer
+     distances are divided by the zoom before they become CSS pixels. */
+  const zoomK = (n) => { const r = n.getBoundingClientRect(); return n.offsetWidth && r.width ? r.width / n.offsetWidth : 1; };
+  function makeResizer(cfg) {
+    const host = cfg.host;
+    if (!host || host.querySelector(':scope > .resizer')) return;
+    const h = el('div', 'resizer ' + (cfg.edge === 'left' ? 'r-left' : 'r-right'));
+    h.setAttribute('role', 'separator');
+    h.setAttribute('aria-orientation', 'vertical');
+    h.setAttribute('aria-label', cfg.label);
+    h.title = cfg.label + ': потяните, стрелки на клавиатуре, двойной щелчок — сбросить';
+    h.tabIndex = 0;
+    h.innerHTML = '<i class="rz-line"></i><i class="rz-grip"><b></b><b></b><b></b></i><span class="rz-tip" aria-hidden="true"></span>';
+    host.append(h);
+    const tip = $('.rz-tip', h);
+    const maxPx = () => Math.max(cfg.min, Math.min(cfg.maxAbs, window.innerWidth / zoomK(host) - cfg.reserve));
+    const clamp = (v) => Math.round(Math.min(maxPx(), Math.max(cfg.min, v)));
+    const current = () => host.offsetWidth || width || cfg.def;      // the real width if it can be measured, else what was set
+    let width = parseFloat(store.get(cfg.key, ''));
+    width = Number.isFinite(width) && width > 0 ? clamp(width) : null;
+    const apply = (px) => {
+      width = px == null ? null : clamp(px);
+      if (width == null) cfg.target.style.removeProperty(cfg.cssVar); else cfg.target.style.setProperty(cfg.cssVar, width + 'px');
+      h.setAttribute('aria-valuemin', String(cfg.min));
+      h.setAttribute('aria-valuemax', String(maxPx()));
+      h.setAttribute('aria-valuenow', String(width == null ? current() : width));
+      tip.textContent = (width == null ? current() : width) + ' px';
+    };
+    const save = () => store.set(cfg.key, width == null ? '' : String(width));
+    const flash = () => { h.classList.add('tip'); clearTimeout(h._t); h._t = setTimeout(() => h.classList.remove('tip'), 900); };
+    if (width != null) apply(width);
+    let drag = null;
+    h.addEventListener('pointerdown', (e) => {
+      if (e.button) return;
+      e.preventDefault();
+      drag = { x: e.clientX, w: current(), k: zoomK(host) };
+      try { h.setPointerCapture(e.pointerId); } catch (err) { /* not everywhere */ }
+      h.classList.add('drag');
+      document.documentElement.classList.add('resizing');
+    });
+    h.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const dx = (e.clientX - drag.x) / drag.k;
+      apply(drag.w + (cfg.edge === 'left' ? -dx : dx));
+      tip.textContent = width + ' px';
+    });
+    const end = () => {
+      if (!drag) return;
+      drag = null;
+      h.classList.remove('drag');
+      document.documentElement.classList.remove('resizing');
+      save();
+      flash();
+    };
+    h.addEventListener('pointerup', end);
+    h.addEventListener('pointercancel', end);
+    h.addEventListener('dblclick', () => {
+      const root = document.documentElement;
+      root.classList.add('snap');
+      apply(null);
+      save();
+      flash();
+      setTimeout(() => root.classList.remove('snap'), 560);
+    });
+    h.addEventListener('keydown', (e) => {
+      const grow = cfg.edge === 'left' ? 'ArrowLeft' : 'ArrowRight', shrink = cfg.edge === 'left' ? 'ArrowRight' : 'ArrowLeft';
+      const step = e.shiftKey ? 96 : 24;
+      let next = null;
+      if (e.key === grow) next = current() + step;
+      else if (e.key === shrink) next = current() - step;
+      else if (e.key === 'Home') next = cfg.min;
+      else if (e.key === 'End') next = maxPx();
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); h.dispatchEvent(new MouseEvent('dblclick')); return; }
+      if (next == null) return;
+      e.preventDefault();
+      apply(next);
+      save();
+      flash();
+    });
+    window.addEventListener('resize', () => { if (width != null) apply(width); });
+    apply(width);
+    h.addEventListener('focus', flash);
+  }
+  function initResizers() {
+    const app = $('#app');
+    const common = { reserve: 0 };
+    makeResizer({ ...common, host: $('#sidebar'), target: app, cssVar: '--sb-w', key: 'nc-w-sidebar', edge: 'right', label: 'Ширина левой панели', min: 210, maxAbs: 560, def: 290, reserve: 380 });
+    makeResizer({ ...common, host: $('#settings'), target: $('#settings'), cssVar: '--pw', key: 'nc-w-settings', edge: 'left', label: 'Ширина настроек', min: 340, maxAbs: 980, def: 420, reserve: 80 });
+    makeResizer({ ...common, host: $('#side'), target: $('#side'), cssVar: '--pw', key: 'nc-w-side', edge: 'left', label: 'Ширина панели', min: 360, maxAbs: 1100, def: 520, reserve: 80 });
   }
 
   /* ---------------------------------------------- speech in the statistics panel (v1.5) */
@@ -5191,6 +5381,7 @@
     applyScale(parseFloat(store.get('nc-scale', '1')) || 1);
     bindScrollers();
     bindStatic();
+    initResizers();
     await whenReady();
     const r = await call('bootstrap');
     if (!r.ok) {

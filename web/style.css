@@ -1286,3 +1286,83 @@ kbd { line-height: 1.5; }
   background: color-mix(in srgb, var(--text) 8%, transparent); border: 1px solid var(--border); overflow-wrap: anywhere; }
 
 @media (prefers-reduced-motion: reduce) { .vc-pop, .vc-pop.in .vc-opt { transition: none; animation: none; } }
+
+/* =====================================================================
+   v1.5.2 — названия видны полностью, ширина панелей регулируется
+   ===================================================================== */
+
+/* Названия не обрезаются троеточием: переносятся на следующую строку и не вылезают за край. */
+.kb-fname, .kb-fn, .s-title, .lib-name, .doc-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.28; }
+.kb-fd { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.kb-fhead { align-items: center; padding-top: 7px; padding-bottom: 7px; }
+.kb-fcount { align-self: flex-start; padding-top: 3px; }
+.vc-dd .dd-label { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
+
+/* Список голосов и моделей: название на всю ширину, пояснение под ним (раньше оно отнимало место у названия). */
+.vc-opt-main { display: block; }
+.vc-opt-name { display: block; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.3; }
+.vc-opt-hint { display: block; margin: 2px 0 0; font-size: 11.5px; line-height: 1.35; white-space: normal; }
+.vc-opt { padding-top: 8px; padding-bottom: 8px; }
+
+/* Ширина: панели берут её из --pw, левая колонка из --sb-w (если человек её менял). */
+.panel { width: min(var(--pw, 420px), 100vw); }
+.panel.wide { width: min(var(--pw, 520px), 100vw); }
+#app { grid-template-columns: var(--sb-w, clamp(230px, 26vw, 308px)) minmax(0, 1fr); }
+#sidebar { position: relative; }
+html.snap .panel, html.snap #app { transition: width .5s var(--spring), grid-template-columns .5s var(--spring), transform .5s var(--ease), opacity .5s var(--ease); }
+
+.resizer { position: absolute; top: 0; bottom: 0; z-index: 6; width: 14px; display: grid; place-items: center; cursor: col-resize; touch-action: none; outline: none; }
+.resizer.r-left { left: 0; } .resizer.r-right { right: 0; width: 8px; }
+.rz-line { position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; border-radius: 2px; opacity: 0; transform: translateX(-50%) scaleY(.2);
+  background: linear-gradient(var(--accent), var(--gold)); transition: opacity .3s var(--ease), transform .55s var(--ease-out), box-shadow .3s var(--ease); }
+.rz-grip { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 14px; height: 36px; border-radius: 9px;
+  background: var(--bg); border: 1px solid var(--border); opacity: 0; transform: scale(.6); transition: opacity .3s var(--ease), transform .5s var(--spring), border-color .3s var(--ease); }
+.rz-grip b { width: 3px; height: 3px; border-radius: 50%; background: var(--text-2); transition: background .3s var(--ease), transform .4s var(--spring); }
+.resizer:hover .rz-line, .resizer:focus-visible .rz-line, .resizer.drag .rz-line { opacity: 1; transform: translateX(-50%) scaleY(1); }
+.resizer.drag .rz-line { box-shadow: 0 0 16px var(--glow); }
+.resizer:hover .rz-grip, .resizer:focus-visible .rz-grip, .resizer.drag .rz-grip { opacity: 1; transform: none; border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
+.resizer:hover .rz-grip b:nth-child(2), .resizer.drag .rz-grip b:nth-child(2) { background: var(--accent); transform: scale(1.4); }
+.rz-tip { position: absolute; top: 50%; padding: 3px 9px; border-radius: 999px; font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
+  color: var(--text); background: var(--bg); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border)); box-shadow: 0 8px 20px -10px var(--shadow);
+  opacity: 0; transform: translateY(-50%) scale(.85); transition: opacity .25s var(--ease), transform .4s var(--spring); }
+.r-left .rz-tip { left: 20px; } .r-right .rz-tip { right: 20px; }
+.resizer.drag .rz-tip, .resizer.tip .rz-tip { opacity: 1; transform: translateY(-50%) scale(1); }
+html.resizing, html.resizing * { cursor: col-resize !important; user-select: none !important; }
+html.resizing .panel, html.resizing #app { transition: none !important; }
+@media (prefers-reduced-motion: reduce) { .rz-line, .rz-grip, .rz-grip b, .rz-tip, html.snap .panel, html.snap #app { transition: none !important; } }
+
+/* =====================================================================
+   v1.6 — появление обновления: комета, кольца, искры, пружинное раскрытие кнопки
+   ===================================================================== */
+.upd-fx { position: fixed; inset: 0; z-index: 330; pointer-events: none; overflow: hidden; }
+.upd-orb { position: absolute; left: 0; top: 0; width: 20px; height: 20px; border-radius: 50%; opacity: 0; will-change: transform, opacity;
+  background: radial-gradient(circle at 35% 35%, #fff9dc 0%, var(--gold) 38%, var(--accent) 100%);
+  box-shadow: 0 0 18px 4px color-mix(in srgb, var(--gold) 70%, transparent), 0 0 44px 10px var(--glow); }
+.upd-orb.ghost { box-shadow: 0 0 12px 2px color-mix(in srgb, var(--accent) 55%, transparent); }
+.upd-ring { position: absolute; width: 44px; height: 44px; border-radius: 50%; border: 2px solid var(--gold); opacity: 0;
+  box-shadow: 0 0 18px var(--glow), inset 0 0 14px var(--glow); }
+.upd-ring.b { border-width: 1.5px; border-color: var(--accent); }
+.upd-spark { position: absolute; border-radius: 50%; will-change: transform, opacity; filter: drop-shadow(0 0 4px var(--gold)); }
+.update-cta .upd-shine { position: absolute; top: -10%; bottom: -10%; left: 0; width: 38%; pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, .6), transparent); transform: translateX(-130%) skewX(-20deg); }
+
+/* Экран установки: части выезжают по очереди */
+.update-inner > * { animation: updRise .85s var(--spring) backwards; }
+.update-inner > :nth-child(2) { animation-delay: .12s; } .update-inner > :nth-child(3) { animation-delay: .24s; }
+@keyframes updRise { from { opacity: 0; transform: translateY(26px) scale(.86); filter: blur(6px); } }
+
+/* «Что нового»: окно прыгает на место, номер версии подчёркивается, пункты проявляются по очереди */
+.wn-scrim .whats-new { opacity: 0; transform: translateY(30px) scale(.88) rotate(-.6deg); transition: opacity .35s var(--ease), transform .8s var(--spring); }
+.wn-scrim.open .whats-new { opacity: 1; transform: none; }
+.wn-head .wn-ver { position: relative; display: inline-block; animation: wnVer .9s var(--spring) .25s backwards; }
+.wn-head .wn-ver::after { content: ""; position: absolute; left: 0; right: 0; bottom: -3px; height: 2px; border-radius: 2px; transform-origin: left;
+  background: linear-gradient(90deg, var(--accent), var(--gold)); animation: wnLine .8s var(--ease-out) .55s backwards; }
+.wn-body > * { animation: wnItem .55s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 55ms + 300ms); }
+@keyframes wnVer { from { opacity: 0; transform: translateY(10px) scale(.6); } }
+@keyframes wnLine { from { transform: scaleX(0); } }
+@keyframes wnItem { from { opacity: 0; transform: translateY(12px); filter: blur(3px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .update-inner > *, .wn-head .wn-ver, .wn-head .wn-ver::after, .wn-body > * { animation: none !important; }
+  .wn-scrim .whats-new { transition: opacity .2s; transform: none; }
+}
