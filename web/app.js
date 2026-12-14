@@ -2779,24 +2779,107 @@
     paintMarks();
   }
 
-  /* The scan. Nothing in the list is scrolled or moved. The eye of a folder rises above it and looks down,
-     the folder sends its files up one by one (pdf, txt ...), the eye reads them with a magnifying glass under a
-     soft living beam, marks pop up on the files, then the eye floats back, looking where it is going. */
+  /* The scan. Nothing in the list is scrolled or moved. The eye of a folder floats up to the RIGHT of it and looks
+     down at it; the files are thumbed through inside the folder, like papers in a card index: one sheet after
+     another rises out of the folder's mouth and sinks back, no names, no types. A thin laser from the eye runs along
+     the papers (it is drawn as light on a canvas, with a soft halo and a fading trail, not as shapes), marks pop on
+     the sheets and on the real files in the list, and then the eye floats back home, looking where it goes. */
   const scanEye = (() => {
     const node = document.createElement('div');       // kept so renderKb()'s «keep» still works
     node.className = 'scan-fx';
     node.setAttribute('aria-hidden', 'true');
     const LENS = '<svg class="lens" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">' +
       '<circle class="lens-glass" cx="17" cy="17" r="13"/><path class="lens-shine" d="M9.5 13.5a9 9 0 0 1 6-4.6" stroke-width="1.8"/><path d="M26.5 26.5l11 11" stroke-width="3.2"/></svg>';
-    let token = 0, runs = 0;
+    let token = 0;
     const live = new Set();
     const layer = () => $('#scan-layer') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'scan-layer' }));
-    const extOf = (name) => { const m = /\.([A-Za-z0-9]{2,5})$/.exec(name || ''); return m ? m[1].toUpperCase() : 'ФАЙЛ'; };
     const T = (x, y, sc, rot = 0) => `translate(${x}px,${y}px) scale(${sc}) rotate(${rot}deg)`;
+
+    /* The laser. `aimAt(t)` says where it should land (page coordinates); the beam follows that point smoothly. The
+       picture is faded a little on every frame instead of being cleared, so the landing point leaves a short glowing
+       trail; the beam is a thin bright core over a soft halo and bends a little, like light in the air. */
+    function makeLaser(box, src, aimAt, onAim) {
+      const cv = document.createElement('canvas');
+      cv.className = 'laser';
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = Math.max(1, Math.round(box.w * dpr));
+      cv.height = Math.max(1, Math.round(box.h * dpr));
+      cv.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px`;
+      const ctx = cv.getContext ? cv.getContext('2d') : null;
+      const probe = document.createElement('i');
+      probe.style.color = 'var(--accent)';
+      document.body.append(probe);
+      const m = (getComputedStyle(probe).color.match(/\d+(?:\.\d+)?/g) || [90, 120, 255]).slice(0, 3).map((v) => Math.round(+v));
+      probe.remove();
+      const dark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const rgb = m.join(','), lite = m.map((v) => Math.round(dark ? v + (255 - v) * 0.6 : v * 0.8)).join(',');
+      const hot = dark ? '255,255,255' : m.map((v) => Math.round(v * 0.62)).join(',');   // the hot core: white on a dark page, a deep tint on a light one
+      const aim = { x: src.x, y: src.y }, sparks = [];
+      let raf = 0, last = 0, t0 = 0, on = false, level = 0;
+      function draw(t, dt) {
+        const ox = box.x, oy = box.y;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = 'rgba(0,0,0,.22)';
+        ctx.fillRect(0, 0, box.w, box.h);                                    // fade: the trail
+        ctx.globalCompositeOperation = 'lighter';
+        const sx = src.x - ox, sy = src.y - oy, ax = aim.x - ox, ay = aim.y - oy;
+        const nx = -(ay - sy), ny = ax - sx, len = Math.hypot(nx, ny) || 1;
+        const bend = Math.sin(t * 5.2) * 2.2 + Math.sin(t * 9.1 + 1) * 0.9;
+        const cx = (sx + ax) / 2 + (nx / len) * bend, cy = (sy + ay) / 2 + (ny / len) * bend;
+        const f = (0.88 + 0.12 * Math.sin(t * 37) * Math.sin(t * 13)) * level;   // a slight flicker
+        const path = () => { ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx, cy, ax, ay); };
+        ctx.lineCap = 'round';
+        ctx.shadowColor = `rgba(${rgb},${0.85 * f})`;
+        ctx.shadowBlur = 18; ctx.strokeStyle = `rgba(${rgb},${0.1 * f})`; ctx.lineWidth = 10; path(); ctx.stroke();
+        ctx.shadowBlur = 8; ctx.strokeStyle = `rgba(${rgb},${0.34 * f})`; ctx.lineWidth = 3.2; path(); ctx.stroke();
+        ctx.shadowBlur = 0;
+        const g = ctx.createLinearGradient(sx, sy, ax, ay);
+        g.addColorStop(0, `rgba(${hot},${0.95 * f})`);
+        g.addColorStop(1, `rgba(${lite},${0.7 * f})`);
+        ctx.strokeStyle = g; ctx.lineWidth = 1.25; path(); ctx.stroke();       // the core
+        const r = 20 + Math.sin(t * 14) * 1.5;                                  // where it lands: a glow that fades to nothing
+        const rg = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
+        rg.addColorStop(0, `rgba(${hot},${0.5 * f})`);
+        rg.addColorStop(0.35, `rgba(${rgb},${0.26 * f})`);
+        rg.addColorStop(1, `rgba(${rgb},0)`);
+        ctx.fillStyle = rg; ctx.fillRect(ax - r, ay - r, r * 2, r * 2);
+        if (level > 0.35) for (let i = 0; i < 2; i++) sparks.push({ x: ax + (Math.random() - 0.5) * 14, y: ay, vx: (Math.random() - 0.5) * 36, vy: -(14 + Math.random() * 40), life: 0, max: 0.35 + Math.random() * 0.4, s: 2 + Math.random() * 2 });
+        for (let i = sparks.length - 1; i >= 0; i--) {                           // sparks of light thrown up from the paper
+          const p = sparks[i];
+          p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 60 * dt;
+          if (p.life >= p.max) { sparks.splice(i, 1); continue; }
+          const a = (1 - p.life / p.max) * 0.8 * level, sg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s * 2);
+          sg.addColorStop(0, `rgba(${hot},${a})`); sg.addColorStop(1, `rgba(${rgb},0)`);
+          ctx.fillStyle = sg; ctx.fillRect(p.x - p.s * 2, p.y - p.s * 2, p.s * 4, p.s * 4);
+        }
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      function frame(now) {
+        if (!raf) return;
+        const dt = Math.min(0.05, (now - last) / 1000 || 0.016), t = (now - t0) / 1000;
+        last = now;
+        const want = aimAt(t), k = 1 - Math.exp(-dt * 16);                        // it follows its target smoothly: no jumps
+        aim.x += (want.x - aim.x) * k; aim.y += (want.y - aim.y) * k;
+        level += ((on ? 1 : 0) - level) * (1 - Math.exp(-dt * 7));
+        if (onAim) onAim(aim);
+        draw(t, dt);
+        if (!on && level < 0.02) { kill(); return; }
+        raf = requestAnimationFrame(frame);
+      }
+      function kill() { if (raf) cancelAnimationFrame(raf); raf = 0; on = false; cv.remove(); }
+      return {
+        canvas: cv,
+        start() { if (!ctx || raf) return; on = true; last = t0 = performance.now(); raf = requestAnimationFrame(frame); },
+        time() { return t0 ? (performance.now() - t0) / 1000 : 0; },
+        stop() { on = false; if (!raf) cv.remove(); },
+        kill,
+      };
+    }
 
     function cancel() {
       token++;
-      live.forEach((o) => { o.wrap.remove(); o.eye.classList.remove('away'); o.fb.classList.remove('peeking'); });
+      live.forEach((o) => { if (o.laser) o.laser.kill(); o.wrap.remove(); o.eye.classList.remove('away'); o.fb.classList.remove('peeking'); });
       live.clear();
     }
     async function scanFolder(fb, my) {
@@ -2807,39 +2890,54 @@
       if (H.bottom < lr.top || H.top > lr.bottom) return quiet();       // the folder is out of sight: no show
       const I = icon.getBoundingClientRect(), E = eye.getBoundingClientRect();
       const u = Math.max(0.8, Math.min(1.8, E.width / 30));
-      const ew = 34 * u, ch = 30 * u, cw = 142 * u;
-      const fx = I.left + I.width / 2, fy = I.top + I.height / 2;
+      const ew = 34 * u;
+      const sw = Math.max(30, I.width * 1.45), sh = sw * 1.15;           // one sheet
+      const fx = I.left + I.width / 2, line = I.top + I.height * 0.46;     // the mouth of the folder: the sheets come out here
+      const ex = Math.max(ew / 2 + 8, Math.min(innerWidth - ew / 2 - 12, fx + 78 * u)), ey = Math.max(ew / 2 + 8, I.top - 26 * u);   // right of the folder, a little above
       const ex0 = E.left + E.width / 2, ey0 = E.top + E.height / 2;
-      const cx = Math.max(cw / 2 + 8, Math.min(innerWidth - cw / 2 - 8, I.left + cw / 2 - 4 * u)), ex = cx;
-      const cy = I.top - ch / 2 + 6 * u;                                  // a file stands out of the folder, just above its icon
-      const ey = Math.max(ew / 2 + 8, cy - ch / 2 - 42 * u);               // the eye looks down at it from above
-      const topY = cy - ch / 2, py = ey + ew * 0.16;                       // where the beam lands / where it starts (the pupil)
+      const apexY = ey - 16 * u, dirx = ex >= ex0 ? 1 : -1;
 
       const wrap = el('div', 'scan-run');
-      const rec = { wrap, eye, fb };
+      const rec = { wrap, eye, fb, laser: null };
       live.add(rec);
-      // a flashlight-like beam: narrow at the pupil, wide where it lands, brightest at the source, edges blurred
-      const tri = (hw, tip, ty) => `M${ex - tip} ${py}L${cx - hw} ${ty}L${cx + hw} ${ty}L${ex + tip} ${py}Z`;
-      const blur = (id, sd) => `<filter id="${id}" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="${sd}"/></filter>`;
-      const grad = (id, stops) => `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${ex}" y1="${py}" x2="${cx}" y2="${topY + ch * 0.3}">${stops}</linearGradient>`;
-      const stop = (o, c, a) => `<stop offset="${o}" style="stop-color:${c};stop-opacity:${a}"/>`;
-      wrap.innerHTML = '<svg class="sb" width="100%" height="100%" aria-hidden="true"><defs>' +
-        blur('sbf1', 9) + blur('sbf2', 3) + blur('sbf3', 6) +
-        grad('sbg', stop(0, 'var(--accent)', 0.8) + stop(0.65, 'var(--accent)', 0.32) + stop(1, 'var(--accent)', 0.16)) +
-        grad('sbg2', stop(0, '#fff', 0.95) + stop(0.5, 'var(--accent)', 0.55) + stop(1, 'var(--accent)', 0.15)) + '</defs>' +
-        `<path class="sb-glow" d="${tri(cw * 0.54, 2 * u, topY + ch * 0.3)}" filter="url(#sbf1)"/>` +
-        `<ellipse class="sb-spot" cx="${cx}" cy="${topY + 3 * u}" rx="${cw * 0.5}" ry="${9 * u}" filter="url(#sbf3)"/>` +
-        `<path class="sb-core" d="${tri(cw * 0.16, 1 * u, topY + ch * 0.3)}" filter="url(#sbf2)" style="transform-origin:${ex}px ${py}px"/></svg>`;
+      // the papers: a stack that sticks out of the folder; everything below the folder's mouth is cut off, so they are "inside" it
+      const n = Math.min(6, Math.max(3, files.length)), boxW = sw * 1.9, boxH = sh * 0.95;
+      const stack = el('div', 'sheet-stack');
+      stack.style.cssText = `left:${fx - boxW / 2}px;top:${line - boxH}px;width:${boxW}px;height:${boxH + 2}px`;
+      const rest = sh * 0.24, up = sh * 0.62;
+      const sheets = Array.from({ length: n }, (_, i) => {
+        const c = i - (n - 1) / 2, s = el('i', 'sheet');
+        const x = c * sw * 0.1, rot = c * 4.2;
+        s.style.cssText = `width:${sw}px;height:${sh}px;margin-left:${-sw / 2}px`;
+        s._p = { x, rot, rest: boxH - rest + Math.abs(c) * 1.4, up: boxH - up };
+        s.style.transform = `translate(${x}px,${s._p.rest}px) rotate(${rot}deg)`;
+        stack.append(s);
+        return s;
+      });
+      const place = (s, y) => `translate(${s._p.x}px,${y}px) rotate(${s._p.rot}deg)`;
+      // the laser lands on the top edge of the sheet that is up and runs along it
+      let current = 0, sweepFrom = 0;
+      const aimAt = (t) => {
+        const s = sheets[current], run = Math.sin((t - sweepFrom) * 2 * Math.PI * 1.25);
+        return { x: fx + s._p.x + run * sw * 0.36, y: line - up + sh * 0.1 + Math.abs(Math.sin(t * 7)) * 2 };
+      };
+      const bx0 = Math.max(0, Math.min(ex - ew * 0.8, fx - sw) - 26), by0 = Math.max(0, Math.min(ey - ew * 0.8, line - sh) - 14);
+      const bx1 = Math.min(innerWidth, Math.max(ex + ew * 0.8, fx + sw) + 26), by1 = Math.min(innerHeight, line + 16);
       const fe = el('div', 'fly-eye', '<div class="fe-in">' + EYE + LENS + '</div>');       // the eye that floats up
       fe.style.cssText = `width:${ew}px;height:${ew}px;left:${-ew / 2}px;top:${-ew / 2}px;--ew:${ew}px;transform:${T(ex0, ey0, 0.6)}`;
-      wrap.append(fe);
+      const laser = makeLaser({ x: bx0, y: by0, w: Math.max(40, bx1 - bx0), h: Math.max(40, by1 - by0) }, { x: ex, y: ey + ew * 0.04 }, aimAt, (a) => {
+        const lx = Math.max(-2.8, Math.min(2.8, ((a.x - ex) / ew) * 6)), ly = Math.max(0.4, Math.min(2.8, ((a.y - ey) / ew) * 4));
+        fe.style.setProperty('--lx', lx.toFixed(2) + 'px');                          // the pupil follows the laser
+        fe.style.setProperty('--ly', ly.toFixed(2) + 'px');
+      });
+      rec.laser = laser;
+      wrap.append(stack, laser.canvas, fe);
       layer().append(wrap);
       eye.classList.add('away');
       fb.classList.add('peeking');
       const lens = fe.querySelector('.lens');
-      const dirx = ex >= ex0 ? 1 : -1, apexY = ey - 16 * u;
       fe.style.setProperty('--ly', '-1.2px');                          // first it looks up where it is going
-      // 1) straight up  2) a sweeping glide toward the files, tilting into the turn  3) it settles above them
+      // 1) straight up  2) a sweeping glide toward the folder, tilting into the turn  3) it settles to the right of it
       fe.animate([
         { transform: T(ex0, ey0, 0.6, 0), offset: 0, easing: 'cubic-bezier(.2,.9,.25,1.08)' },
         { transform: T(ex0, apexY, 1, -7 * dirx), offset: 0.4, easing: 'cubic-bezier(.45,0,.2,1)' },
@@ -2847,7 +2945,7 @@
         { transform: T(ex, ey, 1, 0), offset: 1 },
       ], { duration: 1300, fill: 'forwards' });
       setTimeout(() => fe.style.setProperty('--lx', (dirx * 1.8).toFixed(1) + 'px'), 380);
-      setTimeout(() => { fe.style.setProperty('--lx', '0px'); fe.style.setProperty('--ly', '1.8px'); }, 1000);   // then it looks down at the folder
+      setTimeout(() => { fe.style.setProperty('--lx', '-1.6px'); fe.style.setProperty('--ly', '1.8px'); }, 1000);   // then it looks down at the folder
       await sleep(1300);
       if (my !== token) return;
       fe.getAnimations().forEach((an) => an.cancel());
@@ -2858,46 +2956,45 @@
         { transform: 'translate(5%,-7%) scale(1.1) rotate(9deg)', opacity: 1, offset: 0.68 },
         { transform: 'none', opacity: 1, offset: 1 },
       ], { duration: 820, easing: 'cubic-bezier(.2,.9,.25,1)', fill: 'forwards' });
-      fe.classList.add('read');
+      fe.classList.add('read', 'track');
       await sleep(860);
       if (my !== token) return;
       lp.cancel();
-      wrap.classList.add('on');
+      laser.start();
+      await sleep(260);                                                                    // the beam comes up before the first sheet
 
       const step = Math.max(1, Math.ceil(files.length / 10));
       const groups = [];
       for (let i = 0; i < files.length; i += step) groups.push(files.slice(i, i + step));
       const dwell = Math.min(420, Math.max(240, 3000 / Math.max(1, groups.length)));
-      const hide = 'inset(100% 0 0 0 round 14px)', show = 'inset(0% 0 0 0 round 14px)', drop = ch * 0.9;
-      for (const grp of groups) {
+      let prev = null;
+      for (let g = 0; g < groups.length; g++) {
         if (my !== token) return;
-        const name = plain($('.kb-fn', grp[0]).textContent), ext = extOf(name);
-        const card = el('div', 'peek-card', `<b class="pk-ext e-${ext.toLowerCase()}">${ext}</b><span class="pk-name"></span>`);
-        $('.pk-name', card).textContent = name;
-        card.style.cssText = `width:${cw}px;height:${ch}px;left:${-cw / 2}px;top:${-ch / 2}px;opacity:0;transform:${T(cx, cy + drop, 1)};clip-path:${hide}`;
-        wrap.append(card);
-        card.animate([{ transform: T(cx, cy + drop, 1), opacity: 0, clipPath: hide }, { transform: T(cx, cy, 1), opacity: 1, clipPath: show }],
-          { duration: 460, easing: 'cubic-bezier(.2,.9,.25,1)', fill: 'forwards' });          // the file slides up out of the folder
-        wrap.classList.remove('flash'); void wrap.getBoundingClientRect(); wrap.classList.add('flash');   // the beam catches it
-        await sleep(460 + dwell * 0.45);                                                     // the eye reads it
+        const s = sheets[g % n];
+        current = g % n;
+        sweepFrom = laser.time();                                       // the run along a new sheet starts from its middle
+        s.querySelectorAll('.mk').forEach((m) => m.remove());           // a reused sheet is clean
+        s.animate([{ transform: place(s, s._p.rest) }, { transform: place(s, s._p.up - 3), offset: 0.7 }, { transform: place(s, s._p.up) }],
+          { duration: 300, easing: 'cubic-bezier(.2,.9,.25,1.12)', fill: 'forwards' });                 // it rises out of the folder
+        if (prev && prev !== s) prev.animate([{ transform: place(prev, prev._p.up) }, { transform: place(prev, prev._p.rest) }],
+          { duration: 360, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });                      // the one before sinks back
+        await sleep(300 + dwell * 0.45);                                                     // the laser reads it
         if (my !== token) return;
         let best = null;
-        grp.forEach((r) => {
+        groups[g].forEach((r) => {
           paintRowMark(r);
           const m = S.marks[+r.dataset.doc];
           if (m && (!best || RANK[m] > RANK[best])) best = m;
         });
-        if (best) card.append(markEl(best));
+        if (best) s.append(markEl(best));
         await sleep(dwell * 0.55);
-        if (my !== token) return;
-        card.animate([{ transform: T(cx, cy, 1), opacity: 1, clipPath: show }, { transform: T(cx, cy + drop, 1), opacity: 0, clipPath: hide }],
-          { duration: 360, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' });            // and it goes back into the folder
-        await sleep(240);                                                                    // the next one is already on its way
-        setTimeout(() => card.remove(), 160);
+        prev = s;
       }
       if (my !== token) return;
-      wrap.classList.remove('on');
-      fe.classList.remove('read');
+      if (prev) prev.animate([{ transform: place(prev, prev._p.up) }, { transform: place(prev, prev._p.rest) }],
+        { duration: 420, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });
+      laser.stop();
+      fe.classList.remove('read', 'track');
       // the lens goes back, then the eye rises, turns and flies home, looking the way it goes
       lens.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(-34%,42%) scale(.15) rotate(-80deg)', opacity: 0 }],
         { duration: 560, easing: 'cubic-bezier(.5,0,.8,.3)', fill: 'forwards' });
@@ -2915,6 +3012,7 @@
       await sleep(1150);
       if (my !== token) return;
       live.delete(rec);
+      laser.kill();
       wrap.remove();
       eye.classList.remove('away');
       fb.classList.remove('peeking');

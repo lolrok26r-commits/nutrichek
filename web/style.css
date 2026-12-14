@@ -1474,3 +1474,20 @@ html.resizing .panel, html.resizing #app { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   #stage, .a-listen .a-dl, .a-listen .a-rate, .a-listen .a-stop, #toast, #undo-bar { transition: none !important; }
 }
+
+/* =====================================================================
+   v1.9 — «глаз читает файлы»: листы перебираются в папке, лазер — это свет, а не фигуры
+   ===================================================================== */
+.laser { position: absolute; pointer-events: none; mix-blend-mode: normal; }
+.sheet-stack { position: absolute; overflow: hidden; pointer-events: none; }
+.sheet { position: absolute; left: 50%; top: 0; border-radius: 5px; transform-origin: 50% 100%; will-change: transform;
+  background: linear-gradient(172deg, color-mix(in srgb, var(--accent) 5%, var(--bg)), color-mix(in srgb, var(--accent) 16%, var(--bg)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent), 0 4px 12px -6px var(--shadow); }
+.sheet::before { content: ""; position: absolute; left: 14%; right: 14%; top: 20%; height: 48%; opacity: .55;
+  background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--text) 24%, transparent) 0 1.4px, transparent 1.4px 5.5px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent); mask-image: linear-gradient(to bottom, #000 70%, transparent); }
+.sheet .mk { position: absolute; top: 3px; right: 3px; transform: scale(.72); transform-origin: top right; animation: sheetMark .45s var(--spring) backwards; }
+@keyframes sheetMark { from { opacity: 0; transform: scale(.2); } }
+/* the pupil follows the laser (set from script), so the line-reading animation is off while it tracks */
+.fly-eye.read.track .eye-iris { animation: none; transition: transform .1s linear; }
+@media (prefers-reduced-motion: reduce) { .sheet .mk { animation: none; } }
