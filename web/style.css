@@ -1287,10 +1287,6 @@ kbd { line-height: 1.5; }
 
 /* Названия не обрезаются троеточием: переносятся на следующую строку и не вылезают за край. */
 .kb-fname, .kb-fn, .s-title, .lib-name, .doc-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.28; }
-/* Строка папки: имя переносится, но не схлопывается в столбик букв при узкой панели — держим минимальную
-   ширину имени, а лишние кнопки переносятся на вторую строку. */
-.kb-fhead { flex-wrap: wrap; row-gap: 3px; }
-.kb-fname { flex: 1 1 auto; min-width: 7ch; }
 .kb-fd { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .kb-fhead { align-items: center; padding-top: 7px; padding-bottom: 7px; }
 .kb-fcount { align-self: flex-start; padding-top: 3px; }
