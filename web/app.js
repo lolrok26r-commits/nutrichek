@@ -2798,7 +2798,7 @@
     /* The laser. `aimAt(t)` says where it should land (page coordinates); the beam follows that point smoothly. The
        picture is faded a little on every frame instead of being cleared, so the landing point leaves a short glowing
        trail; the beam is a thin bright core over a soft halo and bends a little, like light in the air. */
-    function makeLaser(box, src, aimAt, onAim) {
+    function makeLaser(box, src, aimAt, onAim, opts) {
       const cv = document.createElement('canvas');
       cv.className = 'laser';
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -2814,6 +2814,7 @@
       const dark = document.documentElement.getAttribute('data-theme') === 'dark';
       const rgb = m.join(','), lite = m.map((v) => Math.round(dark ? v + (255 - v) * 0.6 : v * 0.8)).join(',');
       const hot = dark ? '255,255,255' : m.map((v) => Math.round(v * 0.62)).join(',');   // the hot core: white on a dark page, a deep tint on a light one
+      const glowR = Math.max(6, (opts && opts.glow) || 20);      // the landing glow follows the sheet size
       const aim = { x: src.x, y: src.y }, sparks = [];
       let raf = 0, last = 0, t0 = 0, on = false, level = 0;
       function draw(t, dt) {
@@ -2838,10 +2839,10 @@
         g.addColorStop(0, `rgba(${hot},${0.95 * f})`);
         g.addColorStop(1, `rgba(${lite},${0.7 * f})`);
         ctx.strokeStyle = g; ctx.lineWidth = 1.25; path(); ctx.stroke();       // the core
-        const r = 20 + Math.sin(t * 14) * 1.5;                                  // where it lands: a glow that fades to nothing
+        const r = glowR + Math.sin(t * 14) * 1.2;                               // where it lands: a glow that fades to nothing
         const rg = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
-        rg.addColorStop(0, `rgba(${hot},${0.5 * f})`);
-        rg.addColorStop(0.35, `rgba(${rgb},${0.26 * f})`);
+        rg.addColorStop(0, `rgba(${hot},${0.38 * f})`);
+        rg.addColorStop(0.35, `rgba(${rgb},${0.2 * f})`);
         rg.addColorStop(1, `rgba(${rgb},0)`);
         ctx.fillStyle = rg; ctx.fillRect(ax - r, ay - r, r * 2, r * 2);
         if (level > 0.35) for (let i = 0; i < 2; i++) sparks.push({ x: ax + (Math.random() - 0.5) * 14, y: ay, vx: (Math.random() - 0.5) * 36, vy: -(14 + Math.random() * 40), life: 0, max: 0.35 + Math.random() * 0.4, s: 2 + Math.random() * 2 });
@@ -2891,7 +2892,7 @@
       const I = icon.getBoundingClientRect(), E = eye.getBoundingClientRect();
       const u = Math.max(0.8, Math.min(1.8, E.width / 30));
       const ew = 34 * u;
-      const sw = Math.max(16, I.width * 0.5), sh = sw * 1.15;            // one sheet (half the icon: the stack stays within the folder and never covers the buttons)
+      const sw = Math.max(18, I.width * 0.65), sh = sw * 1.15;           // one sheet (a little smaller than the icon: the stack stays within the folder)
       const fx = I.left + I.width / 2, line = I.top + I.height * 0.46;     // the mouth of the folder: the sheets come out here
       const ex = Math.max(ew / 2 + 8, Math.min(innerWidth - ew / 2 - 12, fx + 78 * u)), ey = Math.max(ew / 2 + 8, I.top - 26 * u);   // right of the folder, a little above
       const ex0 = E.left + E.width / 2, ey0 = E.top + E.height / 2;
@@ -2929,7 +2930,7 @@
         const lx = Math.max(-2.8, Math.min(2.8, ((a.x - ex) / ew) * 6)), ly = Math.max(0.4, Math.min(2.8, ((a.y - ey) / ew) * 4));
         fe.style.setProperty('--lx', lx.toFixed(2) + 'px');                          // the pupil follows the laser
         fe.style.setProperty('--ly', ly.toFixed(2) + 'px');
-      });
+      }, { glow: Math.max(8, sw * 0.5) });
       rec.laser = laser;
       wrap.append(stack, laser.canvas, fe);
       layer().append(wrap);
