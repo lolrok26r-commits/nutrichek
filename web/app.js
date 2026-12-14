@@ -2891,7 +2891,7 @@
       const I = icon.getBoundingClientRect(), E = eye.getBoundingClientRect();
       const u = Math.max(0.8, Math.min(1.8, E.width / 30));
       const ew = 34 * u;
-      const sw = Math.max(24, I.width * 0.9), sh = sw * 1.15;            // one sheet (small: it must not cover the buttons above)
+      const sw = Math.max(16, I.width * 0.5), sh = sw * 1.15;            // one sheet (half the icon: the stack stays within the folder and never covers the buttons)
       const fx = I.left + I.width / 2, line = I.top + I.height * 0.46;     // the mouth of the folder: the sheets come out here
       const ex = Math.max(ew / 2 + 8, Math.min(innerWidth - ew / 2 - 12, fx + 78 * u)), ey = Math.max(ew / 2 + 8, I.top - 26 * u);   // right of the folder, a little above
       const ex0 = E.left + E.width / 2, ey0 = E.top + E.height / 2;
