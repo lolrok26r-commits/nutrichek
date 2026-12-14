@@ -34,6 +34,10 @@ TIMEOUT = 15
 # Notes shown by the version badge for a build that is not published as a GitHub release yet
 # (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
 LOCAL_NOTES: dict[str, str] = {
+    "1.3.76": (
+        "Что нового в этой версии:\n"
+        "- Имена папок в «Базе знаний» возвращены к исходному виду."
+    ),
     "1.3.75": (
         "Что нового в этой версии:\n"
         "- Имена папок и файлов в «Базе знаний» снова показываются полностью: длинные переносятся на следующую строку, "
