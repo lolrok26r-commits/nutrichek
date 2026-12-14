@@ -1285,8 +1285,11 @@ kbd { line-height: 1.5; }
    v1.5.2 — названия видны полностью, ширина панелей регулируется
    ===================================================================== */
 
-/* Названия не обрезаются троеточием: переносятся на следующую строку и не вылезают за край. */
-.kb-fname, .kb-fn, .s-title, .lib-name, .doc-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.28; }
+/* Названия не обрезаются троеточием: переносятся на следующую строку и не вылезают за край.
+   Имена папок и файлов в списке — исключение: они в узкой гибкой строке с иконками, поэтому остаются
+   в одну строку с многоточием (иначе схлопываются по букве). Полное имя видно в подсказке. */
+.kb-fname, .kb-fn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-title, .lib-name, .doc-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.28; }
 .kb-fd { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .kb-fhead { align-items: center; padding-top: 7px; padding-bottom: 7px; }
 .kb-fcount { align-self: flex-start; padding-top: 3px; }
