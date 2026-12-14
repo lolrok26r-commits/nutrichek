@@ -7,10 +7,30 @@ import unittest
 CSS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "style.css")
 
 
+def _drop_at_blocks(text: str) -> str:
+    """Remove @media / @keyframes / @property blocks (with nesting): these tests are about the normal rules,
+    not about the «reduce motion» overrides that come after them."""
+    out, i = [], 0
+    while i < len(text):
+        if text[i] == "@":
+            brace = text.find("{", i)
+            if brace == -1:
+                break
+            depth, j = 1, brace + 1
+            while j < len(text) and depth:
+                depth += (text[j] == "{") - (text[j] == "}")
+                j += 1
+            i = j
+            continue
+        out.append(text[i])
+        i += 1
+    return "".join(out)
+
+
 def _rules() -> list[tuple[str, dict[str, str]]]:
     with open(CSS, encoding="utf-8-sig") as f:
         text = f.read()
-    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = _drop_at_blocks(re.sub(r"/\*.*?\*/", "", text, flags=re.S))
     out = []
     for m in re.finditer(r"([^{}@]+)\{([^{}]*)\}", text):
         decl = dict((k.strip(), v.strip()) for k, v in re.findall(r"([\w-]+)\s*:\s*([^;]+);?", m.group(2)))
@@ -64,6 +84,28 @@ class LayoutRules(unittest.TestCase):
 
     def test_the_viewer_font_size_variable_is_not_shadowed_inside(self):
         self.assertIsNone(final(".viewer-body", "--v-size"))
+
+    def test_settings_buttons_wrap_instead_of_touching_the_edge(self):
+        self.assertEqual(final(".panel-foot .actions", "flex-wrap"), "wrap")
+        self.assertEqual(final(".panel-foot .actions .btn", "min-width"), "0")
+        self.assertEqual(final(".panel-foot .actions .btn", "white-space"), "normal")
+
+    def test_the_interface_size_glides(self):
+        with open(CSS, encoding="utf-8-sig") as f:
+            css = f.read()
+        self.assertRegex(css, r"@property\s+--s\s*\{[^}]*syntax:\s*'<number>'")
+        self.assertIn("--s", final("#stage", "transition") or "")
+
+    def test_listen_buttons_open_by_width_not_by_display(self):
+        for sel in (".a-listen .a-dl", ".a-listen .a-rate", ".a-listen .a-stop"):
+            with self.subTest(sel=sel):
+                self.assertEqual(final(sel, "max-width"), "0")
+                self.assertEqual(final(sel, "display"), "inline-flex")
+                self.assertIn("max-width", final(sel, "transition") or "")
+        self.assertEqual(final(".a-listen > .a-listen-main", "min-width"), "112px")   # the label never moves the row
+
+    def test_the_balance_has_its_own_row_in_the_settings(self):
+        self.assertEqual(final(".bal-row .balance-chip::before", "content"), "none")
 
     def test_widths_come_from_variables_the_resizers_set(self):
         self.assertIn("--pw", final(".panel", "width") or "")

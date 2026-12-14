@@ -1131,15 +1131,9 @@ kbd { line-height: 1.5; }
 .a-listen[data-state="playing"] .a-listen-main, .a-listen[data-state="loading"] .a-listen-main { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border)); }
 .a-listen[data-state="paused"] .a-listen-main { color: var(--gold-text); border-color: var(--gold); }
 /* Скачать */
-.a-dl { display: none; }
-:root[data-tts="1"] .a-dl { display: inline-flex; }
 .a-dl.busy svg { animation: arrowDown .8s ease-in-out infinite; }
 .a-dl.busy { color: var(--accent); border-color: var(--accent); }
 /* Скорость и стоп: видны, только пока идёт чтение */
-.a-listen .a-rate, .a-listen .a-stop { display: none; }
-.a-listen:not([data-state="idle"]) .a-rate, .a-listen:not([data-state="idle"]) .a-stop { display: inline-flex; animation: tpIn .45s var(--spring) backwards; }
-.a-listen:not([data-state="idle"]) .a-stop { animation-delay: .06s; }
-.a-listen:not([data-state="idle"]) .a-dl { display: none; }
 .a-rate { justify-content: center; min-width: 46px; font-variant-numeric: tabular-nums; }
 .a-stop { padding: 5px 9px; }
 .a-stop svg { width: 13px; height: 13px; }
@@ -1434,4 +1428,49 @@ html.resizing .panel, html.resizing #app { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .v-chunk, .v-chunk.target mark, .viewer-card, #toast, #undo-bar { animation: none !important; transition: opacity .2s !important; }
   .viewer-body { scroll-behavior: auto; }
+}
+
+/* =====================================================================
+   v1.8 — ничего не дёргается: размер, комета, кнопки озвучки и сообщения двигаются плавно;
+   кнопки настроек не касаются края; баланс живёт только в настройках
+   ===================================================================== */
+
+/* Размер интерфейса меняется плавно: --s зарегистрирована как число, поэтому ширина, высота и масштаб идут вместе */
+@property --s { syntax: '<number>'; inherits: true; initial-value: 1; }
+#stage { transition: --s .55s cubic-bezier(.22, 1, .36, 1); }
+
+/* Нижняя панель настроек: кнопки переносятся и не касаются края даже при самой узкой панели */
+.panel-foot { padding: 14px 24px 18px; }
+.panel-foot .actions { flex-wrap: wrap; gap: 10px; }
+.panel-foot .actions .btn { flex: 1 1 150px; min-width: 0; white-space: normal; text-align: center; line-height: 1.25; }
+
+/* Баланс: только в настройках */
+.bal-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 10px 14px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); animation: appearUp .5s var(--ease) backwards; }
+.bal-row[hidden] { display: none; }
+.bal-label { flex: none; font-size: 13px; color: var(--text-2); }
+.bal-row .balance-chip { min-width: 0; padding: 4px 8px; border: 0; border-radius: 8px; background: none; font-size: 14.5px; font-weight: 600; text-align: right;
+  color: var(--text); cursor: pointer; transition: background .25s var(--ease), color .25s var(--ease); }
+.bal-row .balance-chip::before { content: none; }
+.bal-row .balance-chip:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); }
+.bal-row .balance-chip.loading { opacity: .5; }
+
+/* Кнопки озвучки: «Скачать», скорость и «Стоп» не появляются и не исчезают скачком, а раскрываются по ширине,
+   соседние кнопки плавно уезжают в сторону. Ширина «Слушать» постоянна, чтобы подпись не двигала ряд. */
+.a-listen { gap: 0; }
+.a-listen > .a-tool, .a-listen > .a-spent { margin-left: 8px; }
+.a-listen > .a-listen-main { margin-left: 0; min-width: 112px; justify-content: center; }
+.a-listen .a-dl, .a-listen .a-rate, .a-listen .a-stop { display: inline-flex; overflow: hidden; max-width: 0; margin-left: 0; padding-left: 0; padding-right: 0; border-width: 0;
+  opacity: 0; transform: scale(.7); pointer-events: none; animation: none;
+  transition: max-width .55s var(--ease-out), margin-left .55s var(--ease-out), padding .55s var(--ease-out), border-width .3s var(--ease), opacity .35s var(--ease), transform .55s var(--spring); }
+:root[data-tts="1"] .a-listen[data-state="idle"] .a-dl, .a-listen:not([data-state="idle"]) .a-rate, .a-listen:not([data-state="idle"]) .a-stop {
+  max-width: 120px; margin-left: 8px; padding-left: 12px; padding-right: 12px; border-width: 1px; opacity: 1; transform: none; pointer-events: auto; }
+.a-listen:not([data-state="idle"]) .a-stop { padding-left: 9px; padding-right: 9px; }
+
+/* Сообщения над строкой ввода плавно уезжают, когда панель ввода меняет высоту */
+#toast { transition: opacity .3s var(--ease), transform .6s var(--spring), left .4s var(--ease-out), bottom .4s var(--ease-out); }
+#undo-bar { transition: opacity .3s var(--ease), transform .6s var(--spring), left .4s var(--ease-out), bottom .4s var(--ease-out); }
+
+@media (prefers-reduced-motion: reduce) {
+  #stage, .a-listen .a-dl, .a-listen .a-rate, .a-listen .a-stop, #toast, #undo-bar { transition: none !important; }
 }

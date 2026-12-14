@@ -187,12 +187,21 @@
   }
 
   /* -------------------------------------------------------------- scale */
-  function applyScale(v) {
+  let scaledTimer = null;
+  function applyScale(v, instant) {
     const n = Math.min(1.5, Math.max(0.85, Number(v) || 1));
-    const stage = $('#stage');
-    stage.style.setProperty('--s', String(n));
-    if (Math.abs(n - 1) < 0.005) stage.removeAttribute('data-scaled'); else stage.setAttribute('data-scaled', '');
+    const stage = $('#stage'), calm = !!(instant || reduced), isOne = Math.abs(n - 1) < 0.005;
+    clearTimeout(scaledTimer);
+    if (calm) stage.style.transition = 'none';                 // at start and with «reduce motion» there is nothing to animate
+    if (!isOne) stage.setAttribute('data-scaled', '');
+    stage.style.setProperty('--s', String(n));                 // --s is a registered number: the change glides (see style.css)
+    if (calm) { void stage.offsetWidth; stage.style.transition = ''; }
+    if (isOne) {
+      if (calm) stage.removeAttribute('data-scaled');
+      else scaledTimer = setTimeout(() => { if (Math.abs((S.scale || 1) - 1) < 0.005) stage.removeAttribute('data-scaled'); }, 700);
+    }
     S.scale = n;
+    if (S.settings) S.settings.scale = n;                      // the settings page reads it from here, so it never shows an old number
     store.set('nc-scale', String(n));
     const inp = $('#scale-input');
     if (inp) inp.value = String(Math.round(n * 100));
@@ -232,6 +241,43 @@
     syncDockVars();
     window.addEventListener('resize', syncDockVars);
     if (window.ResizeObserver) new ResizeObserver(syncDockVars).observe(dock);   // the bar grows with the text and folds away
+  }
+  /* ------------------------------------------------ whole words, hyphens by syllables (v1.8)
+     Names, titles, hints and the text of the document viewer never break by letters: a long Russian word gets
+     break points between syllables (soft hyphens, see hyphen.js), and the browser uses one only when the word does
+     not fit. The break points are added to text as it appears, and removed again when text is copied or read back. */
+  const plain = (t) => (window.NutriHyphen ? window.NutriHyphen.strip(t) : String(t == null ? '' : t));
+  const HY_SEL = '.kb-fname, .kb-fn, .kb-fd, .s-title, .lib-name, .doc-name, .viewer-title span, .vc-opt-name, .vc-opt-hint, .dd-label, .rv-t, .tp-note, .undo-text, #toast, .v-p, .v-h, .v-list li, .a-expl, .hint, .empty-note, .mark-q, .mark-a, .hit-snip, .wn-body, .update-text';
+  function hyphenateIn(root) {
+    const H = window.NutriHyphen;
+    if (!H || !root) return;
+    const scope = root.nodeType === 1 ? root : root.parentElement;
+    if (!scope) return;
+    const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) nodes.push(n);
+    if (scope.nodeType === 1 && root.nodeType === 3) nodes.push(root);
+    nodes.forEach((t) => {
+      const v = t.nodeValue, host = t.parentElement;
+      if (!v || v.length < 8 || v.indexOf('\u00AD') >= 0 || !host) return;
+      if (!host.closest(HY_SEL) || host.closest('input, textarea, script, style, code, pre')) return;
+      const h = H.hyphenate(v);
+      if (h !== v) t.nodeValue = h;
+    });
+  }
+  function initHyphenation() {
+    if (!window.NutriHyphen || !window.MutationObserver) return;
+    let queue = new Set(), planned = false;
+    const flush = () => { planned = false; const roots = [...queue]; queue = new Set(); roots.forEach((r) => { if (r.isConnected) hyphenateIn(r); }); };
+    new MutationObserver((muts) => {
+      muts.forEach((m) => { queue.add(m.type === 'characterData' ? m.target : m.target); });
+      if (!planned) { planned = true; requestAnimationFrame(flush); }
+    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    hyphenateIn(document.body);
+    document.addEventListener('copy', (e) => {                    // the break points never reach the clipboard
+      const sel = window.getSelection ? String(window.getSelection()) : '';
+      if (sel.indexOf('\u00AD') >= 0 && e.clipboardData) { e.clipboardData.setData('text/plain', plain(sel)); e.preventDefault(); }
+    });
   }
   /* A text made shorter for a title: by the end of a sentence or at a word, never in the middle of a word
      (the same rule as backend/textutil.py). */
@@ -682,7 +728,7 @@
   }
   async function deleteSession(li) {
     const id = li.dataset.id;
-    const delTitle = ($('.s-title', li) || {}).textContent || '';
+    const delTitle = plain(($('.s-title', li) || {}).textContent || '');
     if (S.picker && id === S.activeId) await cancelPicker();
     await Promise.race([absorbSession(id), sleep(1500)]);   // its tokens and roubles stay in the statistics; a huge session never freezes the window
     const r = await call('delete_session', id);
@@ -1676,7 +1722,8 @@
     const r = await call('balance');
     balBusy = false; chip.classList.remove('loading');
     const d = r && r.ok ? r.data : null;
-    if (!d || typeof d.available !== 'number') { chip.hidden = true; chip.textContent = ''; return; }
+    const row = $('#balance-row');
+    if (!d || typeof d.available !== 'number') { chip.hidden = true; chip.textContent = ''; if (row) row.hidden = true; return; }
     const cur = d.currency || 'RUB';
     let text = fmtMoney(d.available, cur);
     let limit = '';
@@ -1684,6 +1731,7 @@
       limit = 'лимит ' + fmtMoney(d.limit_remaining, cur) + (typeof d.limit === 'number' ? ' из ' + fmtMoney(d.limit, cur) : '');
     }
     chip.hidden = false;
+    if (row) row.hidden = false;
     chip.textContent = text + (limit ? ' · ' + limit : '');
     const tip = ['Баланс: ' + text];
     if (typeof d.spent === 'number') tip.push('Израсходовано: ' + fmtMoney(d.spent, cur));
@@ -2823,7 +2871,7 @@
       const hide = 'inset(100% 0 0 0 round 14px)', show = 'inset(0% 0 0 0 round 14px)', drop = ch * 0.9;
       for (const grp of groups) {
         if (my !== token) return;
-        const name = $('.kb-fn', grp[0]).textContent, ext = extOf(name);
+        const name = plain($('.kb-fn', grp[0]).textContent), ext = extOf(name);
         const card = el('div', 'peek-card', `<b class="pk-ext e-${ext.toLowerCase()}">${ext}</b><span class="pk-name"></span>`);
         $('.pk-name', card).textContent = name;
         card.style.cssText = `width:${cw}px;height:${ch}px;left:${-cw / 2}px;top:${-ch / 2}px;opacity:0;transform:${T(cx, cy + drop, 1)};clip-path:${hide}`;
@@ -4182,13 +4230,17 @@
     b.classList.remove('pre');
     if (reduced || !b.animate) return;
     if (!fancy) { b.animate([{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' }); return; }
-    const natural = b.offsetWidth;
+    const cs = getComputedStyle(b), natural = b.offsetWidth;
+    const edge = ['paddingLeft', 'paddingRight', 'marginLeft', 'marginRight', 'borderLeftWidth', 'borderRightWidth'];
+    const from = { maxWidth: '0px', opacity: 0 }, to = { maxWidth: (natural || 160) + 'px', opacity: 1 };
+    edge.forEach((p) => { from[p] = '0px'; to[p] = cs[p]; });
+    b.animate([from, to], { duration: 800, easing: 'cubic-bezier(.22,1,.36,1)' });      // the room it takes grows without a jerk
     b.animate([
-      { maxWidth: '34px', opacity: 0, transform: 'scale(.4) rotate(-8deg)', filter: 'blur(6px)' },
-      { opacity: 1, transform: 'scale(1.12) rotate(2deg)', filter: 'blur(0px)', offset: 0.5 },
-      { maxWidth: (natural || 160) + 'px', transform: 'scale(.97) rotate(0deg)', offset: 0.78 },
-      { maxWidth: (natural || 160) + 'px', transform: 'none', filter: 'none' },
-    ], { duration: 900, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+      { transform: 'scale(.4) rotate(-8deg)', filter: 'blur(6px)' },
+      { transform: 'scale(1.12) rotate(2deg)', filter: 'blur(0px)', offset: 0.5 },
+      { transform: 'scale(.97) rotate(0deg)', offset: 0.78 },
+      { transform: 'none', filter: 'none' },
+    ], { duration: 900, easing: 'cubic-bezier(.34,1.56,.64,1)' });                     // the springy part is only a look (no layout)
     const label = b.querySelector('span:nth-of-type(2)');
     if (label) label.animate([{ opacity: 0, transform: 'translateX(-8px)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'none' }],
       { duration: 520, delay: 300, easing: 'ease-out', fill: 'backwards' });
@@ -4599,8 +4651,9 @@
     $('#key-mask').textContent = s.key_mask;
     $('#key-input').value = '';
     $('#key-block').dataset.mode = s.has_key ? 'view' : 'edit';
-    $('#scale-input').value = String(Math.round((s.scale || 1) * 100));
-    $('#scale-value').textContent = Math.round((s.scale || 1) * 100) + '%';
+    const shown = S.scale || s.scale || 1;                    // the size that is really applied
+    $('#scale-input').value = String(Math.round(shown * 100));
+    $('#scale-value').textContent = Math.round(shown * 100) + '%';
     $('#key-safe').textContent = s.key_protected
       ? 'Ключ API хранится в зашифрованном виде (защита Windows) и работает только под вашей учётной записью.'
       : 'Ключ API хранится в файле настроек на этом компьютере.';
@@ -5306,6 +5359,7 @@
   function openSettings() {
     if (sideOpen()) closeSide();
     fillSettings();
+    refreshBalance();                                     // the balance is shown here, and only here
     const gear = $('#gear');
     gear.classList.remove('spin-once');
     void gear.offsetWidth;
@@ -5537,11 +5591,12 @@
 
   async function init() {
     fillIcons();
-    applyScale(parseFloat(store.get('nc-scale', '1')) || 1);
+    applyScale(parseFloat(store.get('nc-scale', '1')) || 1, true);
     bindScrollers();
     bindStatic();
     initResizers();
     initDockVars();
+    initHyphenation();
     await whenReady();
     const r = await call('bootstrap');
     if (!r.ok) {
@@ -5556,7 +5611,7 @@
     S.version = d.version;
     showVersion();
     S.features = d.features || {};
-    applyScale(d.settings.scale || 1);
+    applyScale(d.settings.scale || 1, true);
     S.sessions = d.sessions;
     S.documents = d.documents || [];
     S.folders = d.folders || [];

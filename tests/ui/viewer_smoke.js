@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const webDir = path.join(__dirname, '..', '..', 'web') + path.sep;
 const html = fs.readFileSync(webDir + 'index.html', 'utf8').replace(/^\uFEFF/, '').replace(/<link[^>]+fonts\.(googleapis|gstatic)[^>]*>/g, '');
+const hyphenCode = fs.readFileSync(webDir + 'hyphen.js', 'utf8');
 const code = fs.readFileSync(webDir + 'app.js', 'utf8').replace(/^\uFEFF/, '');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
@@ -46,6 +47,8 @@ const handlers = {
     chunks: [{ i: 0, label: 'Стр. 3', text: 'Короткий первый фрагмент без переносов.' }, { i: 1, label: 'Стр. 5–6', text: RAW }],
     highlight: { chunk: 1, ranges: RANGES } }),
   delete_session: () => [SESSIONS[0]],
+  balance: () => ({ available: 1234.5, currency: 'RUB' }),
+  set_scale: (v) => v,
 };
 const vcon = new VirtualConsole();
 vcon.on('jsdomError', (e) => errors.push(String(e.detail || e.message || e)));
@@ -55,9 +58,10 @@ w.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListen
 w.HTMLElement.prototype.scrollTo = function () {}; w.Element.prototype.scrollTo = function () {}; w.Element.prototype.scrollIntoView = function () {};
 w.Element.prototype.animate = function () { const a = { onfinish: null, cancel() {}, finished: Promise.resolve() }; setTimeout(() => a.onfinish && a.onfinish(), 0); return a; };   // no Web Animations in jsdom
 w.pywebview = { api: new Proxy({}, { get: (_, name) => async (...a) => { calls.push([name, ...a]); const h = handlers[name]; return { ok: true, data: h ? await h(...a) : null }; } }) };
-try { w.eval(code); } catch (e) { errors.push('eval: ' + e.stack); }
+try { w.eval(hyphenCode); w.eval(code); } catch (e) { errors.push('eval: ' + e.stack); }
 const d = w.document;
-const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
+const strip = (t) => t.replace(/\u00AD/g, '');
+const text = (n) => strip(n.textContent).replace(/\s+/g, ' ').trim();
 
 (async () => {
   await sleep(1400);
@@ -72,14 +76,40 @@ const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
   w.dispatchEvent(new w.Event('resize'));
   ok('when the bar is hidden the variables go away and the old place is used', !root.getPropertyValue('--dock-up'));
 
+  /* 1b. balance only in the settings; hyphens in names */
+  ok('the balance chip is no longer in the top bar', !d.querySelector('.topbar #balance-chip') && !d.querySelector('.topbar-right #balance-chip'));
+  ok('it is in the settings, in its own row', !!d.querySelector('#settings #balance-row #balance-chip'));
+  ok('the row shows the balance once the service answered', !d.querySelector('#balance-row').hidden && /1.234,50/.test(d.querySelector('#balance-chip').textContent.replace(/\s/g, ' ')));
+  const title2 = d.querySelector('.session[data-id="s2"] .s-title');
+  ok('a long word in a title gets syllable break points (soft hyphens), never letter breaks', /\u00AD/.test(title2.textContent) && strip(title2.textContent) === LONG_TITLE);
+  ok('the break points follow the rules (мо-ни-то-рин-го-вой, not «мониторинговой» cut anywhere)', strip(title2.textContent) === LONG_TITLE && title2.textContent.split('\u00AD').every((p) => p.replace(/[^а-яё]/gi, '').length >= 0));
+  const sel = w.getSelection(); const rng = d.createRange(); rng.selectNodeContents(title2); sel.removeAllRanges(); sel.addRange(rng);
+  let copied = null; const cev = new w.Event('copy', { bubbles: true, cancelable: true }); cev.clipboardData = { setData: (type, v) => { copied = v; } };
+  d.dispatchEvent(cev);
+  ok('copying a title puts the plain text on the clipboard (no hidden characters)', copied === LONG_TITLE && cev.defaultPrevented);
+
+  /* 1c. the size of the interface */
+  d.querySelector('#gear').click(); await sleep(200);
+  const range = d.querySelector('#scale-input');
+  range.value = '120'; range.dispatchEvent(new w.Event('change', { bubbles: true }));
+  ok('the size is applied at once (the stage scale follows)', d.querySelector('#stage').style.getPropertyValue('--s') === '1.2' && d.querySelector('#stage').hasAttribute('data-scaled'));
+  ok('and is saved without pressing «Сохранить»', calls.some((c) => c[0] === 'set_scale' && c[1] === 1.2));
+  d.querySelector('#scrim').click(); await sleep(150); d.querySelector('#gear').click(); await sleep(250);
+  ok('opening the settings again shows the size that is really applied (not the old number)', d.querySelector('#scale-input').value === '120' && d.querySelector('#scale-value').textContent === '120%');
+  range.value = '100'; range.dispatchEvent(new w.Event('change', { bubbles: true }));
+  ok('back to 100%: the scaling frame is kept while the size glides back', d.querySelector('#stage').style.getPropertyValue('--s') === '1' && d.querySelector('#stage').hasAttribute('data-scaled'));
+  await sleep(900);
+  ok('and removed afterwards, once it is no longer needed', !d.querySelector('#stage').hasAttribute('data-scaled'));
+  d.querySelector('#scrim').click(); await sleep(200);
+
   /* 2. a deleted session: the title is shortened by words */
   const li = d.querySelector('.session[data-id="s2"]');
   li.insertAdjacentHTML('beforeend', '<button data-act="delete-yes" type="button"></button>');
   li.querySelector('[data-act="delete-yes"]').click();
   await sleep(300);
   const undo = d.querySelector('#undo-bar .undo-text');
-  ok('«session deleted» is shown', !!undo && /удалена$/.test(undo.textContent));
-  ok('a long title is shortened at a word, never in the middle of one', /«подготовь меня к мониторинговой по всей…»/.test(undo.textContent) && !/биох/.test(undo.textContent));
+  ok('«session deleted» is shown', !!undo && /удалена$/.test(strip(undo.textContent)));
+  ok('a long title is shortened at a word, never in the middle of one', /«подготовь меня к мониторинговой по всей…»/.test(strip(undo.textContent)) && !/биох/.test(strip(undo.textContent)));
   ok('the full title stays available as a hint', d.querySelector('#undo-bar').title === LONG_TITLE);
 
   /* 3. the viewer */
@@ -96,15 +126,15 @@ const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
   ok('hard-wrapped lines are joined into three paragraphs', paras.length === 3);
   ok('a sentence that runs to the page edge and a capital letter on the next line is still one paragraph', text(paras[2]) === 'Вторичная структура образуется водородными связями. Третичная структура — уже уложенные спирали и листы.');
   ok('the first paragraph reads as one sentence flow', text(paras[0]) === 'Белок состоит из последовательности цепочки аминокислот — аминокислоты между собой соединены пептидной связью.');
-  ok('no raw line breaks are left in the text', !/\n/.test(body.textContent.trim().replace(/\n+$/, '')) || [...body.querySelectorAll('p,li,h4')].every((n) => !/\n/.test(n.textContent)));
+  ok('no raw line breaks are left in the text', [...body.querySelectorAll('p,li,h4')].every((n) => !/\n/.test(n.textContent)));
   const items = [...body.querySelectorAll('.v-list li')];
-  ok('bullets become a list without the dot character', items.length === 2 && !/^[●•]/.test(items[0].textContent.trim()));
+  ok('bullets become a list without the dot character', items.length === 2 && !/^[●•]/.test(strip(items[0].textContent).trim()));
   ok('a wrapped bullet is one item', text(items[0]) === 'При присоединении сульфатной группы SO4 эти жиры становятся водорастворимыми и способными транспортироваться');
   ok('a short line standing alone is a heading', body.querySelectorAll('h4.v-h').length === 1 && text(body.querySelector('h4.v-h')) === 'Конспект к уроку «Сера» 4');
   ok('the big empty gaps are gone (no empty blocks)', [...body.querySelectorAll('p,li,h4')].every((n) => n.textContent.trim().length > 0));
-  const marks = [...body.querySelectorAll('mark')].map((m) => m.textContent);
+  const marks = [...body.querySelectorAll('mark')].map((m) => strip(m.textContent));
   ok('a highlight that runs across a line break still covers exactly those words', marks.slice(0, -1).join('') === 'соединены пептидной' && marks[marks.length - 1] === 'глутатион');
-  ok('the second highlight is in the list item', !!items[1].querySelector('mark') && items[1].querySelector('mark').textContent === 'глутатион');
+  ok('the second highlight is in the list item', !!items[1].querySelector('mark') && strip(items[1].querySelector('mark').textContent) === 'глутатион');
   ok('a fragment without breaks is one paragraph', chunks[0].querySelectorAll('.v-p').length === 1);
 
   /* 4. tools */

@@ -26,14 +26,14 @@ class VoiceInterfaceSmoke(unittest.TestCase):
                              encoding="utf-8", timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1500:])
         self.assertNotIn("FAIL", run.stdout)
-        self.assertGreaterEqual(run.stdout.count("PASS"), 25)
+        self.assertGreaterEqual(run.stdout.count("PASS"), 35)
 
     def test_update_arrival(self):
         run = subprocess.run([shutil.which("node"), "update_smoke.js"], cwd=UI, capture_output=True, text=True,
                              encoding="utf-8", timeout=120)
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1500:])
         self.assertNotIn("FAIL", run.stdout)
-        self.assertGreaterEqual(run.stdout.count("PASS"), 15)
+        self.assertGreaterEqual(run.stdout.count("PASS"), 18)
 
     def test_voice_interface(self):
         from backend import voices
@@ -46,6 +46,15 @@ class VoiceInterfaceSmoke(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1500:])
         self.assertNotIn("FAIL", run.stdout)
         self.assertGreaterEqual(run.stdout.count("PASS"), 40)
+
+
+@unittest.skipUnless(shutil.which("node"), "node is not installed")
+class HyphenationRules(unittest.TestCase):
+    def test_hyphenation(self):
+        run = subprocess.run([shutil.which("node"), "hyphen_test.js"], cwd=UI, capture_output=True, text=True,
+                             encoding="utf-8", timeout=60)
+        self.assertEqual(run.returncode, 0, run.stdout[-2000:] + run.stderr[-1000:])
+        self.assertNotIn("FAIL", run.stdout)
 
 
 if __name__ == "__main__":

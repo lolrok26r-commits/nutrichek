@@ -52,7 +52,13 @@ async function boot(mode) {
   ok('the comet follows a smooth arc (many steps, ends at the button)', (() => { const a = t.animations.find((x) => x.el.classList.contains('upd-orb') && !x.el.classList.contains('ghost')); return a && a.frames.length > 30 && a.opts.duration > 700; })());
   await sleep(1050);
   ok('the hit: two rings and a burst of sparks', t.d.querySelectorAll('.upd-ring').length === 2 && t.d.querySelectorAll('.upd-spark').length >= 18);
-  ok('the button is shown and springs open (width, scale, blur)', !cta.classList.contains('pre') && t.animations.some((x) => x.el === cta && x.frames.some((f) => f.maxWidth) && /cubic-bezier\(\.34,1\.56/.test(x.opts.easing)));
+  const own = t.animations.filter((x) => x.el === cta);
+  const layout = own.find((x) => x.frames.some((f) => f.maxWidth !== undefined));
+  const spring = own.find((x) => /cubic-bezier\(\.34,1\.56/.test(String(x.opts.easing)));
+  ok('the button is shown', !cta.classList.contains('pre'));
+  ok('the room it takes grows from nothing (width, padding, margin, border) so neighbours glide aside', !!layout && ['paddingLeft', 'paddingRight', 'marginLeft', 'marginRight', 'maxWidth'].every((k) => layout.frames[0][k] === '0px'));
+  ok('and that growth has no overshoot, so nothing is pushed back and forth', !!layout && /cubic-bezier\(\.22,1,\.36,1\)/.test(layout.opts.easing));
+  ok('the spring (scale, blur) is only a look: it touches no layout property', !!spring && spring.frames.every((f) => !('maxWidth' in f) && !('paddingLeft' in f) && !('marginLeft' in f)));
   ok('its label and a sheen animate in', t.animations.some((x) => x.el.parentElement === cta && x.opts.delay === 300) && !!cta.querySelector('.upd-shine'));
   await sleep(1700);
   ok('afterwards the effect layer is gone and the button is clean', !t.d.querySelector('.upd-fx') && !cta.querySelector('.upd-shine') && !cta.classList.contains('pre') && !cta.style.maxWidth);

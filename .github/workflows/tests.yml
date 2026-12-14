@@ -42,6 +42,7 @@ jobs:
           NC_CATALOG=/tmp/catalog.json node voice_smoke.js
           node update_smoke.js
           node viewer_smoke.js
+          node hyphen_test.js
         working-directory: tests/ui
         env:
           PYTHONPATH: ${{ github.workspace }}
