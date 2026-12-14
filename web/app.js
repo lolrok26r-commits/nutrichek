@@ -2821,7 +2821,7 @@
         const ox = box.x, oy = box.y;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         ctx.globalCompositeOperation = 'destination-out';
-        ctx.fillStyle = 'rgba(0,0,0,.22)';
+        ctx.fillStyle = 'rgba(0,0,0,.34)';
         ctx.fillRect(0, 0, box.w, box.h);                                    // fade: the trail
         ctx.globalCompositeOperation = 'lighter';
         const sx = src.x - ox, sy = src.y - oy, ax = aim.x - ox, ay = aim.y - oy;
@@ -2841,8 +2841,8 @@
         ctx.strokeStyle = g; ctx.lineWidth = 1.25; path(); ctx.stroke();       // the core
         const r = glowR + Math.sin(t * 14) * 1.2;                               // where it lands: a glow that fades to nothing
         const rg = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
-        rg.addColorStop(0, `rgba(${hot},${0.38 * f})`);
-        rg.addColorStop(0.35, `rgba(${rgb},${0.2 * f})`);
+        rg.addColorStop(0, `rgba(${hot},${0.09 * f})`);
+        rg.addColorStop(0.35, `rgba(${rgb},${0.05 * f})`);
         rg.addColorStop(1, `rgba(${rgb},0)`);
         ctx.fillStyle = rg; ctx.fillRect(ax - r, ay - r, r * 2, r * 2);
         if (level > 0.35) for (let i = 0; i < 2; i++) sparks.push({ x: ax + (Math.random() - 0.5) * 14, y: ay, vx: (Math.random() - 0.5) * 36, vy: -(14 + Math.random() * 40), life: 0, max: 0.35 + Math.random() * 0.4, s: 2 + Math.random() * 2 });
@@ -2850,7 +2850,7 @@
           const p = sparks[i];
           p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 60 * dt;
           if (p.life >= p.max) { sparks.splice(i, 1); continue; }
-          const a = (1 - p.life / p.max) * 0.8 * level, sg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s * 2);
+          const a = (1 - p.life / p.max) * 0.5 * level, sg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s * 2);
           sg.addColorStop(0, `rgba(${hot},${a})`); sg.addColorStop(1, `rgba(${rgb},0)`);
           ctx.fillStyle = sg; ctx.fillRect(p.x - p.s * 2, p.y - p.s * 2, p.s * 4, p.s * 4);
         }
@@ -2892,7 +2892,7 @@
       const I = icon.getBoundingClientRect(), E = eye.getBoundingClientRect();
       const u = Math.max(0.8, Math.min(1.8, E.width / 30));
       const ew = 34 * u;
-      const sw = Math.max(18, I.width * 0.65), sh = sw * 1.15;           // one sheet (a little smaller than the icon: the stack stays within the folder)
+      const sw = Math.max(14, I.width * 0.55), sh = sw * 1.9;            // one sheet (narrower than the folder, but tall: the stack must not stick out at the sides)
       const fx = I.left + I.width / 2, line = I.top + I.height * 0.46;     // the mouth of the folder: the sheets come out here
       const ex = Math.max(ew / 2 + 8, Math.min(innerWidth - ew / 2 - 12, fx + 78 * u)), ey = Math.max(ew / 2 + 8, I.top - 26 * u);   // right of the folder, a little above
       const ex0 = E.left + E.width / 2, ey0 = E.top + E.height / 2;
@@ -2902,13 +2902,13 @@
       const rec = { wrap, eye, fb, laser: null };
       live.add(rec);
       // the papers: a stack that sticks out of the folder; everything below the folder's mouth is cut off, so they are "inside" it
-      const n = Math.min(6, Math.max(3, files.length)), boxW = sw * 1.9, boxH = sh * 0.95;
+      const n = Math.min(6, Math.max(3, files.length)), boxW = sw * 1.9, boxH = sh * 1.15;
       const stack = el('div', 'sheet-stack');
-      stack.style.cssText = `left:${fx - boxW / 2}px;top:${line - boxH}px;width:${boxW}px;height:${boxH + 2}px`;
-      const rest = sh * 0.24, up = sh * 0.62;
+      stack.style.cssText = `left:${fx - boxW / 2}px;top:${line - boxH}px;width:${boxW}px;height:${boxH}px`;
+      const rest = sh * 0.28, up = sh * 1.0;
       const sheets = Array.from({ length: n }, (_, i) => {
         const c = i - (n - 1) / 2, s = el('i', 'sheet');
-        const x = c * sw * 0.1, rot = c * 4.2;
+        const x = c * sw * 0.02, rot = c * 1.0;
         s.style.cssText = `width:${sw}px;height:${sh}px;margin-left:${-sw / 2}px`;
         s._p = { x, rot, rest: boxH - rest + Math.abs(c) * 1.4, up: boxH - up };
         s.style.transform = `translate(${x}px,${s._p.rest}px) rotate(${rot}deg)`;

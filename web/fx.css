@@ -48,13 +48,15 @@
 .fi { width: 34px; height: 30px; overflow: visible; }
 .fi-back { fill: var(--folder); fill: color-mix(in srgb, var(--folder) 70%, #000); transition: fill .5s var(--ease); }
 .fi-front { fill: var(--folder); transform-box: fill-box; transform-origin: 50% 100%; transition: transform .55s var(--spring), fill .5s var(--ease); }
-.fi-paper { transform-box: fill-box; transform-origin: 50% 100%; transition: transform .6s var(--spring); }
+.fi-paper { transform-box: fill-box; transform-origin: 50% 100%; transition: transform .6s var(--spring), opacity .25s var(--ease); }
 .fi-paper rect { fill: #fff; stroke: rgba(30, 41, 59, .14); stroke-width: .6; }
 .fi-paper text { font-family: "Inter Tight", "Manrope", system-ui, sans-serif; font-weight: 800; letter-spacing: .02em; fill: #5b6b82; }
 .fi-paper.e-pdf text { fill: #e5484d; } .fi-paper.e-docx text, .fi-paper.e-doc text { fill: #3b6fe0; }
 .fi-paper.e-xlsx text, .fi-paper.e-csv text { fill: #1f9d63; } .fi-paper.e-txt text { fill: #5b6b82; }
 .kb-fhead:hover .fi-paper { transform: translateY(-1.6px) rotate(-2deg); }
 .kb-folder.open > .kb-fhead .fi-paper, .kb-folder.peeking > .kb-fhead .fi-paper { transform: translateY(-2.8px) rotate(-5deg); }
+/* while the folder is being read, its own white PDF sheet is hidden: the pages that come out of it are the papers */
+.kb-folder.peeking > .kb-fhead .fi-paper { opacity: 0; }
 .kb-folder.open > .kb-fhead .fi-front, .kb-folder.peeking > .kb-fhead .fi-front { transform: skewX(-9deg) scaleY(.88); }
 @keyframes fiHop { 40% { transform: translateY(-2px) rotate(-4deg); } }
 .kb-empty-icon, [data-icon="folder"] { color: var(--folder); transition: color .5s var(--ease); }
