@@ -47,11 +47,6 @@ DEFAULTS: dict[str, Any] = {
 
 SLOT_IDS = ("service", "voice")  # the extra key slots the app knows. «voice»: the service that reads answers aloud
 
-# Settings shared by every profile on this computer: access to the service (the key, its address, the model
-# and prices) and the look of the window. Everything else belongs to one person and lives in their folder.
-SHARED_KEYS = frozenset({"api_key", "api_key_enc", "extra_keys", "base_url", "model_id", "model_label",
-                         "price_in", "price_out", "theme", "scale"})
-
 
 def _blank_slot(slot_id: str) -> dict[str, Any]:
     return {"id": slot_id, "enabled": False, "api_key": "", "base_url": "", "model_id": "",
@@ -69,53 +64,34 @@ SCALE_MIN, SCALE_MAX = 0.85, 1.5
 
 
 class Settings:
-    """config.json. With a vault (Windows) the API key is stored encrypted under "api_key_enc".
+    """config.json. With a vault (Windows) the API key is stored encrypted under "api_key_enc"."""
 
-    With `shared`, the file is split in two: the shared one (`shared`) keeps the service access and the
-    window look, the profile's own file keeps everything personal. Loading reads the shared file first,
-    so a profile always inherits the common key even when its own file has none.
-    """
-
-    def __init__(self, path: str | os.PathLike | None = None, vault: Any = _DEFAULT_VAULT,
-                 shared: str | os.PathLike | None = None, only_shared: bool = False):
+    def __init__(self, path: str | os.PathLike | None = None, vault: Any = _DEFAULT_VAULT):
         self.path = str(path or (app_data_dir() / "config.json"))
-        self.shared_path = str(shared) if shared else None
-        self.only_shared = only_shared       # a later profile: take only the common keys from the shared file
         self._lock = threading.RLock()
         self._vault: Vault | None = default_vault() if vault is _DEFAULT_VAULT else vault
         self._data: dict[str, Any] = dict(DEFAULTS)
         self._load()
 
     # ---- persistence -------------------------------------------------
-    @staticmethod
-    def _read(path: str) -> dict[str, Any]:
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                stored = json.load(fh)
-        except (OSError, ValueError):
-            return {}
-        return stored if isinstance(stored, dict) else {}
-
     def _load(self) -> None:
         migrate = False
-        stored: dict[str, Any] = {}
-        if self.shared_path and os.path.abspath(self.shared_path) != os.path.abspath(self.path):
-            shared = self._read(self.shared_path)
-            if self.only_shared:     # the first profile's own preferences must not leak into the new one
-                shared = {k: v for k, v in shared.items() if k in SHARED_KEYS}
-            stored.update(shared)
-        stored.update(self._read(self.path))
-        if stored:
-            for key, value in stored.items():
-                if key in DEFAULTS:
-                    self._data[key] = value
-            token = stored.get("api_key_enc")
-            if token and self._vault:
-                # Not decryptable (file copied from another PC or user): behave as "no key".
-                self._data["api_key"] = self._vault.unprotect(str(token)) or ""
-            elif self._data.get("api_key") and self._vault:
-                migrate = True      # an older plain-text key: encrypt it right away
-            self._data["extra_keys"] = self._slots_from_disk(stored.get("extra_keys"))
+        try:
+            with open(self.path, "r", encoding="utf-8") as fh:
+                stored = json.load(fh)
+            if isinstance(stored, dict):
+                for key, value in stored.items():
+                    if key in DEFAULTS:
+                        self._data[key] = value
+                token = stored.get("api_key_enc")
+                if token and self._vault:
+                    # Not decryptable (file copied from another PC or user): behave as "no key".
+                    self._data["api_key"] = self._vault.unprotect(str(token)) or ""
+                elif self._data.get("api_key") and self._vault:
+                    migrate = True      # an older plain-text key: encrypt it right away
+                self._data["extra_keys"] = self._slots_from_disk(stored.get("extra_keys"))
+        except (OSError, ValueError):
+            pass
         if migrate:
             try:
                 self._save()
@@ -158,7 +134,7 @@ class Settings:
             out.append(item)
         return out
 
-    def _payload(self) -> dict[str, Any]:
+    def _save(self) -> None:
         out = {k: v for k, v in self._data.items() if k not in ("api_key", "extra_keys")}
         out["extra_keys"] = self._slots_to_disk()
         key = str(self._data.get("api_key") or "")
@@ -169,22 +145,10 @@ class Settings:
                 out["api_key"] = key    # the vault failed: keep the key rather than lose it
         elif key:
             out["api_key"] = key
-        return out
-
-    @staticmethod
-    def _write(path: str, payload: dict[str, Any]) -> None:
-        tmp = path + ".tmp"
+        tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
-
-    def _save(self) -> None:
-        payload = self._payload()
-        if not self.shared_path or os.path.abspath(self.shared_path) == os.path.abspath(self.path):
-            self._write(self.path, payload)
-            return
-        self._write(self.shared_path, {k: v for k, v in payload.items() if k in SHARED_KEYS})
-        self._write(self.path, {k: v for k, v in payload.items() if k not in SHARED_KEYS})
+            json.dump(out, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, self.path)
 
     # ---- access ------------------------------------------------------
     def get(self, key: str) -> Any:

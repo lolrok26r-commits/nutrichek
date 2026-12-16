@@ -82,7 +82,6 @@
     mkWeak: svg('<path d="M3.5 12c2.2-4 4.4-4 8.5 0s6.3 4 8.5 0"/>'),
     mkNone: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
     gear: svg(gearPath()),
-    theme: svg('<circle cx="12" cy="12" r="4.2"/><path d="M12 2v2.2M12 19.8V22M2 12h2.2M19.8 12H22M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"/>'),
   };
   Object.keys(ICONS).forEach((k) => { ICONS[k] = ICONS[k].replace('<svg ', `<svg class="ic ic-${k}" `); });   // a hook per icon
   /* one eye for both states: the lid closes and opens (see .kb-eye in fx.css) */
@@ -5689,186 +5688,11 @@
     });
   }
 
-  /* ------------------------------------------------ profiles: the login gate */
-  const GATE = { mode: 'login', email: '' };
-
-  function gateMsg(text) { const p = $('#gate-error'); if (p) p.textContent = text || ''; }
-
-  function gateFillProfiles() {
-    const box = $('#gate-profiles');
-    const profiles = (S.accounts && S.accounts.profiles) || [];
-    box.replaceChildren();
-    box.hidden = !(GATE.mode === 'login' && profiles.length);
-    if (box.hidden) return;
-    profiles.forEach((p) => {
-      const on = p.email === GATE.email;
-      const b = el('button', 'gate-profile' + (on ? ' on' : ''));
-      b.type = 'button';
-      b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      const av = el('i', 'gate-avatar');
-      av.textContent = ((p.name || p.email || '?').trim().charAt(0) || '?').toUpperCase();
-      const nm = el('span');
-      nm.textContent = p.name ? p.name + ' · ' + p.email : p.email;
-      b.append(av, nm);
-      b.addEventListener('click', () => {
-        GATE.email = p.email;
-        $('#gate-email').value = p.email;
-        gateFillProfiles();
-        $('#gate-pass').focus();
-      });
-      box.append(b);
-    });
-  }
-
-  const GATE_TEXT = {
-    login: { title: 'Вход в профиль', sub: 'У каждого профиля свои чаты, история и база знаний. Ключ API общий на компьютере.', submit: 'Войти' },
-    register: { title: 'Новый профиль', sub: 'Отдельные чаты, история и база знаний. Ключ API общий — вводить его заново не нужно.', submit: 'Создать профиль' },
-    upgrade: { title: 'Защитить профиль паролем', sub: 'Чаты, история и база знаний останутся на месте — появится вход по почте и паролю.', submit: 'Сохранить' },
-    password: { title: 'Сменить пароль', sub: 'Новый пароль понадобится при следующем запуске приложения.', submit: 'Сохранить пароль' },
-    delete: { title: 'Удалить профиль', sub: 'Удалятся чаты, история и база знаний этого профиля. Отменить это будет нельзя.', submit: 'Удалить профиль' },
-  };
-
-  function gateRender() {
-    const m = GATE.mode;
-    const login = m === 'login';
-    const reg = m === 'register' || m === 'upgrade';
-    const t = GATE_TEXT[m] || GATE_TEXT.login;
-    $('#gate-title').textContent = t.title;
-    $('#gate-sub').textContent = t.sub;
-    $('#gate-name-row').hidden = !reg;
-    $('#gate-email-row').hidden = !(login || reg);
-    $('#gate-pass2-row').hidden = !(reg || m === 'password');
-    $('#gate-old-row').hidden = !(m === 'password' || m === 'delete');
-    $('#gate-old').placeholder = m === 'delete' ? 'Пароль для подтверждения' : 'Текущий пароль';
-    $('#gate-pass').setAttribute('autocomplete', login ? 'current-password' : 'new-password');
-    $('#gate-pass').placeholder = login ? 'Пароль' : 'Не меньше 8 символов';
-    $('label[for="gate-pass"]').textContent = login || m === 'delete' ? 'Пароль' : 'Новый пароль';
-    $('#gate-submit').textContent = t.sub;
-    $('#gate-submit').classList.toggle('btn-del', m === 'delete');
-    $('#gate-submit').classList.toggle('btn-primary', m !== 'delete');
-    const sw = $('#gate-switch');
-    sw.hidden = !(login || m === 'register');
-    sw.textContent = login ? 'Создать новый профиль' : 'У меня уже есть профиль';
-    const cancel = $('#gate-cancel');
-    cancel.hidden = !(m === 'upgrade' || m === 'password' || m === 'delete');
-    cancel.textContent = m === 'upgrade' ? 'Продолжить без пароля' : 'Отмена';
-    $('#gate-hint').textContent = GATE.mode === 'login' && !((S.accounts || {}).profiles || []).length
-      ? 'Профилей пока нет — создайте первый, и приложение запомнит ваши чаты.' : '';
-    if (login) $('#gate-email').value = GATE.email || ((S.accounts || {}).email || '');
-    gateFillProfiles();
-    gateMsg('');
-    const focus = login ? $('#gate-pass') : $('#gate-email');
-    setTimeout(() => { if (!gateElHidden()) focus.focus(); }, 60);
-  }
-
-  function gateElHidden() { return $('#gate').hidden; }
-
-  function showGate(mode) {
-    const acc = S.accounts || {};
-    GATE.mode = mode || ((acc.profiles || []).length ? 'login' : 'register');
-    GATE.email = acc.email || ((acc.profiles || [])[0] || {}).email || GATE.email || '';
-    $('#gate').hidden = false;
-    document.body.classList.add('gated');
-    fillIcons($('#gate'));
-    gateRender();
-  }
-
-  function hideGate() {
-    $('#gate').hidden = true;
-    document.body.classList.remove('gated');
-  }
-
-  async function gateSubmit(e) {
-    e.preventDefault();
-    const m = GATE.mode;
-    const btn = $('#gate-submit');
-    const email = $('#gate-email').value.trim();
-    const pass = $('#gate-pass').value;
-    const pass2 = $('#gate-pass2').value;
-    gateMsg('');
-    if ((m === 'register' || m === 'upgrade' || m === 'password') && pass.length < 8) {
-      return gateMsg('Пароль слишком короткий: нужно не меньше 8 символов.');
-    }
-    if ((m === 'password' || m === 'register' || m === 'upgrade') && pass !== pass2) {
-      return gateMsg('Пароли не совпадают.');
-    }
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = 'Секунду…';
-    let r;
-    try {
-      if (m === 'login') r = await call('login', email, pass);
-      else if (m === 'register' || m === 'upgrade') r = await call('register', email, pass, $('#gate-name').value.trim());
-      else if (m === 'password') r = await call('change_password', $('#gate-old').value, pass);
-      else r = await call('delete_account', pass);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = label;
-    }
-    if (!r || !r.ok) return gateMsg((r && r.error) || 'Не получилось. Попробуйте ещё раз.');
-    if (m === 'password') {
-      ['#gate-old', '#gate-pass', '#gate-pass2'].forEach((s) => { $(s).value = ''; });
-      hideGate();
-      toast('Пароль изменён');
-      return;
-    }
-    location.reload();   // the whole state is rebuilt for the profile that just signed in
-  }
-
-  function bindGate() {
-    if ($('#gate').dataset.bound) return;
-    $('#gate').dataset.bound = '1';
-    $('#gate-form').addEventListener('submit', gateSubmit);
-    $('#gate-theme').addEventListener('click', toggleTheme);
-    $('#gate-switch').addEventListener('click', () => {
-      GATE.mode = GATE.mode === 'login' ? 'register' : 'login';
-      gateMsg('');
-      $('#gate-pass').value = '';
-      $('#gate-pass2').value = '';
-      $('#gate-old').value = '';
-      gateRender();
-    });
-    $('#gate-cancel').addEventListener('click', hideGate);
-    document.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || gateElHidden()) return;
-      if (GATE.mode !== 'login' && GATE.mode !== 'register') hideGate();
-    });
-    fillIcons($('#gate'));
-  }
-
-  function updateProfileUi() {
-    const acc = S.accounts || {};
-    const line = $('#profile-line');
-    if (!line) return;
-    const named = acc.signed_in && acc.email;
-    line.textContent = named
-      ? 'Вы вошли как ' + acc.email + '. Данные профиля хранятся на этом компьютере.'
-      : acc.signed_in
-        ? 'Профиль пока без пароля: данные открываются сразу. Задайте пароль, чтобы закрыть их от других.'
-        : 'Вы не вошли в профиль.';
-    $('#profile-password').textContent = named ? 'Сменить пароль' : 'Задать пароль';
-    $('#profile-password').hidden = !acc.signed_in;
-    $('#profile-logout').hidden = !acc.signed_in;
-    $('#profile-delete').hidden = !named || acc.email === '';
-  }
-
-  function bindProfile() {
-    $('#profile-password').addEventListener('click', () => showGate(S.accounts && S.accounts.email ? 'password' : 'upgrade'));
-    $('#profile-logout').addEventListener('click', async () => {
-      const r = await call('logout');
-      if (!r.ok) return showToastError(r.error);
-      location.reload();
-    });
-    $('#profile-delete').addEventListener('click', () => showGate('delete'));
-  }
-
   async function init() {
     fillIcons();
     applyScale(parseFloat(store.get('nc-scale', '1')) || 1, true);
     bindScrollers();
     bindStatic();
-    bindGate();
-    bindProfile();
     initResizers();
     initDockVars();
     initHyphenation();
@@ -5882,20 +5706,17 @@
     }
     const d = r.data;
     S.settings = d.settings;
-    S.accounts = d.accounts || { signed_in: true, profiles: [] };
     syncTtsFlag();
     S.version = d.version;
     showVersion();
     S.features = d.features || {};
     applyScale(d.settings.scale || 1, true);
-    applyTheme(d.settings.theme === 'dark' ? 'dark' : 'light', false);
-    $('#model-label').textContent = d.settings.model_label;
-    $('#model-label').title = d.settings.model_label;
-    updateProfileUi();
-    if (!S.accounts.signed_in) { showGate(); return; }    // the login screen is the whole app until someone signs in
     S.sessions = d.sessions;
     S.documents = d.documents || [];
     S.folders = d.folders || [];
+    applyTheme(d.settings.theme === 'dark' ? 'dark' : 'light', false);
+    $('#model-label').textContent = d.settings.model_label;
+    $('#model-label').title = d.settings.model_label;
     S.activeId = S.sessions[0].id;
     renderKb();
     loadLibrary();
