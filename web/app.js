@@ -7,6 +7,10 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  function focusBack(node) {           // after a panel closes, the keyboard goes back where it was
+    if (!node || !document.contains(node) || typeof node.focus !== 'function') return;
+    try { node.focus({ preventScroll: true }); } catch (e) { try { node.focus(); } catch (e2) { /* ignore */ } }
+  }
 
   function el(tag, cls, html) {
     const n = document.createElement(tag);
@@ -82,6 +86,7 @@
     mkWeak: svg('<path d="M3.5 12c2.2-4 4.4-4 8.5 0s6.3 4 8.5 0"/>'),
     mkNone: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
     gear: svg(gearPath()),
+    tag: svg('<path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.4"/>'),
   };
   Object.keys(ICONS).forEach((k) => { ICONS[k] = ICONS[k].replace('<svg ', `<svg class="ic ic-${k}" `); });   // a hook per icon
   /* one eye for both states: the lid closes and opens (see .kb-eye in fx.css) */
@@ -136,7 +141,10 @@
     switching: 0,
     upload: null,
     batchOpen: false,
-    side: null,          // open side panel: 'search' | 'marks' | 'stats' | 'export'
+    side: null,          // open side panel: 'search' | 'marks' | 'stats' | 'export' | 'tags'
+    tags: {},            // sessionId -> [tag, ...]
+    collections: [],     // [{name, count}] built from the tags of all chats
+    tagFilter: store.get('nc-tag-filter', '') || '',
     features: {},
     version: '',
     mode: ['check', 'explain', 'chat'].includes(store.get('nc-mode', 'check')) ? store.get('nc-mode', 'check') : 'check',
@@ -387,6 +395,7 @@
       <i class="s-glow"></i><i class="bar"></i><i class="s-state" aria-hidden="true"></i>
       <div class="s-main">
         <div class="s-title"></div><div class="s-meta"></div>
+        <div class="s-tags" hidden></div>
         <div class="s-rename"><div class="field"><input type="text" maxlength="80" aria-label="Название сессии"></div>
           <button class="s-ok" type="button" data-act="rename-save" aria-label="Сохранить">${ICONS.check}</button></div>
       </div>
@@ -409,6 +418,25 @@
       li._seen = true;
     }
     $('.s-meta', li).textContent = `${s.count} ${plural(s.count, ['вопрос', 'вопроса', 'вопросов'])}`;
+    const tagBox = $('.s-tags', li);
+    if (tagBox) {
+      const names = S.tags[s.id] || [];
+      tagBox.hidden = !names.length;
+      tagBox.replaceChildren();
+      if (names.length) {
+        names.slice(0, 2).forEach((name) => {
+          const chip = el('i', 's-tag');
+          chip.textContent = name;
+          tagBox.append(chip);
+        });
+        if (names.length > 2) {
+          const more = el('i', 's-tag more');
+          more.textContent = '+' + (names.length - 2);
+          tagBox.append(more);
+        }
+        tagBox.title = names.join(' · ');
+      }
+    }
     li.classList.toggle('active', s.id === S.activeId);
     li.classList.toggle('pinned', !!s.pinned);
     const pinBtn = $('[data-act="pin"]', li);
@@ -420,17 +448,23 @@
     li.classList.toggle('running', !!S.runs[s.id]);
     li.classList.toggle('unread', S.unread.has(s.id) && s.id !== S.activeId);
   }
-  function sortedSessions() {                           // the order the user dragged the sessions into (pinned ones stay on top)
+  function sortedSessions(list = S.sessions) {          // the order the user dragged the sessions into (pinned ones stay on top)
     let order = [];
     try { order = JSON.parse(store.get('nc-session-order', '[]')) || []; } catch (e) { order = []; }
-    if (!order.length) return S.sessions;
+    if (!order.length) return list;
     const idx = new Map(order.map((id, i) => [id, i]));
-    return S.sessions.map((x, i) => ({ x, i })).sort((a, b) => {
+    return list.map((x, i) => ({ x, i })).sort((a, b) => {
       const pa = a.x.pinned ? 0 : 1, pb = b.x.pinned ? 0 : 1;
       if (pa !== pb) return pa - pb;
       const ia = idx.has(a.x.id) ? idx.get(a.x.id) : -1, ib = idx.has(b.x.id) ? idx.get(b.x.id) : -1;
       return ia !== ib ? ia - ib : a.i - b.i;
     }).map((o) => o.x);
+  }
+  const tagKey = (name) => String(name || '').toLocaleLowerCase('ru').trim();
+  function visibleSessions() {                          // the sidebar shows one collection at a time
+    if (!S.tagFilter) return S.sessions;
+    const want = tagKey(S.tagFilter);
+    return S.sessions.filter((s) => (S.tags[s.id] || []).some((n) => tagKey(n) === want));
   }
   function countUp(node, to, fmt) {
     if (reduced || !isFinite(to)) { node.textContent = fmt(to); return; }
@@ -444,20 +478,21 @@
   function renderSessions() {
     pruneLive();
     const list = $('#session-list');
+    const shown = visibleSessions();
     const existing = new Map();
     [...list.children].forEach((li) => { if (!li.classList.contains('removing')) existing.set(li.dataset.id, li); });
     if (DRAG.active) {                                   // while a session is dragged only the texts are refreshed
-      S.sessions.forEach((s) => { const li = existing.get(s.id); if (li) updateSessionEl(li, s); });
+      shown.forEach((s) => { const li = existing.get(s.id); if (li) updateSessionEl(li, s); });
       return;
     }
-    const keep = new Set(S.sessions.map((x) => x.id));
+    const keep = new Set(shown.map((x) => x.id));
     existing.forEach((li, id) => {                       // the leaving ones are marked first, so the reordering below leaves them where they are
       if (!keep.has(id)) { existing.delete(id); removeSessionEl(li); }
     });
     let prev = null;
     // a session that is still flying away is skipped, so a second render cannot throw it to the bottom of the list
     const nextLive = (n) => { while (n && n.classList.contains('removing')) n = n.nextElementSibling; return n; };
-    sortedSessions().forEach((s) => {
+    sortedSessions(shown).forEach((s) => {
       let li = existing.get(s.id);
       if (!li) {
         li = sessionEl(s);
@@ -470,7 +505,153 @@
       if (ref !== li) list.insertBefore(li, ref);
       prev = li;
     });
+    if (S.tagFilter && !shown.length && !list.querySelector('.tag-empty')) {
+      list.append(el('li', 'tag-empty', 'В этой подборке пока нет чатов.'));
+    }
   }
+  /* ------------------------------------------------- tags and collections */
+  function applyTagsData(data) {
+    S.tags = (data && data.by_session) || {};
+    S.collections = (data && data.collections) || [];
+    if (S.tagFilter && !S.collections.some((c) => tagKey(c.name) === tagKey(S.tagFilter))) {
+      S.tagFilter = '';
+      store.set('nc-tag-filter', '');
+    }
+    renderTags();
+    renderSessions();
+  }
+
+  function setTagFilter(name) {
+    S.tagFilter = name || '';
+    store.set('nc-tag-filter', S.tagFilter);
+    renderTags();
+    renderSessions();
+    const shown = visibleSessions();
+    if (shown.length && !shown.some((s) => s.id === S.activeId)) selectSession(shown[0].id);
+  }
+
+  function renderTags() {
+    const bar = $('#tag-bar');
+    if (!bar) return;
+    const items = S.collections || [];
+    if (S.tagFilter && !items.some((c) => tagKey(c.name) === tagKey(S.tagFilter))) {   // the collection is gone
+      S.tagFilter = '';
+      store.set('nc-tag-filter', '');
+    }
+    bar.hidden = !items.length;
+    bar.replaceChildren();
+    if (!items.length) return;
+    const chip = (label, value, count, on) => {
+      const b = el('button', 'tag-chip' + (on ? ' on' : ''));
+      b.type = 'button';
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      const t = el('span', 'tag-label');
+      t.textContent = label;
+      b.append(t);
+      if (count != null) {
+        const c = el('i', 'tag-count');
+        c.textContent = String(count);
+        b.append(c);
+      }
+      b.addEventListener('click', () => setTagFilter(on ? '' : value));
+      return b;
+    };
+    bar.append(chip('Все чаты', '', S.sessions.length, !S.tagFilter));
+    items.forEach((c) => bar.append(chip(c.name, c.name, c.count, tagKey(S.tagFilter) === tagKey(c.name))));
+  }
+
+  async function saveSessionTags(sessionId, names) {
+    const r = await call('set_session_tags', sessionId, names);
+    if (!r.ok) return showToastError(r.error);
+    applyTagsData(r.data);
+    if (S.side === 'tags') rebuildTagsPanel();
+  }
+
+  async function refreshTagsSoon() {                    // after a chat is deleted or restored
+    const r = await call('get_tags');
+    if (r.ok) applyTagsData(r.data);
+  }
+
+  function rebuildTagsPanel() {
+    const body = $('#side-body');
+    if (!body) return;
+    const top = body.scrollTop;
+    body.replaceChildren();
+    buildTags(body);
+    body.scrollTop = top;
+  }
+
+  function buildTags(body) {
+    const sid = S.activeId;
+    if (!sid) { body.append(emptyNote('Сначала создайте чат.')); return; }
+    const assigned = (S.tags[sid] || []).slice();
+    body.append(el('p', 'hint', 'Теги собирают чаты в подборки: нажмите подборку в списке слева, чтобы видеть только её чаты.'));
+
+    const wrap = el('div', 'tag-edit');
+    if (!assigned.length) wrap.append(el('span', 'tag-none', 'У этого чата пока нет тегов.'));
+    assigned.forEach((name) => {
+      const pill = el('span', 'tag-pill');
+      const text = el('span');
+      text.textContent = name;
+      const x = el('button', 'tag-x', ICONS.x);
+      x.type = 'button';
+      x.setAttribute('aria-label', 'Убрать тег ' + name);
+      x.title = 'Убрать тег';
+      x.addEventListener('click', () => saveSessionTags(sid, assigned.filter((n) => n !== name)));
+      pill.append(text, x);
+      wrap.append(pill);
+    });
+    body.append(wrap);
+
+    const field = el('div', 'field');
+    const input = el('input');
+    input.type = 'text';
+    input.maxLength = 24;
+    input.placeholder = 'Новый тег, например «заявки»';
+    input.setAttribute('aria-label', 'Новый тег');
+    const addBtn = el('button', 'btn btn-soft sm', 'Добавить');
+    addBtn.type = 'button';
+    const add = () => {
+      const value = input.value.trim();
+      if (!value) return;
+      saveSessionTags(sid, assigned.concat(value));
+      input.value = '';
+    };
+    addBtn.addEventListener('click', add);
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+    field.append(input, addBtn);
+    body.append(field);
+
+    body.append(el('div', 'divider', '<b class="dot"></b><span>Все подборки</span>'));
+    if (!S.collections.length) body.append(emptyNote('Подборок пока нет — добавьте первый тег.'));
+    S.collections.forEach((c) => {
+      const on = assigned.some((n) => tagKey(n) === tagKey(c.name));
+      const row = el('div', 'tag-row' + (on ? ' on' : ''));
+      const name = el('span', 'tname');
+      name.textContent = c.name;
+      const count = el('span', 'tcount');
+      count.textContent = plural(c.count, ['чат', 'чата', 'чатов']);
+      const toggle = el('button', 'btn btn-soft sm', on ? 'Убрать' : 'Добавить');
+      toggle.type = 'button';
+      toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
+      toggle.addEventListener('click', () => saveSessionTags(
+        sid, on ? assigned.filter((n) => tagKey(n) !== tagKey(c.name)) : assigned.concat(c.name)));
+      const del = el('button', 'icon-btn sm', ICONS.trash);
+      del.type = 'button';
+      del.setAttribute('aria-label', 'Удалить подборку ' + c.name);
+      del.title = 'Удалить подборку (чаты останутся)';
+      del.addEventListener('click', async () => {
+        if (!window.confirm('Удалить подборку «' + c.name + '»? Чаты останутся, тег снимется.')) return;
+        const r = await call('delete_collection', c.name);
+        if (!r.ok) return showToastError(r.error);
+        applyTagsData(r.data);
+        rebuildTagsPanel();
+      });
+      row.append(name, count, toggle, del);
+      body.append(row);
+    });
+  }
+
   function removeSessionEl(li) {
     if (reduced) { li.remove(); return; }
     li.classList.add('removing');
@@ -739,13 +920,17 @@
     delete S.runs[id]; delete S.drafts[id]; delete S.notices[id];
     S.unread.delete(id);
     S.sessions = r.data;
+    delete S.tags[id];
     if (wasActive) {
       S.activeId = S.sessions[0].id;
       renderSessions();
+      renderTags();
       await selectSession(S.activeId, { force: true });
     } else {
       renderSessions();
+      renderTags();
     }
+    refreshTagsSoon();
     refreshTrash();
     showUndo(id, delTitle);
   }
@@ -855,6 +1040,8 @@
     if (!r.ok) return showToastError(r.error);
     S.sessions = r.data;
     renderSessions();
+    renderTags();
+    refreshTagsSoon();
     refreshTrash();
   }
 
@@ -3745,23 +3932,28 @@
   const sidePanel = $('#side');
   function sideOpen() { return sidePanel.classList.contains('open'); }
   function closeSide() {
+    const wasOpen = sidePanel.classList.contains('open');
     S.side = null;
     sidePanel.classList.remove('open');
     sidePanel.setAttribute('aria-hidden', 'true');
+    $('#btn-tags').classList.remove('on');
     if (!settingsPanel.classList.contains('open')) $('#scrim').classList.remove('on');
+    if (wasOpen) focusBack(S.sideOpener);
   }
   function openSide(mode) {
     if (S.picker) return;
     if (settingsPanel.classList.contains('open')) closeSettings();
     if (sideOpen() && S.side === mode) return;
+    S.sideOpener = document.activeElement;
     S.side = mode;
     const body = $('#side-body');
     body.replaceChildren();
-    $('#side-title').textContent = { search: 'Поиск по истории', marks: 'Закладки', stats: 'Статистика', export: 'Сохранить сессию' }[mode];
+    $('#side-title').textContent = { search: 'Поиск по истории', marks: 'Закладки', stats: 'Статистика', export: 'Сохранить сессию', tags: 'Теги и подборки' }[mode];
     $('#scrim').classList.add('on');
     sidePanel.classList.add('open');
     sidePanel.setAttribute('aria-hidden', 'false');
-    ({ search: buildSearch, marks: buildMarks, stats: buildStats, export: buildExport }[mode])(body);
+    $('#btn-tags').classList.toggle('on', mode === 'tags');
+    ({ search: buildSearch, marks: buildMarks, stats: buildStats, export: buildExport, tags: buildTags }[mode])(body);
   }
   function emptyNote(text) { return el('p', 'empty-note', text); }
   function highlightIn(node, text, words) {
@@ -5456,6 +5648,7 @@
   }
   function openSettings() {
     if (sideOpen()) closeSide();
+    S.settingsOpener = document.activeElement;
     fillSettings();
     refreshBalance();                                     // the balance is shown here, and only here
     const gear = $('#gear');
@@ -5472,9 +5665,11 @@
     if (!S.settings.has_key) setTimeout(() => $('#key-input').focus(), 350);
   }
   function closeSettings() {
+    const wasOpen = settingsPanel.classList.contains('open');
     $('#scrim').classList.remove('on');
     settingsPanel.classList.remove('open');
     settingsPanel.setAttribute('aria-hidden', 'true');
+    if (wasOpen) focusBack(S.settingsOpener);
   }
   function formValues() {
     const v = {
@@ -5579,6 +5774,7 @@
     $('#btn-marks').addEventListener('click', () => openSide('marks'));
     $('#btn-stats').addEventListener('click', () => openSide('stats'));
     $('#btn-export').addEventListener('click', () => openSide('export'));
+    $('#btn-tags').addEventListener('click', () => openSide('tags'));
     $('#side-close').addEventListener('click', closeSide);
     $('#viewer-close').addEventListener('click', closeViewer);
     $('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closeViewer(); });
@@ -5714,6 +5910,8 @@
     S.sessions = d.sessions;
     S.documents = d.documents || [];
     S.folders = d.folders || [];
+    S.tags = (d.tags && d.tags.by_session) || {};
+    S.collections = (d.tags && d.tags.collections) || [];
     applyTheme(d.settings.theme === 'dark' ? 'dark' : 'light', false);
     $('#model-label').textContent = d.settings.model_label;
     $('#model-label').title = d.settings.model_label;
@@ -5721,6 +5919,7 @@
     renderKb();
     loadLibrary();
     renderSessions();
+    renderTags();
     setTopbarTitle(S.sessions[0].title);
     const msgs = await call('get_messages', S.activeId);
     renderThread(msgs.ok ? msgs.data : []);

@@ -9,7 +9,7 @@
     html { background: #FFFFFF; }
     html[data-theme="dark"] { background: #0E1117; color-scheme: dark; }
   </style>
-  <script src="boot.js?v=1.3.91"></script>
+  <script src="boot.js?v=1.4.0"></script>
   <script>
     /* Apply the saved theme before the first paint, so there is no flash. */
     try { if (localStorage.getItem('nc-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
@@ -18,8 +18,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.3.91">
-  <link rel="stylesheet" href="fx.css?v=1.3.91">
+  <link rel="stylesheet" href="style.css?v=1.4.0">
+  <link rel="stylesheet" href="fx.css?v=1.4.0">
 </head>
 <body>
   <div id="bg" aria-hidden="true">
@@ -51,6 +51,7 @@
       </button>
 
       <div class="divider"><b class="dot"></b><span>Сессии</span></div>
+      <div id="tag-bar" class="tag-bar" hidden></div>
       <div class="scroller session-scroll"><ul id="session-list"></ul></div>
 
       <div class="divider"><b class="dot"></b><span>База знаний</span></div>
@@ -85,6 +86,7 @@
           <i class="gold-line"></i>
         </div>
         <div class="topbar-right">
+          <button id="btn-tags" class="icon-btn" type="button" aria-label="Теги и подборки этого чата" title="Теги и подборки" data-icon="tag"></button>
           <button id="btn-search" class="icon-btn" type="button" aria-label="Поиск по истории (Ctrl+F)" title="Поиск по истории (Ctrl+F)" data-icon="search"></button>
           <button id="btn-marks" class="icon-btn" type="button" aria-label="Закладки" title="Закладки" data-icon="star"></button>
           <button id="btn-stats" class="icon-btn" type="button" aria-label="Статистика" title="Статистика" data-icon="chart"></button>
@@ -303,9 +305,9 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div><!-- /stage -->
 
-  <script src="hyphen.js?v=1.3.91"></script>
-  <script src="app.js?v=1.3.91"></script>
-  <script src="fx.js?v=1.3.91"></script>
+  <script src="hyphen.js?v=1.4.0"></script>
+  <script src="app.js?v=1.4.0"></script>
+  <script src="fx.js?v=1.4.0"></script>
   <script>
     /* Animated controls for Settings: dropdown (memory) and size slider.
        app.js keeps using the plain #memory-select / #scale-input elements (value, events);

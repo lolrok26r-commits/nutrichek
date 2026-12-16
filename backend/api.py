@@ -257,6 +257,7 @@ class Api:
             "sessions": sessions,
             "documents": self._storage.list_documents(),
             "folders": self._storage.list_library(None),
+            "tags": self._tags_payload(),
             "features": {"ocr": ocr.available(), "windows": sys.platform == "win32", "mac": sys.platform == "darwin"},
         }
 
@@ -435,6 +436,29 @@ class Api:
         if not sessions:
             sessions = [self._new_session()]
         return sessions
+
+    # ---- tags / collections -------------------------------------------
+    def _tags_payload(self) -> dict[str, Any]:
+        return {"by_session": self._storage.all_session_tags(), "collections": self._storage.list_tags()}
+
+    @_safe
+    def get_tags(self) -> dict[str, Any]:
+        return self._tags_payload()
+
+    @_safe
+    def set_session_tags(self, session_id: str, tags: list[str]) -> dict[str, Any]:
+        names = self._storage.set_session_tags(session_id, tags or [])
+        return {"session_id": session_id, "tags": names, **self._tags_payload()}
+
+    @_safe
+    def rename_collection(self, old: str, new: str) -> dict[str, Any]:
+        self._storage.rename_tag(old, new)
+        return self._tags_payload()
+
+    @_safe
+    def delete_collection(self, name: str) -> dict[str, Any]:
+        self._storage.delete_tag(name)
+        return self._tags_payload()
 
     @_safe
     def get_messages(self, session_id: str) -> list[dict[str, Any]]:

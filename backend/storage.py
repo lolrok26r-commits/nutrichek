@@ -58,6 +58,16 @@ CREATE TABLE IF NOT EXISTS marks (
     note       TEXT NOT NULL DEFAULT '',
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tags (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    key  TEXT NOT NULL UNIQUE          /* casefold(name): SQLite NOCASE folds ASCII only, Russian needs this */
+);
+CREATE TABLE IF NOT EXISTS session_tags (
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    tag_id     INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+    PRIMARY KEY (session_id, tag_id)
+);
 """
 
 _SESSION_SQL = """SELECT s.*, (SELECT COUNT(*) FROM messages m
@@ -228,8 +238,11 @@ class Storage:
                     (session_id,)).fetchall()}
                 closed = [r["folder_id"] for r in self._db.execute(
                     "SELECT folder_id FROM session_closed WHERE session_id = ?", (session_id,)).fetchall()]
+                tags = [r["name"] for r in self._db.execute(
+                    "SELECT t.name FROM tags t JOIN session_tags st ON st.tag_id = t.id WHERE st.session_id = ?",
+                    (session_id,)).fetchall()]
                 self._trash[session_id] = {"session": self._session_row(row), "messages": messages,
-                                           "marks": marks, "closed": closed}
+                                           "marks": marks, "closed": closed, "tags": tags}
             self._db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
             self._db.commit()
 
@@ -265,6 +278,8 @@ class Storage:
                 self._db.execute("INSERT OR IGNORE INTO session_closed (session_id, folder_id) VALUES (?,?)",
                                  (s["id"], fid))
             self._db.commit()
+        if snap.get("tags"):
+            self.set_session_tags(s["id"], snap["tags"])     # the chat comes back with its collections
         return self.get_session(s["id"])
 
     def set_session_document(self, session_id: str, document_id: int | None) -> dict[str, Any] | None:
@@ -664,4 +679,100 @@ class Storage:
                 "UPDATE documents SET display_name = ?, ai_name = ?, names_src = ? WHERE id = ?",
                 (display_name.strip()[:120], ai_name.strip()[:120], source, document_id),
             )
+            self._db.commit()
+
+    # ---- tags (collections of chats) ---------------------------------
+    @staticmethod
+    def _clean_tags(tags: Any) -> list[str]:
+        """Normalized tag names: no duplicates by case, short, at most eight per chat."""
+        out: list[str] = []
+        seen: set[str] = set()
+        for raw in tags if isinstance(tags, list) else []:
+            name = " ".join(str(raw or "").split())[:24]
+            if not name:
+                continue
+            key = name.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(name)
+            if len(out) >= 8:
+                break
+        return out
+
+    @staticmethod
+    def _tag_key(name: str) -> str:
+        return " ".join(str(name or "").split()).casefold()[:64]
+
+    def session_tags(self, session_id: str) -> list[str]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT t.name FROM tags t JOIN session_tags st ON st.tag_id = t.id "
+                "WHERE st.session_id = ? ORDER BY t.name COLLATE NOCASE", (session_id,)).fetchall()
+        return [r["name"] for r in rows]
+
+    def all_session_tags(self) -> dict[str, list[str]]:
+        """Every chat with tags, as one map: {session_id: [tag, ...]}."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT st.session_id, t.name FROM session_tags st JOIN tags t ON t.id = st.tag_id "
+                "ORDER BY t.name COLLATE NOCASE").fetchall()
+        out: dict[str, list[str]] = {}
+        for r in rows:
+            out.setdefault(r["session_id"], []).append(r["name"])
+        return out
+
+    def list_tags(self) -> list[dict[str, Any]]:
+        """Tags of the visible chats with how many chats use each one (collections in the sidebar)."""
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT t.name AS name, COUNT(st.session_id) AS cnt FROM tags t "
+                "JOIN session_tags st ON st.tag_id = t.id "
+                "JOIN sessions s ON s.id = st.session_id "
+                "GROUP BY t.id HAVING cnt > 0 ORDER BY t.name COLLATE NOCASE").fetchall()
+        return [{"name": r["name"], "count": r["cnt"]} for r in rows]
+
+    def set_session_tags(self, session_id: str, tags: Any) -> list[str]:
+        """Replace the tags of one chat. Empty tags are removed, so the sidebar lists only real ones."""
+        names = self._clean_tags(tags)
+        with self._lock:
+            if not self._db.execute("SELECT 1 FROM sessions WHERE id = ?", (session_id,)).fetchone():
+                return []
+            self._db.execute("DELETE FROM session_tags WHERE session_id = ?", (session_id,))
+            for name in names:
+                key = self._tag_key(name)
+                row = self._db.execute("SELECT id FROM tags WHERE key = ?", (key,)).fetchone()
+                if not row:                       # a new collection: insert once, case-insensitively unique
+                    self._db.execute("INSERT INTO tags (name, key) VALUES (?,?)", (name, key))
+                    row = self._db.execute("SELECT id FROM tags WHERE key = ?", (key,)).fetchone()
+                self._db.execute("INSERT OR IGNORE INTO session_tags (session_id, tag_id) VALUES (?,?)",
+                                 (session_id, row["id"]))
+            self._db.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM session_tags)")
+            self._db.commit()
+        return self.session_tags(session_id)
+
+    def rename_tag(self, old: str, new: str) -> None:
+        """Rename a collection everywhere; if the new name exists, both become one."""
+        target = self._clean_tags([new])
+        if not target or target[0].casefold() == str(old or "").casefold():
+            return
+        name = target[0]
+        with self._lock:
+            src = self._db.execute("SELECT id FROM tags WHERE key = ?", (self._tag_key(old),)).fetchone()
+            if not src:
+                return
+            dst = self._db.execute("SELECT id FROM tags WHERE key = ?", (self._tag_key(name),)).fetchone()
+            if dst:
+                self._db.execute(
+                    "INSERT OR IGNORE INTO session_tags (session_id, tag_id) "
+                    "SELECT session_id, ? FROM session_tags WHERE tag_id = ?", (dst["id"], src["id"]))
+                self._db.execute("DELETE FROM tags WHERE id = ?", (src["id"],))
+            else:
+                self._db.execute("UPDATE tags SET name = ?, key = ? WHERE id = ?",
+                                 (name, self._tag_key(name), src["id"]))
+            self._db.commit()
+
+    def delete_tag(self, name: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM tags WHERE key = ?", (self._tag_key(name),))
             self._db.commit()
