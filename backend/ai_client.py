@@ -1,4 +1,4 @@
-﻿"""Thin OpenAI-compatible client (ZvenoAI by default) with friendly Russian errors."""
+"""Thin OpenAI-compatible client (ZvenoAI by default) with friendly Russian errors."""
 from __future__ import annotations
 
 import contextlib

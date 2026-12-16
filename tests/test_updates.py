@@ -63,7 +63,8 @@ class SelfReplaceTests(unittest.TestCase):
 
         script = os.path.join(tmp, "nutrichek-update.cmd")
         self.assertTrue(os.path.isfile(script))
-        body = open(script, encoding="utf-8").read()
+        with open(script, encoding="utf-8") as fh:
+            body = fh.read()
         self.assertIn("move /Y", body)
         self.assertIn(":retry", body)
         self.assertIn('start ""', body)
@@ -110,7 +111,8 @@ class SelfReplaceTests(unittest.TestCase):
 
         script = os.path.join(tmp, "nutrichek-update.sh")
         self.assertTrue(os.path.isfile(script))
-        body = open(script, encoding="utf-8").read()
+        with open(script, encoding="utf-8") as fh:
+            body = fh.read()
         self.assertIn("PID=4242", body)
         self.assertIn("ditto", body)
         self.assertIn("codesign --force --deep --sign -", body)

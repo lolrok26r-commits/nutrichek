@@ -123,6 +123,13 @@ class Storage:
         with self._lock:
             self._db.close()
 
+    def __del__(self) -> None:
+        """A safety net for callers that forget close() (tests, error paths): no «unclosed database» warning."""
+        try:
+            self._db.close()
+        except Exception:
+            pass
+
     # ---- migration from the single-document version --------------------
     def _migrate(self) -> None:
         cols = {r["name"] for r in self._db.execute("PRAGMA table_info(sessions)")}

@@ -265,10 +265,6 @@ class CatalogTests(Base):
         self.assertEqual((data, mime), (MP3, "audio/mpeg"))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ConcurrencyTests(Base):
     def test_two_pieces_in_flight_cannot_both_slip_under_the_limit(self):
         import threading
@@ -298,3 +294,7 @@ class ConcurrencyTests(Base):
         self.syn.side_effect = None
         self.syn.return_value = (MP3, "audio/mpeg")
         self.assertTrue(self.api.tts_chunk("а" * 200)["ok"])         # the failed attempt did not eat the limit
+
+
+if __name__ == "__main__":
+    unittest.main()

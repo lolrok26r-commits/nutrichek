@@ -134,7 +134,8 @@ class SettingsVaultTests(unittest.TestCase):
         path = os.path.join(tempfile.mkdtemp(), "c.json")
         s = Settings(path, vault=FakeVault())
         s.update({"api_key": "sk-secret-1234567890"})
-        raw = open(path, encoding="utf-8").read()
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
         self.assertNotIn("sk-secret", raw)
         self.assertIn("api_key_enc", raw)
         self.assertEqual(Settings(path, vault=FakeVault()).api_key, "sk-secret-1234567890")
@@ -142,21 +143,25 @@ class SettingsVaultTests(unittest.TestCase):
 
     def test_plain_key_is_migrated(self):
         path = os.path.join(tempfile.mkdtemp(), "c.json")
-        json.dump({"api_key": "sk-old-plain-key-123456"}, open(path, "w"))
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"api_key": "sk-old-plain-key-123456"}, fh)
         s = Settings(path, vault=FakeVault())
         self.assertEqual(s.api_key, "sk-old-plain-key-123456")
-        self.assertNotIn("sk-old-plain", open(path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as fh:
+            self.assertNotIn("sk-old-plain", fh.read())
 
     def test_undecryptable_key_means_no_key(self):
         path = os.path.join(tempfile.mkdtemp(), "c.json")
-        json.dump({"api_key_enc": "garbage"}, open(path, "w"))
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"api_key_enc": "garbage"}, fh)
         self.assertEqual(Settings(path, vault=FakeVault()).api_key, "")
 
     def test_without_vault_nothing_changes(self):
         path = os.path.join(tempfile.mkdtemp(), "c.json")
         s = Settings(path, vault=None)
         s.update({"api_key": "sk-secret-1234567890"})
-        self.assertIn("sk-secret-1234567890", open(path, encoding="utf-8").read())
+        with open(path, encoding="utf-8") as fh:
+            self.assertIn("sk-secret-1234567890", fh.read())
         self.assertFalse(s.public()["key_protected"])
 
     def test_scale_is_clamped(self):
