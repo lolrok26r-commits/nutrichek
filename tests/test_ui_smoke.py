@@ -64,5 +64,15 @@ class HyphenationRules(unittest.TestCase):
         self.assertNotIn("FAIL", run.stdout)
 
 
+@unittest.skipUnless(_jsdom_ready(), "node + jsdom are not installed (cd tests/ui && npm install)")
+class ProfileGate(unittest.TestCase):
+    def test_login_and_password_change(self):
+        run = subprocess.run([shutil.which("node"), "gate_smoke.js"], cwd=UI, capture_output=True, text=True,
+                             encoding="utf-8", timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout[-2000:] + run.stderr[-1000:])
+        self.assertNotIn("FAIL", run.stdout)
+        self.assertGreaterEqual(run.stdout.count("PASS"), 10)
+
+
 if __name__ == "__main__":
     unittest.main()

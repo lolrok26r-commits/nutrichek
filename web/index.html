@@ -9,7 +9,7 @@
     html { background: #FFFFFF; }
     html[data-theme="dark"] { background: #0E1117; color-scheme: dark; }
   </style>
-  <script src="boot.js?v=1.3.91"></script>
+  <script src="boot.js?v=1.4.0"></script>
   <script>
     /* Apply the saved theme before the first paint, so there is no flash. */
     try { if (localStorage.getItem('nc-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
@@ -18,8 +18,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.3.91">
-  <link rel="stylesheet" href="fx.css?v=1.3.91">
+  <link rel="stylesheet" href="style.css?v=1.4.0">
+  <link rel="stylesheet" href="fx.css?v=1.4.0">
 </head>
 <body>
   <div id="bg" aria-hidden="true">
@@ -254,6 +254,16 @@
         </div>
       </div>
 
+      <div class="divider"><b class="dot"></b><span>Профиль</span></div>
+      <div class="set-group">
+        <div class="set-row"><p id="profile-line" class="hint"></p></div>
+        <div class="set-row profile-actions">
+          <button id="profile-password" class="btn btn-soft sm" type="button" hidden>Сменить пароль</button>
+          <button id="profile-logout" class="btn btn-soft sm" type="button" hidden>Выйти</button>
+          <button id="profile-delete" class="btn btn-soft sm" type="button" hidden>Удалить профиль</button>
+        </div>
+      </div>
+
       <div class="divider"><b class="dot"></b><span>Безопасность</span></div>
       <div class="set-group">
         <div class="set-row"><p id="key-safe" class="hint"></p></div>
@@ -303,9 +313,55 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div><!-- /stage -->
 
-  <script src="hyphen.js?v=1.3.91"></script>
-  <script src="app.js?v=1.3.91"></script>
-  <script src="fx.js?v=1.3.91"></script>
+  <!-- ============ Profiles: login and registration ============ -->
+  <div id="gate" class="gate" hidden>
+    <section class="gate-card" role="dialog" aria-modal="true" aria-labelledby="gate-title">
+      <header class="gate-head">
+        <div>
+          <p class="gate-kicker">NutriChek <i class="gate-dot" aria-hidden="true"></i></p>
+          <h2 id="gate-title">Вход в профиль</h2>
+          <p id="gate-sub" class="gate-sub">У каждого профиля свои чаты, история и база знаний. Ключ API общий на компьютере.</p>
+        </div>
+        <button id="gate-theme" class="icon-btn" type="button" aria-label="Переключить тему" title="Тема" data-icon="theme"></button>
+      </header>
+
+      <div id="gate-profiles" class="gate-profiles" role="group" aria-label="Профили"></div>
+
+      <form id="gate-form" novalidate>
+        <div class="gate-field" id="gate-old-row" hidden>
+          <label class="lbl" for="gate-old">Текущий пароль</label>
+          <div class="field"><input id="gate-old" type="password" autocomplete="current-password" placeholder="Текущий пароль"></div>
+        </div>
+        <div class="gate-field" id="gate-name-row" hidden>
+          <label class="lbl" for="gate-name">Имя</label>
+          <div class="field"><input id="gate-name" type="text" autocomplete="nickname" spellcheck="false" placeholder="Как к вам обращаться"></div>
+        </div>
+        <div class="gate-field" id="gate-email-row">
+          <label class="lbl" for="gate-email">Почта</label>
+          <div class="field"><input id="gate-email" type="email" autocomplete="username" spellcheck="false" placeholder="name@example.com"></div>
+        </div>
+        <div class="gate-field" id="gate-pass-row">
+          <label class="lbl" for="gate-pass">Пароль</label>
+          <div class="field"><input id="gate-pass" type="password" autocomplete="current-password" placeholder="Не меньше 8 символов"></div>
+        </div>
+        <div class="gate-field" id="gate-pass2-row" hidden>
+          <label class="lbl" for="gate-pass2">Пароль ещё раз</label>
+          <div class="field"><input id="gate-pass2" type="password" autocomplete="new-password" placeholder="Повторите пароль"></div>
+        </div>
+        <p id="gate-error" class="gate-error" role="alert"></p>
+        <button id="gate-submit" class="btn btn-primary gate-submit" type="submit">Войти</button>
+      </form>
+
+      <button id="gate-switch" class="kb-link gate-switch" type="button">Создать новый профиль</button>
+      <button id="gate-cancel" class="kb-link gate-cancel" type="button" hidden>Продолжить без пароля</button>
+      <p id="gate-hint" class="gate-hint"></p>
+    </section>
+  </div>
+
+
+  <script src="hyphen.js?v=1.4.0"></script>
+  <script src="app.js?v=1.4.0"></script>
+  <script src="fx.js?v=1.4.0"></script>
   <script>
     /* Animated controls for Settings: dropdown (memory) and size slider.
        app.js keeps using the plain #memory-select / #scale-input elements (value, events);

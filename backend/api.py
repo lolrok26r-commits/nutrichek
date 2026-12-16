@@ -19,6 +19,7 @@ import webbrowser
 from typing import Any, Callable
 
 from . import __version__, describe, downloader, exporters, ocr, prompts, tts, updater
+from .accounts import DEFAULT_ID, AccountError, Accounts
 from .speech import SpeechService
 from .textutil import shorten
 from .history import build_history
@@ -41,11 +42,19 @@ DOC_EXT = (".txt", ".docx", ".pdf")
 SUPPORTED_IMPORT_EXT = (".txt", ".docx", ".pdf")   # formats the knowledge base can index
 MAX_FOLDER_FILES = 2000    # files taken from one folder of the disk
 
+# Methods that work before anyone is signed in (the login screen itself, the theme, the shared key).
+NO_PROFILE_METHODS = frozenset({
+    "bootstrap", "accounts_state", "register", "login", "logout", "change_password", "delete_account",
+    "get_settings", "save_settings", "set_theme", "set_scale",
+})
+
 
 def _safe(fn: Callable) -> Callable:
     @functools.wraps(fn)
     def wrapper(self: "Api", *args: Any, **kwargs: Any) -> dict[str, Any]:
         try:
+            if self._storage is None and fn.__name__ not in NO_PROFILE_METHODS:
+                raise err("auth_required")
             return {"ok": True, "data": fn(self, *args, **kwargs)}
         except AppError as exc:
             return {"ok": False, "code": exc.code, "error": exc.message}
@@ -107,17 +116,16 @@ class _DescribeJob:
 
 class Api:
     def __init__(self, data_dir: str | None = None):
-        base = data_dir or str(app_data_dir())
-        self._settings = Settings(os.path.join(base, "config.json"))
+        self._base = data_dir or str(app_data_dir())
+        self._accounts = Accounts(self._base)
+        self._settings: Settings = Settings(os.path.join(self._base, "config.json"))
         self._log = setup_logging(lambda: self._settings.api_key)
-        self._storage = Storage(os.path.join(base, "nutrichek.db"))
-        self._ai = AiClient(self._settings)
-        self._usage = UsageLedger(os.path.join(base, "usage.json"))
-        self._voice = SpeechService(self._settings, self._usage, tts.SpeechCache(os.path.join(base, "tts_cache")))
-        self._ai.on_usage = self._record_usage
-        _pin, _pout = self._settings.get("price_in") or 0, self._settings.get("price_out") or 0
-        if _pin or _pout:
-            self._usage.stamp(_pin, _pout)      # freeze the already-counted days at the current prices
+        self._storage: Storage | None = None
+        self._profile_id: str | None = None
+        self._implicit = False          # an existing installation before its first password: no login yet
+        self._usage: UsageLedger | None = None
+        self._voice: SpeechService | None = None
+        self._ai: AiClient | None = None
         self._window: Any = None
         self._gate = threading.BoundedSemaphore(MAX_PARALLEL_CALLS)
         self._indexes: dict[tuple, LibraryIndex] = {}
@@ -135,6 +143,106 @@ class Api:
         self._pending_only: bool = True        # «только конспекты» remembered while the login window is open
         self._watching = False
         self._dl_course_title: str = ""
+        # An installation that already has chats and no accounts yet keeps opening as before:
+        # the first profile is then made on top of the same folder, nothing is moved or lost.
+        if self._accounts.empty() and (data_dir is not None or self._accounts.has_legacy_data()):
+            self._open_profile(None)
+            self._implicit = True
+
+    # ------------------------------------------------------------ profiles
+    def _open_profile(self, account_id: str | None) -> None:
+        """Point every service at the personal folder of the account (None = the old, shared folder)."""
+        self._close_profile()
+        base = str(self._accounts.profile_dir(account_id)) if account_id else self._base
+        os.makedirs(base, exist_ok=True)
+        shared = os.path.join(self._base, "config.json")
+        later = bool(account_id) and account_id != DEFAULT_ID
+        self._settings = Settings(os.path.join(base, "config.json"), shared=shared, only_shared=later)
+        self._storage = Storage(os.path.join(base, "nutrichek.db"))
+        self._ai = AiClient(self._settings)
+        self._usage = UsageLedger(os.path.join(base, "usage.json"))
+        self._voice = SpeechService(self._settings, self._usage, tts.SpeechCache(os.path.join(base, "tts_cache")))
+        self._ai.on_usage = self._record_usage
+        pin, pout = self._settings.get("price_in") or 0, self._settings.get("price_out") or 0
+        if pin or pout:
+            self._usage.stamp(pin, pout)    # freeze the already-counted days at the current prices
+        self._profile_id = account_id
+        self._indexes = {}
+        with self._jobs_lock:
+            self._jobs = {}
+
+    def _close_profile(self) -> None:
+        if self._storage is not None:
+            try:
+                self._storage.close()
+            except Exception:
+                pass
+        self._storage = None
+
+    @staticmethod
+    def _account_error(exc: AccountError) -> AppError:
+        return err(exc.code)
+
+    @property
+    def _account(self) -> dict[str, Any] | None:
+        return self._accounts.get(self._profile_id) if self._profile_id else None
+
+    @_safe
+    def accounts_state(self) -> dict[str, Any]:
+        account = self._account
+        return {"profiles": self._accounts.list(),
+                "signed_in": self._storage is not None,
+                "implicit": self._implicit,
+                "email": (account or {}).get("email") or "",
+                "name": (account or {}).get("name") or ""}
+
+    @_safe
+    def register(self, email: str, password: str, name: str = "") -> dict[str, Any]:
+        try:
+            account = self._accounts.register(email, password, name)
+        except AccountError as exc:
+            raise self._account_error(exc)
+        self._open_profile(account["id"])
+        self._implicit = False
+        return {"account": account, "state": self.bootstrap()["data"]}
+
+    @_safe
+    def login(self, email: str, password: str) -> dict[str, Any]:
+        try:
+            account = self._accounts.login(email, password)
+        except AccountError as exc:
+            raise self._account_error(exc)
+        self._open_profile(account["id"])
+        self._implicit = False
+        return {"account": account, "state": self.bootstrap()["data"]}
+
+    @_safe
+    def logout(self) -> dict[str, Any]:
+        self._close_profile()
+        self._profile_id = None
+        return self.bootstrap()["data"]
+
+    @_safe
+    def change_password(self, old: str, new: str) -> bool:
+        if not self._profile_id:
+            raise err("auth_required")
+        try:
+            self._accounts.change_password(self._profile_id, old, new)
+        except AccountError as exc:
+            raise self._account_error(exc)
+        return True
+
+    @_safe
+    def delete_account(self, password: str) -> dict[str, Any]:
+        if not self._profile_id:
+            raise err("auth_required")
+        try:
+            self._accounts.remove(self._profile_id, password)
+        except AccountError as exc:
+            raise self._account_error(exc)
+        self._close_profile()
+        self._profile_id = None
+        return self.bootstrap()["data"]
 
     # ------------------------------------------------------------ plumbing
     def attach_window(self, window: Any) -> None:
@@ -248,12 +356,17 @@ class Api:
     # ------------------------------------------------------------- startup
     @_safe
     def bootstrap(self) -> dict[str, Any]:
+        state = {"version": __version__,
+                 "accounts": {"profiles": self._accounts.list(), "signed_in": self._storage is not None,
+                              "implicit": self._implicit, "email": (self._account or {}).get("email") or ""},
+                 "settings": self._settings.public()}
+        if self._storage is None:
+            return state
         sessions = self._storage.list_sessions()
         if not sessions:
             sessions = [self._new_session()]
         return {
-            "version": __version__,
-            "settings": self._settings.public(),
+            **state,
             "sessions": sessions,
             "documents": self._storage.list_documents(),
             "folders": self._storage.list_library(None),

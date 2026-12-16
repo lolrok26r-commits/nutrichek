@@ -145,7 +145,7 @@ class Accounts:
         with self._lock:
             if self._by_email(email):
                 raise AccountError(ERR_EMAIL_TAKEN)
-            account_id = DEFAULT_ID if (not self._data["accounts"] and self._legacy_data()) else uuid.uuid4().hex[:16]
+            account_id = DEFAULT_ID if (not self._data["accounts"] and self.has_legacy_data()) else uuid.uuid4().hex[:16]
             salt = secrets.token_bytes(16)
             now = time.time()
             account = {"id": account_id, "email": email, "name": str(name or "").strip(),
@@ -221,7 +221,8 @@ class Accounts:
             return self.base
         return self.base / "users" / account_id
 
-    def _legacy_data(self) -> bool:
+    def has_legacy_data(self) -> bool:
+        """True when the installation already has data from before accounts existed."""
         return any((self.base / name).exists() for name in ("config.json", "nutrichek.db"))
 
 
