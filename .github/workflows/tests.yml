@@ -44,6 +44,7 @@ jobs:
           node viewer_smoke.js
           node hyphen_test.js
           node scan_smoke.js
+          node tags_smoke.js
         working-directory: tests/ui
         env:
           PYTHONPATH: ${{ github.workspace }}

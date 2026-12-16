@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS session_tags (
     tag_id     INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
     PRIMARY KEY (session_id, tag_id)
 );
+CREATE INDEX IF NOT EXISTS idx_session_tags_tag ON session_tags(tag_id);
 """
 
 _SESSION_SQL = """SELECT s.*, (SELECT COUNT(*) FROM messages m
@@ -244,6 +245,7 @@ class Storage:
                 self._trash[session_id] = {"session": self._session_row(row), "messages": messages,
                                            "marks": marks, "closed": closed, "tags": tags}
             self._db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            self._prune_tags()                 # a collection that just lost its last chat must not linger
             self._db.commit()
 
     def list_trash(self) -> list[dict[str, Any]]:
@@ -704,6 +706,10 @@ class Storage:
     def _tag_key(name: str) -> str:
         return " ".join(str(name or "").split()).casefold()[:64]
 
+    def _prune_tags(self) -> None:
+        """Collections that no chat uses are removed (the language model of trash keeps names, not ids)."""
+        self._db.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM session_tags)")
+
     def session_tags(self, session_id: str) -> list[str]:
         with self._lock:
             rows = self._db.execute(
@@ -715,7 +721,8 @@ class Storage:
         """Every chat with tags, as one map: {session_id: [tag, ...]}."""
         with self._lock:
             rows = self._db.execute(
-                "SELECT st.session_id, t.name FROM session_tags st JOIN tags t ON t.id = st.tag_id "
+                "SELECT st.session_id, t.name FROM session_tags st "
+                "JOIN tags t ON t.id = st.tag_id JOIN sessions s ON s.id = st.session_id "
                 "ORDER BY t.name COLLATE NOCASE").fetchall()
         out: dict[str, list[str]] = {}
         for r in rows:
@@ -747,14 +754,14 @@ class Storage:
                     row = self._db.execute("SELECT id FROM tags WHERE key = ?", (key,)).fetchone()
                 self._db.execute("INSERT OR IGNORE INTO session_tags (session_id, tag_id) VALUES (?,?)",
                                  (session_id, row["id"]))
-            self._db.execute("DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM session_tags)")
+            self._prune_tags()
             self._db.commit()
         return self.session_tags(session_id)
 
     def rename_tag(self, old: str, new: str) -> None:
         """Rename a collection everywhere; if the new name exists, both become one."""
         target = self._clean_tags([new])
-        if not target or target[0].casefold() == str(old or "").casefold():
+        if not target or self._tag_key(new) == self._tag_key(old):
             return
         name = target[0]
         with self._lock:
@@ -762,6 +769,8 @@ class Storage:
             if not src:
                 return
             dst = self._db.execute("SELECT id FROM tags WHERE key = ?", (self._tag_key(name),)).fetchone()
+            if dst and dst["id"] == src["id"]:
+                return
             if dst:
                 self._db.execute(
                     "INSERT OR IGNORE INTO session_tags (session_id, tag_id) "

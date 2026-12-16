@@ -73,6 +73,66 @@ class TagsTest(unittest.TestCase):
         self.assertEqual(self.db.session_tags("no-such"), [])
         self.assertEqual(self.db.set_session_tags("no-such", ["x"]), [])
 
+    def test_deleting_the_last_chat_removes_the_collection_row(self):
+        self.db.set_session_tags(self.first["id"], ["Временная"])
+        self.db.delete_session(self.first["id"])
+        rows = self.db._db.execute("SELECT name FROM tags").fetchall()
+        self.assertEqual([r["name"] for r in rows], [])
+        self.assertEqual(self.db.list_tags(), [])
+
+    def test_rename_with_odd_spacing_does_not_delete_the_collection(self):
+        self.db.set_session_tags(self.first["id"], ["Заявки"])
+        self.db.rename_tag("  заявки  ", "Заявки")          # same collection in another spelling
+        self.assertEqual([t["name"] for t in self.db.list_tags()], ["Заявки"])
+        self.assertEqual(self.db.session_tags(self.first["id"]), ["Заявки"])
+
+    def test_the_collection_keeps_the_name_it_was_created_with(self):
+        self.db.set_session_tags(self.first["id"], ["Заявки"])
+        self.db.set_session_tags(self.second["id"], ["заявки"])
+        self.assertEqual([t["name"] for t in self.db.list_tags()], ["Заявки"])
+        self.assertEqual(self.db.list_tags()[0]["count"], 2)
+
+    def test_setting_the_same_tags_twice_is_harmless(self):
+        self.db.set_session_tags(self.first["id"], ["Заявки", "Важно"])
+        self.db.set_session_tags(self.first["id"], ["Важно", "Заявки"])
+        self.assertEqual(self.db.session_tags(self.first["id"]), ["Важно", "Заявки"])
+        self.assertEqual(len(self.db.list_tags()), 2)
+
+
+class TagsApiTest(unittest.TestCase):
+    def setUp(self):
+        from backend.api import Api
+        self.tmp = tempfile.TemporaryDirectory()
+        self.api = Api(self.tmp.name)
+        self.first = self.api.create_session()["data"]["id"]
+
+    def tearDown(self):
+        try:
+            self.api._storage.close()
+        except Exception:
+            pass
+        self.tmp.cleanup()
+
+    def test_the_bridge_returns_both_kinds_of_tag_data(self):
+        r = self.api.set_session_tags(self.first, ["Заявки"])
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["data"]["tags"], ["Заявки"])
+        self.assertEqual(r["data"]["by_session"][self.first], ["Заявки"])
+        self.assertEqual(r["data"]["collections"], [{"name": "Заявки", "count": 1}])
+
+        boot = self.api.bootstrap()["data"]["tags"]
+        self.assertEqual(boot["by_session"][self.first], ["Заявки"])
+        self.assertEqual(self.api.get_tags()["data"]["collections"][0]["count"], 1)
+
+        renamed = self.api.rename_collection("Заявки", "Клиенты")
+        self.assertTrue(renamed["ok"], renamed)
+        self.assertEqual(renamed["data"]["collections"], [{"name": "Клиенты", "count": 1}])
+
+        dropped = self.api.delete_collection("Клиенты")
+        self.assertTrue(dropped["ok"], dropped)
+        self.assertEqual(dropped["data"]["collections"], [])
+        self.assertEqual(self.api.get_tags()["data"]["by_session"], {})
+
 
 if __name__ == "__main__":
     unittest.main()

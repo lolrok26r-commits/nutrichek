@@ -46,8 +46,10 @@ const SESSIONS = [{ id: 's1', title: 'Заявка про магний', pinned:
       const counts = {};
       Object.values(state.by_session).forEach((list) => list.forEach((n) => { counts[n] = (counts[n] || 0) + 1; }));
       state.collections = Object.keys(counts).sort().map((name) => ({ name, count: counts[name] }));
-      return { session_id: id, tags: names.slice(), by_session: state.by_session, collections: state.collections };
+      return new Promise((resolve) => setTimeout(() => resolve(
+        { session_id: id, tags: names.slice(), by_session: state.by_session, collections: state.collections }), 60));
     },
+    get_tags: () => ({ by_session: state.by_session, collections: state.collections }),
     delete_collection: () => ({ by_session: state.by_session, collections: state.collections }),
   };
   w.pywebview = { api: new Proxy({}, { get: (_, name) => async (...a) => {
@@ -91,6 +93,17 @@ const SESSIONS = [{ id: 's1', title: 'Заявка про магний', pinned:
   const saved = calls.filter((c) => c.name === 'set_session_tags').pop();
   ok('the new tag is saved for the open chat', !!saved && saved.id === 's1' && saved.names.includes('важное'));
   ok('the chat chip appears after saving', [...d.querySelectorAll('#session-list .session .s-tag')].some((n) => /важное/.test(n.textContent)));
+
+  // two fast clicks must not lose each other: «убрать заявки» + «добавить добавки» почти одновременно
+  await sleep(300);
+  const rows = () => [...d.querySelectorAll('.tag-row')];
+  const rowOf = (text) => rows().find((r) => r.querySelector('.tname').textContent === text);
+  rowOf('заявки').querySelector('.btn').click();
+  rowOf('добавки').querySelector('.btn').click();
+  await sleep(400);
+  const last = calls.filter((c) => c.name === 'set_session_tags').pop();
+  ok('fast clicks build on each other, not on a stale list',
+    !!last && last.id === 's1' && last.names.includes('добавки') && last.names.includes('важное') && !last.names.includes('заявки'));
 
   ok('no script errors after using tags', errors.length === 0);
   console.log(results.join('\n'));

@@ -140,8 +140,7 @@ svg { display: block; }
 #app { position: relative; z-index: 1; display: grid; grid-template-columns: clamp(230px, 26vw, 308px) minmax(0, 1fr); height: 100%; }
 #sidebar {
   display: flex; flex-direction: column; min-height: 0; padding: 18px 16px 16px;
-  background: var(--surface); border-right: 1px solid var(--border);
-  backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  background: color-mix(in srgb, var(--bg) 94%, var(--surface)); border-right: 1px solid var(--border);
 }
 #main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-width: 0; min-height: 0; }
 
@@ -1514,10 +1513,10 @@ html.resizing .panel, html.resizing #app { transition: none !important; }
 .tag-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 38%, var(--border)); }
 .tag-chip.on { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
   background: color-mix(in srgb, var(--accent) 10%, transparent); }
-.tag-chip .tag-count { font-style: normal; font-size: 10.5px; opacity: .7; font-variant-numeric: tabular-nums; }
+.tag-chip .tag-count { font-style: normal; font-size: 11.5px; opacity: .7; font-variant-numeric: tabular-nums; }
 .s-tags { display: flex; gap: 4px; margin-top: 4px; flex-wrap: nowrap; overflow: hidden; }
 .s-tag {
-  font-style: normal; font-size: 10.5px; line-height: 1.5; padding: 0 6px; border-radius: 999px;
+  font-style: normal; font-size: 11.5px; line-height: 1.5; padding: 0 6px; border-radius: 999px;
   color: var(--text-2); background: color-mix(in srgb, var(--text) 6%, transparent);
   max-width: 9ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }

@@ -505,7 +505,7 @@
       if (ref !== li) list.insertBefore(li, ref);
       prev = li;
     });
-    if (S.tagFilter && !shown.length && !list.querySelector('.tag-empty')) {
+    if (S.tagFilter && !shown.length && !list.querySelector('.tag-empty:not(.removing)')) {
       list.append(el('li', 'tag-empty', 'В этой подборке пока нет чатов.'));
     }
   }
@@ -560,11 +560,23 @@
     items.forEach((c) => bar.append(chip(c.name, c.name, c.count, tagKey(S.tagFilter) === tagKey(c.name))));
   }
 
-  async function saveSessionTags(sessionId, names) {
-    const r = await call('set_session_tags', sessionId, names);
-    if (!r.ok) return showToastError(r.error);
-    applyTagsData(r.data);
+  const tagQueue = {};                                  // one save per chat at a time, latest answer wins
+  const tagSeq = {};
+  function saveSessionTags(sessionId, names) {
+    S.tags[sessionId] = names.slice();                  // the click is shown at once, before the backend answers
+    renderTags();
+    renderSessions();
     if (S.side === 'tags') rebuildTagsPanel();
+    const seq = (tagSeq[sessionId] = (tagSeq[sessionId] || 0) + 1);
+    const run = async () => {
+      const r = await call('set_session_tags', sessionId, names);
+      if (!r.ok) { showToastError(r.error); await refreshTagsSoon(); return; }
+      if (seq !== tagSeq[sessionId]) return;            // a newer click has its own answer on the way
+      applyTagsData(r.data);
+      if (S.side === 'tags') rebuildTagsPanel();
+    };
+    tagQueue[sessionId] = (tagQueue[sessionId] || Promise.resolve()).then(run, run);
+    return tagQueue[sessionId];
   }
 
   async function refreshTagsSoon() {                    // after a chat is deleted or restored
@@ -585,6 +597,7 @@
     const sid = S.activeId;
     if (!sid) { body.append(emptyNote('Сначала создайте чат.')); return; }
     const assigned = (S.tags[sid] || []).slice();
+    const current = () => (S.tags[sid] || []).slice();     // read at click time: two fast clicks must not lose a tag
     body.append(el('p', 'hint', 'Теги собирают чаты в подборки: нажмите подборку в списке слева, чтобы видеть только её чаты.'));
 
     const wrap = el('div', 'tag-edit');
@@ -597,7 +610,7 @@
       x.type = 'button';
       x.setAttribute('aria-label', 'Убрать тег ' + name);
       x.title = 'Убрать тег';
-      x.addEventListener('click', () => saveSessionTags(sid, assigned.filter((n) => n !== name)));
+      x.addEventListener('click', () => saveSessionTags(sid, current().filter((n) => tagKey(n) !== tagKey(name))));
       pill.append(text, x);
       wrap.append(pill);
     });
@@ -614,7 +627,7 @@
     const add = () => {
       const value = input.value.trim();
       if (!value) return;
-      saveSessionTags(sid, assigned.concat(value));
+      saveSessionTags(sid, current().concat(value));
       input.value = '';
     };
     addBtn.addEventListener('click', add);
@@ -634,8 +647,11 @@
       const toggle = el('button', 'btn btn-soft sm', on ? 'Убрать' : 'Добавить');
       toggle.type = 'button';
       toggle.setAttribute('aria-pressed', on ? 'true' : 'false');
-      toggle.addEventListener('click', () => saveSessionTags(
-        sid, on ? assigned.filter((n) => tagKey(n) !== tagKey(c.name)) : assigned.concat(c.name)));
+      toggle.addEventListener('click', () => {
+        const now = current();
+        const has = now.some((n) => tagKey(n) === tagKey(c.name));
+        saveSessionTags(sid, has ? now.filter((n) => tagKey(n) !== tagKey(c.name)) : now.concat(c.name));
+      });
       const del = el('button', 'icon-btn sm', ICONS.trash);
       del.type = 'button';
       del.setAttribute('aria-label', 'Удалить подборку ' + c.name);
@@ -922,15 +938,14 @@
     S.sessions = r.data;
     delete S.tags[id];
     if (wasActive) {
-      S.activeId = S.sessions[0].id;
+      const next = visibleSessions()[0] || S.sessions[0];
+      S.activeId = next ? next.id : S.sessions[0].id;
       renderSessions();
-      renderTags();
       await selectSession(S.activeId, { force: true });
     } else {
       renderSessions();
-      renderTags();
     }
-    refreshTagsSoon();
+    refreshTagsSoon();               // collections and the sidebar chips follow the deletion
     refreshTrash();
     showUndo(id, delTitle);
   }
@@ -1040,8 +1055,7 @@
     if (!r.ok) return showToastError(r.error);
     S.sessions = r.data;
     renderSessions();
-    renderTags();
-    refreshTagsSoon();
+    await refreshTagsSoon();          // the restored chat comes back with its tags, then the list is drawn once more
     refreshTrash();
   }
 
@@ -5920,7 +5934,11 @@
     loadLibrary();
     renderSessions();
     renderTags();
-    setTopbarTitle(S.sessions[0].title);
+    // a saved collection filter may hide the first chat: open the first one that is actually visible
+    const start = visibleSessions()[0] || S.sessions[0];
+    S.activeId = start.id;
+    renderSessions();
+    setTopbarTitle(start.title);
     const msgs = await call('get_messages', S.activeId);
     renderThread(msgs.ok ? msgs.data : []);
     setMarksFromMessages(msgs.ok ? msgs.data : []);
