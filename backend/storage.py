@@ -85,6 +85,15 @@ def _load(payload: str) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _load_list(raw: Any) -> list[Any]:
+    """A stored JSON list. A corrupt or truncated value must never break the app: it becomes empty."""
+    try:
+        value = json.loads(raw or "[]")
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
+
+
 def _flatten(payload: dict[str, Any], note: str = "") -> str:
     """All human-readable text of a stored message, for search."""
     parts: list[Any] = [strip_markup(payload.get("text") or ""), payload.get("quote"), strip_markup(payload.get("explanation") or ""),
@@ -141,7 +150,7 @@ class Storage:
             "SELECT name, kind, chars, chunks_json, warnings, loaded_at FROM document WHERE id = 1"
         ).fetchone()
         if row:
-            chunks = json.loads(row["chunks_json"])
+            chunks = _load_list(row["chunks_json"])
             cur = self._db.execute(
                 "INSERT INTO documents (name, kind, chars, chunks_json, warnings, digest, loaded_at) VALUES (?,?,?,?,?,?,?)",
                 (row["name"], row["kind"], row["chars"], row["chunks_json"], row["warnings"], _digest(chunks), row["loaded_at"]),
@@ -518,7 +527,7 @@ class Storage:
             "kind": row["kind"],
             "chars": row["chars"],
             "chunks": row["chunks"],
-            "warnings": json.loads(row["warnings"] or "[]"),
+            "warnings": _load_list(row["warnings"]),
             "loaded_at": row["loaded_at"],
             "folder_id": row["folder_id"],
             "lead": row["lead"],
@@ -547,7 +556,7 @@ class Storage:
             ).fetchone()
         if not row:
             return None
-        return json.loads(row["chunks_json"]), row["loaded_at"]
+        return _load_list(row["chunks_json"]), row["loaded_at"]
 
     def delete_document(self, document_id: int) -> None:
         with self._lock:

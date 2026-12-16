@@ -158,18 +158,21 @@ class Api:
         key = tuple((d["id"], d["loaded_at"], d["name"], d["ai_name"]) for d in docs)
         with self._index_lock:
             cached = self._indexes.get(key)
-            if cached:
-                return cached
-            lists, used = [], []
-            for d in docs:
-                loaded = self._storage.load_chunks(d["id"])
-                if loaded:
-                    lists.append(loaded[0])
-                    used.append({"id": d["id"], "name": d["name"], "ai_name": d["ai_name"]})
-            if not used:
-                raise err("no_document")
-            index = LibraryIndex(used, lists)
-            self._indexes[key] = index
+        if cached:
+            return cached
+        # Reading and parsing the chunks is the expensive part: do it without holding the lock,
+        # so a parallel session is not stuck waiting for this one.
+        lists, used = [], []
+        for d in docs:
+            loaded = self._storage.load_chunks(d["id"])
+            if loaded:
+                lists.append(loaded[0])
+                used.append({"id": d["id"], "name": d["name"], "ai_name": d["ai_name"]})
+        if not used:
+            raise err("no_document")
+        index = LibraryIndex(used, lists)
+        with self._index_lock:
+            index = self._indexes.setdefault(key, index)
             while len(self._indexes) > INDEX_CACHE:
                 self._indexes.pop(next(iter(self._indexes)))
             return index
@@ -562,7 +565,9 @@ class Api:
     def remove_document(self, document_id: int) -> dict[str, Any]:
         self._storage.delete_document(document_id)
         with self._index_lock:
-            self._indexes.pop(document_id, None)
+            # Cached indexes are keyed by the whole set of open files: drop every set holding this one.
+            for key in [k for k in self._indexes if any(d[0] == document_id for d in k)]:
+                self._indexes.pop(key, None)
         return {"documents": self._storage.list_documents(), "sessions": self._storage.list_sessions(),
                 "folders": self._storage.list_library(None)}
 

@@ -349,7 +349,8 @@ svg { display: block; }
 .gold-line { position: absolute; left: 0; bottom: 0; height: 1px; width: 34px; background: var(--gold); transform-origin: left; transition: transform .5s var(--ease); } /* gold #6 */
 .session-name.swap .gold-line { transform: scaleX(0); }
 .topbar-right { display: flex; align-items: center; gap: clamp(6px, 1.1vw, 14px); flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
-.model-label { font-size: 12.5px; color: var(--text-2); padding: 5px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2); }
+.model-label { font-size: 12.5px; color: var(--text-2); padding: 5px 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface-2);
+  white-space: nowrap; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; }
 .balance-chip { cursor: pointer; font-variant-numeric: tabular-nums; transition: border-color .3s var(--ease), color .3s var(--ease); }
 .balance-chip:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
 .balance-chip::before { content: "Баланс: "; color: var(--text-2); }
@@ -774,11 +775,11 @@ kbd { font: inherit; font-size: 12px; padding: 1px 7px; border-radius: 6px; bord
 .kb-file.cited { box-shadow: 0 0 0 2px color-mix(in srgb, var(--yes) 70%, transparent), 0 0 22px color-mix(in srgb, var(--yes) 30%, transparent); }
 .kb-fmain { flex: 1; min-width: 0; }
 .kb-fn { font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.kb-fd { font-size: 11.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-fd { font-size: 12.5px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kb-fd.ai::before { content: "ИИ · "; color: var(--accent); }
 .kb-mk { flex: none; width: 22px; height: 22px; display: grid; place-items: center; }
-.kb-facts { display: flex; flex: none; }
-.kb-facts .icon-btn { opacity: 0; width: 24px; height: 24px; }
+.kb-facts { display: flex; flex: none; gap: 6px; }
+.kb-facts .icon-btn { opacity: 0; width: 30px; height: 30px; }
 .kb-file:hover .kb-facts .icon-btn, .kb-file:focus-within .kb-facts .icon-btn { opacity: 1; }
 .mk { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; animation: mkPop .5s var(--ease) backwards; }
 .mk svg { width: 13px; height: 13px; stroke-width: 2.4; }
@@ -1491,3 +1492,10 @@ html.resizing .panel, html.resizing #app { transition: none !important; }
 /* the pupil follows the laser (set from script), so the line-reading animation is off while it tracks */
 .fly-eye.read.track .eye-iris { animation: none; transition: transform .1s linear; }
 @media (prefers-reduced-motion: reduce) { .sheet .mk { animation: none; } }
+
+/* Reduced motion: the app still answers, it just stops moving. One place for the animations
+   that arrive from the many small sections above, so nothing slips through. */
+@media (prefers-reduced-motion: reduce) {
+  .msg, .waiting, .badge, .picker, .kb-editor, .kb-menu, .session.entering, .doc-warn.show,
+  #thread.entering > *, .kb-empty, .greet-ring, .dot-pulse { animation: none !important; }
+}

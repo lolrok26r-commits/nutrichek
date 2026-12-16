@@ -30,8 +30,18 @@ def ssl_context() -> ssl.SSLContext:
         return ssl.create_default_context()
 
 
+_CONTEXTS: list[ssl.SSLContext] | None = None
+
+
 def _contexts() -> list[ssl.SSLContext]:
-    """Every SSL context worth trying, best first: the system store, certifi, then the default."""
+    """Every SSL context worth trying, best first: the system store, certifi, then the default.
+
+    Built once: loading the system store and the certifi bundle on every request (balance, prices,
+    key check, updates) was pure overhead.
+    """
+    global _CONTEXTS
+    if _CONTEXTS is not None:
+        return _CONTEXTS
     out: list[ssl.SSLContext] = []
     try:
         import truststore
@@ -46,6 +56,7 @@ def _contexts() -> list[ssl.SSLContext]:
     except Exception:
         pass
     out.append(ssl.create_default_context())
+    _CONTEXTS = out
     return out
 
 

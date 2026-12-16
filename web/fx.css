@@ -31,6 +31,12 @@
 .to-bottom.on { opacity: 1; pointer-events: auto; margin-top: 0; }
 .to-bottom svg { width: 20px; height: 20px; animation: ncBob 1.6s ease-in-out infinite; }
 .to-bottom:hover { box-shadow: 0 10px 28px -10px var(--shadow), 0 0 30px var(--glow); }
+/* a panel or the viewer covers the page: the floating button must not hover above the blur */
+#scrim.on ~ #wsb-layer .to-bottom, #scrim.on ~ #wsb-layer .wsb,
+#side.open ~ #wsb-layer .to-bottom, #side.open ~ #wsb-layer .wsb,
+#viewer.open ~ #wsb-layer .to-bottom, #viewer.open ~ #wsb-layer .wsb {
+  opacity: 0 !important; pointer-events: none !important;
+}
 
 /* ----------------------------------------------------------------- water slider */
 .rg-fill { background: var(--accent); background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, #ffffff), var(--accent)); }

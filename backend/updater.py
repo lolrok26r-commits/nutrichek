@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import ssl
 import subprocess
 import sys
@@ -304,22 +305,31 @@ def _download_one(url: str, progress: Callable[[float], None] | None = None,
     if "." not in name:                     # API asset URLs end with a bare id: give it a real extension
         name += ".dmg" if sys.platform == "darwin" else ".exe" if sys.platform == "win32" else ""
     path = os.path.join(folder, name)
-    req = urllib.request.Request(url, headers={"User-Agent": "NutriChek", "Accept": "application/octet-stream"})
-    # insecure is used only as a last resort and only together with a sha256 check against the release.
-    opened = (urllib.request.urlopen(req, timeout=60, context=ssl._create_unverified_context())
-              if insecure else urlopen(req, timeout=60))
-    with opened as resp, open(path, "wb") as out:
-        total = int(resp.headers.get("Content-Length") or 0)
-        done = 0
-        while True:
-            block = resp.read(256 * 1024)
-            if not block:
-                break
-            out.write(block)
-            done += len(block)
-            if progress and total:
-                progress(done / total)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "NutriChek", "Accept": "application/octet-stream"})
+        # insecure is used only as a last resort and only together with a sha256 check against the release.
+        opened = (urllib.request.urlopen(req, timeout=60, context=ssl._create_unverified_context())
+                  if insecure else urlopen(req, timeout=60))
+        with opened as resp, open(path, "wb") as out:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                block = resp.read(256 * 1024)
+                if not block:
+                    break
+                out.write(block)
+                done += len(block)
+                if progress and total:
+                    progress(done / total)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)    # a failed attempt must not leave temp files behind
+        raise
     return path
+
+
+def _drop_folder(path: str) -> None:
+    """Remove the temp folder of one download attempt (the file alone would leave the folder behind)."""
+    shutil.rmtree(os.path.dirname(path), ignore_errors=True)
 
 
 def download(url: str, progress: Callable[[float], None] | None = None,
@@ -346,7 +356,7 @@ def download(url: str, progress: Callable[[float], None] | None = None,
         try:
             path = _download_one(candidate, progress)
             if sha and _file_sha256(path) != sha:
-                os.remove(path)
+                _drop_folder(path)
                 last = ValueError("sha256 mismatch")
                 log.warning("update download from %s has a wrong checksum", candidate)
                 continue
@@ -361,7 +371,7 @@ def download(url: str, progress: Callable[[float], None] | None = None,
                 if _file_sha256(path) == sha:
                     log.warning("update downloaded from %s without TLS verification; sha256 matches", candidate)
                     return path
-                os.remove(path)
+                _drop_folder(path)
                 log.warning("checksum mismatch from %s (unverified download)", candidate)
             except Exception as exc:
                 last = exc

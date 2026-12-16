@@ -2042,6 +2042,7 @@
     tt.setAttribute('aria-pressed', S.think ? 'true' : 'false');
     $('#batch-think-note').classList.toggle('show', S.think);
     setGear(Object.keys(S.runs).length > 0);
+    syncClaimChips();
   }
   function setMode(mode) {
     syncClaimChips();
@@ -2652,7 +2653,13 @@
   }
   async function loadLibrary() {
     const r = await call('get_library', S.activeId);
-    if (r.ok) setLibrary(r.data);
+    if (r.ok) { setLibrary(r.data); return; }
+    // A failed read used to look like «папок нет»: say what happened and keep the list as it was.
+    showToastError(r.error || 'Не удалось загрузить базу знаний.');
+    if (!S.folders.length && !$('#kb-list .kb-error')) {
+      kbList.insertBefore(el('p', 'kb-hint kb-error', 'Не удалось загрузить базу знаний. Попробуйте ещё раз.'),
+        scanEye.node);
+    }
   }
   function markEl(kind) {
     const m = el('span', 'mk mk-' + kind, ICONS[MARK_ICON[kind]]);
@@ -2677,7 +2684,10 @@
     const fd = $('.kb-fd', row);
     fd.textContent = desc;
     fd.classList.toggle('ai', d.described === 1);
-    if (d.keywords) row.title = 'Ключевые слова: ' + d.keywords;
+    const tips = [];
+    if (desc) tips.push(desc);              // the visible line is cut at two rows: hover shows all of it
+    if (d.keywords) tips.push('Ключевые слова: ' + d.keywords);
+    if (tips.length) row.title = tips.join('\n');
     return row;
   }
 
@@ -3034,21 +3044,6 @@
     return { node, run, cancel };
   })();
 
-  function scanRows() {
-    const rows = [];
-    kbList.querySelectorAll('.kb-folder:not(.closed)').forEach((box) => {
-      if (box.classList.contains('open')) {
-        box.querySelectorAll('.kb-file').forEach((row) => rows.push({
-          row, paint: () => paintRowMark(row), kind: () => S.marks[+row.dataset.doc] || null,
-        }));
-      } else {
-        const head = $('.kb-fhead', box);
-        const f = findFolder(+box.dataset.fid);
-        rows.push({ row: head, paint: () => paintRowMark(head), kind: () => (f ? folderMark(f) : null) });
-      }
-    });
-    return rows;
-  }
   function onScan(e) {
     if (e.session_id !== S.activeId) return;
     S.marks = marksFromScan(e);
@@ -3057,7 +3052,7 @@
     // marks stay hidden until the eye reaches each file
     kbList.querySelectorAll('.kb-file .kb-mk, .kb-fhead .kb-fmk').forEach((n) => n.replaceChildren());
     kbList.querySelectorAll('.kb-file').forEach((r) => { r.dataset.mark = ''; r.classList.remove('cited'); });
-    scanEye.run(scanRows());
+    scanEye.run();
   }
   function afterAnswer(d) {
     if (d && d.usage) noteUsage(S.activeId, d.message_id, d.usage, true);
@@ -3990,8 +3985,13 @@
     if (!(e.ctrlKey || e.metaKey) && !(e.altKey && (e.code === 'ArrowUp' || e.code === 'ArrowDown'))) return;
     if (S.picker) return;
     const mod = e.ctrlKey || e.metaKey;
+    const typing = /^(INPUT|TEXTAREA)$/.test((document.activeElement || {}).tagName);
     const done = (fn) => { e.preventDefault(); e.stopPropagation(); fn(); };
     if (e.altKey && !mod) { return done(() => stepSession(e.code === 'ArrowUp' ? -1 : 1)); }
+    /* While the person is typing, only find / palette / settings / undo / copy / theme work:
+       the rest would swallow Ctrl+N, Ctrl+B and digits in the middle of a word. */
+    if (typing && !(e.shiftKey && (e.code === 'KeyD' || e.code === 'KeyC')) &&
+        e.code !== 'KeyF' && e.code !== 'KeyK' && e.code !== 'Comma' && e.code !== 'KeyZ') return;
     switch (e.code) {
       case 'KeyN': if (!e.shiftKey) return done(newSession); break;
       case 'KeyF': if (!e.shiftKey) return done(() => openSide('search')); break;
@@ -4049,7 +4049,6 @@
     composer.before(row);
     qInput.addEventListener('input', syncClaimChips);
     qInput.addEventListener('focus', syncClaimChips);
-    setInterval(syncClaimChips, 700);
     syncClaimChips();
   }
   function paletteItems() {
@@ -5540,6 +5539,7 @@
     S.settings = res.data;
     syncTtsFlag();
     $('#model-label').textContent = res.data.model_label;
+    $('#model-label').title = res.data.model_label;
     fillSettings();
     setResult('Настройки сохранены.', 'ok');
   }
@@ -5716,6 +5716,7 @@
     S.folders = d.folders || [];
     applyTheme(d.settings.theme === 'dark' ? 'dark' : 'light', false);
     $('#model-label').textContent = d.settings.model_label;
+    $('#model-label').title = d.settings.model_label;
     S.activeId = S.sessions[0].id;
     renderKb();
     loadLibrary();
