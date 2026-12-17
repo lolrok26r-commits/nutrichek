@@ -88,6 +88,7 @@ class _ImportJob:
         self.done = 0
         self.added = 0
         self.current = ""
+        self.partial = 0.0
         self.failed: list[dict[str, str]] = []
 
 
@@ -126,6 +127,8 @@ class Api:
         self._index_lock = threading.Lock()
         self._jobs: dict[str, _Job] = {}
         self._jobs_lock = threading.Lock()
+        self._questions_lock = threading.Lock()
+        self._questions: dict[tuple[str, str], bool] = {}
         self._login_window: Any = None
         self._dl_cookies: list[dict] = []
         self._dl_tasks: list[Any] = []
@@ -670,17 +673,19 @@ class Api:
     def _run_import(self, job: "_ImportJob", session_id: str | None) -> None:
         for path, folder_id in job.items:
             name = os.path.basename(path)
+            job.partial = 0.0
             job.current = name
             try:
                 with open(path, "rb") as fh:
                     data = fh.read()
-                self._load(name, data, session_id, folder_id)
+                self._load(name, data, session_id, folder_id, job)
                 job.added += 1
             except AppError as exc:
                 job.failed.append({"name": name, "error": exc.message})
             except Exception:
                 self._log.exception("Import of %r failed", name)
                 job.failed.append({"name": name, "error": err("parse_failed").message})
+            job.partial = 0.0
             job.done += 1
         job.current = ""
         job.state = "done"
@@ -691,7 +696,7 @@ class Api:
         if not job:
             raise err("internal")
         out = {"state": job.state, "total": len(job.items), "done": job.done, "added": job.added,
-               "current": job.current, "failed": job.failed, "folder_id": job.folder_id}
+               "current": job.current, "partial": job.partial, "failed": job.failed, "folder_id": job.folder_id}
         if job.state != "running":
             out.update(self._library(session_id))
         return out
@@ -717,14 +722,17 @@ class Api:
         self._emit("doc_start", name=name)
         return {"cancelled": False, **self._load(name, data, session_id, self._target_folder(folder_id))}
 
-    def _load(self, name: str, data: bytes, session_id: str | None, folder_id: int | None = None) -> dict[str, Any]:
+    def _load(self, name: str, data: bytes, session_id: str | None, folder_id: int | None = None, job: _ImportJob | None = None) -> dict[str, Any]:
         self._log.info("Loading document %r (%d bytes)", name, len(data))
         last = [0.0]
 
         def progress(value: float) -> None:
             if value - last[0] >= 0.04:
                 last[0] = value
-                self._emit("doc_progress", value=round(value, 3))
+                if job is not None:
+                    job.partial = min(0.99, round(value, 3))
+                else:
+                    self._emit("doc_progress", name=name, session_id=session_id, value=round(value, 3))
 
         try:
             parsed = parse_document(name, data, progress)
@@ -741,7 +749,8 @@ class Api:
         )
         doc_id = self._storage.save_document(name, parsed.kind, chunks, parsed.warnings, folder_id)
         session = self._storage.set_session_document(session_id, doc_id) if session_id else None
-        self._emit("doc_progress", value=1.0)
+        if job is None:
+            self._emit("doc_progress", name=name, session_id=session_id, value=1.0)
         return {
             "document": self._storage.document_info(doc_id),
             "documents": self._storage.list_documents(),
@@ -886,17 +895,58 @@ class Api:
 
     # ----------------------------------------------------------------- Q&A
     @_safe
+    def cancel_question(self, session_id: str, request_id: str) -> dict[str, bool]:
+        """Discard the local answer. An in-flight provider call may still finish."""
+        key = (session_id, request_id)
+        with self._questions_lock:
+            if key not in self._questions:
+                return {"cancelled": False}
+            self._questions[key] = True
+            return {"cancelled": True}
+
+    def _run_question(self, session_id, options, fn, *args):
+        request_id = (options or {}).get("request_id")
+        if not isinstance(request_id, str) or not request_id:
+            return fn(session_id, *args, options, lambda: True)
+        key = (session_id, request_id)
+        with self._questions_lock:
+            if key in self._questions:
+                raise AppError("duplicate_request", "Запрос уже выполняется.")
+            self._questions[key] = False
+
+        # A single atomic choice before persistence. No lock during model or disk I/O.
+        finished = cancelled = False
+
+        def finish():
+            nonlocal finished, cancelled
+            if not finished:
+                with self._questions_lock:
+                    cancelled = self._questions.pop(key)
+                    finished = True
+            return not cancelled
+
+        try:
+            result = fn(session_id, *args, options, finish)
+        except Exception:
+            if finish():
+                raise
+            return {"status": "cancelled"}
+        finally:
+            finish()
+        return {"status": "cancelled"} if cancelled else result
+
+    @_safe
     def ask(self, session_id: str, question: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
-        return self._ask(session_id, question, None, options)
+        return self._run_question(session_id, options, self._ask, question, None)
 
     @_safe
     def ask_clarified(self, session_id: str, question: str, choice: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         choice = " ".join((choice or "").split())
         if not choice:
             raise err("empty_question")
-        return self._ask(session_id, question, choice[:500], options)
+        return self._run_question(session_id, options, self._ask, question, choice[:500])
 
-    def _ask(self, session_id: str, question: str, clarification: str | None, options: dict[str, Any] | None) -> dict[str, Any]:
+    def _ask(self, session_id: str, question: str, clarification: str | None, options: dict[str, Any] | None, finish: Callable[[], bool]) -> dict[str, Any]:
         question = self._clean_question(question)
         session, index, doc = self._prepare(session_id)
         name_it = int(session.get("count") or 0) == 0    # the model names the session on its first reply
@@ -923,6 +973,8 @@ class Api:
             "reasoning": bool((options or {}).get("reasoning")),
             "usage": usage.as_dict(),
         }
+        if not finish():
+            return {"status": "cancelled"}
         session, message_id = self._store(session_id, {"text": question}, answer, question)
         if result.get("title"):              # the model was asked to rename the session
             renamed = self._apply_title(session_id, result["title"])
@@ -934,6 +986,9 @@ class Api:
     @_safe
     def explain_question(self, session_id: str, question: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         """Free-form question about the document: an explanation with verified quotes."""
+        return self._run_question(session_id, options, self._explain_question, question)
+
+    def _explain_question(self, session_id, question, options, finish):
         question = self._clean_question(question)
         session, index, doc = self._prepare(session_id)
         name_it = int(session.get("count") or 0) == 0    # the model names the session on its first reply
@@ -957,6 +1012,8 @@ class Api:
             "reasoning": bool((options or {}).get("reasoning")),
             "usage": usage.as_dict(),
         }
+        if not finish():
+            return {"status": "cancelled"}
         session, message_id = self._store(session_id, {"text": question, "kind": "explain"}, answer, question)
         if result.get("title"):              # the model was asked to rename the session
             renamed = self._apply_title(session_id, result["title"])
@@ -968,6 +1025,9 @@ class Api:
     @_safe
     def chat_question(self, session_id: str, question: str, options: dict[str, Any] | None = None) -> dict[str, Any]:
         """Free-form chat answer that needs no files at all."""
+        return self._run_question(session_id, options, self._chat_question, question)
+
+    def _chat_question(self, session_id, question, options, finish):
         question = self._clean_question(question)
         session = self._storage.get_session(session_id)
         if not session:
@@ -987,6 +1047,8 @@ class Api:
             "reasoning": bool((options or {}).get("reasoning")),
             "usage": usage.as_dict(),
         }
+        if not finish():
+            return {"status": "cancelled"}
         session, message_id = self._store(session_id, {"text": question, "kind": "chat"}, answer, question)
         if new_title:                        # the model named the chat (first message or a rename request)
             try:

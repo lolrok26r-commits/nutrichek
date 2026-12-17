@@ -60,10 +60,9 @@
 .fi-paper.e-pdf text { fill: #e5484d; } .fi-paper.e-docx text, .fi-paper.e-doc text { fill: #3b6fe0; }
 .fi-paper.e-xlsx text, .fi-paper.e-csv text { fill: #1f9d63; } .fi-paper.e-txt text { fill: #5b6b82; }
 .kb-fhead:hover .fi-paper { transform: translateY(-1.6px) rotate(-2deg); }
-.kb-folder.open > .kb-fhead .fi-paper, .kb-folder.peeking > .kb-fhead .fi-paper { transform: translateY(-2.8px) rotate(-5deg); }
+.kb-folder.open > .kb-fhead .fi-paper { transform: translateY(-2.8px) rotate(-5deg); }
 /* while the folder is being read, its own white PDF sheet is hidden: the pages that come out of it are the papers */
-.kb-folder.peeking > .kb-fhead .fi-paper { opacity: 0; }
-.kb-folder.open > .kb-fhead .fi-front, .kb-folder.peeking > .kb-fhead .fi-front { transform: skewX(-9deg) scaleY(.88); }
+.kb-folder.open > .kb-fhead .fi-front { transform: skewX(-9deg) scaleY(.88); }
 @keyframes fiHop { 40% { transform: translateY(-2px) rotate(-4deg); } }
 .kb-empty-icon, [data-icon="folder"] { color: var(--folder); transition: color .5s var(--ease); }
 .kb-empty-icon svg, .kb-bar [data-icon="folder"] svg { fill: currentColor; fill: color-mix(in srgb, var(--folder) 24%, transparent); }
@@ -84,35 +83,6 @@
 .kb-folder:nth-child(2n) .kb-eye .eye { animation-delay: -2.2s; }
 .kb-folder:nth-child(3n) .kb-eye .eye { animation-delay: -4.1s; }
 @keyframes eyeBlink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.08); } }
-.kb-eye.away .eye { opacity: 0; animation: none; }          /* while its twin floats above the folder */
-
-/* ---- the floating eye of the scan: calm, half-lidded, reading fast, never wide or tense */
-#scan-layer { position: fixed; inset: 0; z-index: 70; pointer-events: none; }
-.scan-run { position: absolute; inset: 0; }
-.fly-eye { position: absolute; color: var(--accent); filter: drop-shadow(0 0 12px var(--glow)); will-change: transform;
-  transition: transform 1s cubic-bezier(.45, .05, .2, 1); }
-.fe-in { position: relative; width: 100%; height: 100%; }
-.fly-eye.read .fe-in { animation: feBob 2.6s ease-in-out infinite; }
-@keyframes feBob { 0%, 100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-3px) rotate(1.4deg); } }
-.fly-eye .eye { width: 100%; height: 100%; overflow: visible; }
-.fly-eye .eye-o { d: path("M2 12C2 12 5.6 7.8 12 7.8S22 12 22 12S18.4 15.8 12 15.8S2 12 2 12Z"); }
-.fly-eye .eye-iris { transform: translate(var(--lx, 0px), var(--ly, 0px)); }
-.fly-eye.read .eye-iris { animation: readLine 1.2s ease-in-out infinite; }
-.fly-eye.read .eye { animation: eyeBlink 3.8s ease-in-out infinite; transform-origin: center; }
-@keyframes readLine {
-  0% { transform: translate(-2.6px, .5px); } 42% { transform: translate(2.6px, .5px); }
-  50% { transform: translate(-2.6px, 2px); } 92% { transform: translate(2.6px, 2px); } 100% { transform: translate(-2.6px, .5px); } }
-
-/* the magnifying glass */
-.lens { position: absolute; overflow: visible; pointer-events: none; color: var(--accent); opacity: 0; transform: scale(.4) rotate(-24deg);
-  transform-origin: 38.6% 38.6%; transition: opacity .45s var(--ease), transform .6s var(--spring); }
-.fly-eye .lens { left: calc(var(--ew) * -.06); top: calc(var(--ew) * -.06); width: calc(var(--ew) * 1.45); height: calc(var(--ew) * 1.45); }
-.fly-eye.read .lens { opacity: 1; transform: none; animation: lensSway 2.2s ease-in-out infinite alternate; }
-.fly-eye .lens.out { opacity: 0; transform: scale(.5) rotate(14deg); animation: none; }
-.lens-glass { fill: rgba(120,140,130,.10); fill: color-mix(in srgb, var(--accent) 10%, transparent); }
-.lens-shine { opacity: .7; }
-@keyframes lensSway { from { transform: rotate(-3deg); } to { transform: rotate(3deg); } }
-
 
 /* ------------------------------------------------------- update: the water orb */
 .update-screen { background: radial-gradient(circle at 50% 42%, rgba(60, 100, 220, .38), rgba(0, 0, 0, .46)); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
@@ -133,13 +103,15 @@
 .update-sub { font-size: 14px; color: #dfe8ff; opacity: .85; }
 
 /* ------------------------------------------------------------ everywhere else */
-.btn, .icon-btn { transition: transform .3s var(--spring), background-color .3s var(--ease), box-shadow .4s var(--ease), color .3s var(--ease), border-color .3s var(--ease), opacity .3s var(--ease), filter .3s var(--ease); }
+.btn, .icon-btn { transition: transform var(--motion-normal) var(--spring), background-color var(--motion-normal) var(--ease), box-shadow var(--motion-slow) var(--ease), color var(--motion-normal) var(--ease), border-color var(--motion-normal) var(--ease), opacity var(--motion-normal) var(--ease), filter var(--motion-normal) var(--ease); }
 .btn:not(:disabled):hover { transform: translateY(-1px); }
 .btn:not(:disabled):active, .icon-btn:active { transform: scale(.95); }
 .icon-btn svg { transition: transform .4s var(--spring); }
 .icon-btn:hover svg { transform: scale(1.1); }
-.rip { position: absolute; border-radius: 50%; pointer-events: none; background: currentColor; opacity: .22; transform: scale(0);
-  animation: ripple .7s var(--ease) forwards; }
+:where(.btn, .icon-btn) { position: relative; }
+.rip-clip { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.rip { translate: -50% -50%; position: absolute; border-radius: 50%; pointer-events: none; background: currentColor; opacity: .22; transform: scale(0);
+  animation: ripple var(--motion-ripple) var(--motion-ease) forwards; }
 @keyframes ripple { to { transform: scale(1); opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
@@ -351,7 +323,7 @@
 @keyframes wZoom { from { opacity: 0; transform: scale(.55); } to { opacity: 1; transform: none; } }
 @keyframes wLetter { from { opacity: 0; transform: translateY(9px) scale(.7); filter: blur(3px); } to { opacity: 1; transform: none; filter: blur(0); } }
 @media (prefers-reduced-motion: reduce) {
-  .w-in, .gi *, .empty-state .gi, .empty-state .ring, .trash-item, .trash-menu, .trash-btn, .fly-eye .fe-in { animation: none !important; }
+  .w-in, .gi *, .empty-state .gi, .empty-state .ring, .trash-item, .trash-menu, .trash-btn { animation: none !important; }
 }
 
 
@@ -448,3 +420,187 @@
 @media (prefers-reduced-motion: reduce) {
   .palette, .palette-scrim, .pal-row, .undo-bar, .undo-timer, .claim-chip, .badge.stamp, .orb-bub, .kb-eye.hint, .greet-shuffle { animation: none !important; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-press: 0ms;
+    --motion-fast: 0ms;
+    --motion-normal: 0ms;
+    --motion-slow: 0ms;
+    --motion-ripple: 0ms;
+  }
+  .rip-clip { display: none; }
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; transition-delay: 0s !important; }
+  :is(.btn, .icon-btn):is(:hover, :active), .icon-btn:hover svg:not(#theme-toggle svg) { transform: none !important; }
+}
+
+:root[data-motion="off"] {
+  --motion-press: 0ms;
+  --motion-fast: 0ms;
+  --motion-normal: 0ms;
+  --motion-slow: 0ms;
+  --motion-ripple: 0ms;
+}
+:root[data-motion="off"] :is(.rip-clip, .theme-wave) { display: none; }
+:root[data-motion="off"] :is(.btn, .icon-btn):is(:hover, :active), :root[data-motion="off"] .icon-btn:hover svg:not(#theme-toggle svg) { transform: none !important; }
+:root[data-motion="off"], :root[data-motion="off"] *, :root[data-motion="off"] *::before, :root[data-motion="off"] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation-duration: .01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+
+/* Evidence and response */
+.waiting { align-items:center; max-width:100%; flex-wrap:wrap }
+.proof-status { display:grid; gap:4px; font-size:14px; line-height:1.45 }
+.proof-count { font-variant-numeric:tabular-nums; color:var(--gold-text) }
+.proof-step,.fresh-answer .cite-label,.fresh-answer .a-tools { animation:proof-in .26s var(--ease) backwards }
+.fresh-answer .cite-label {animation-delay:.48s}
+.fresh-answer .a-tools {animation-delay:.62s}
+.fresh-answer .badge path,.v-copy.done path {stroke-dasharray:26; animation:ink-path .26s ease-out .36s backwards}
+.fresh-answer .badge.no path + path {animation-delay:.52s}
+.fresh-answer .cite-body {border-left-color:transparent}
+.fresh-answer .cite-body::after {content:"";position:absolute;inset:0 auto 0 -2px;width:2px;background:var(--gold);transform-origin:top;animation:ink-rule .45s var(--ease) .36s backwards}
+.cite-open::after {content:" ↗";display:inline-block;opacity:.5;transition:translate .18s,opacity .18s}
+.cite-open:hover::after {translate:2px -2px;opacity:1}
+.kb-file.proof-source,.kb-folder:not(.open).proof-parent > .kb-fhead {background:color-mix(in srgb,var(--gold) 13%,transparent);box-shadow:inset 2px 0 var(--gold)}
+
+@keyframes proof-scan {from{clip-path:inset(0 100% 0 0)} to{clip-path:inset(0)}}
+@keyframes proof-in {from{opacity:0;translate:0 3px}}
+@keyframes ink-path {from{stroke-dashoffset:26}}
+@keyframes ink-rule {from{scale:1 0}}
+
+.compose-info:not([hidden]){display:flex;align-items:center;margin:0 6px 6px;gap:12px;animation:proof-in .2s ease-out}
+.compose-info span{margin-left:auto;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.compose-info button[hidden]{display:none}
+.composer:focus-within{animation:focus-ink .55s ease-out}
+@keyframes focus-ink{40%{box-shadow:0 0 0 2px var(--gold),0 0 24px var(--glow)}}
+#q::placeholder{transition:opacity .2s}
+#q:focus::placeholder{opacity:.55}
+#ask svg,.composer .icon-btn svg,.a-tool svg{transition:translate .18s,scale .14s}
+#ask:hover svg{translate:2px -2px}
+.composer:focus-within .icon-btn svg{translate:0 -1px}
+.a-tool:active svg,.composer button:active svg{scale:.86}
+.a-tool[aria-pressed=true] svg{animation:proof-in .2s ease-out}
+.waiting .a-tool{margin-left:6px}
+
+.hint-cycle{position:absolute;pointer-events:none;animation:hint-tick 9s infinite}
+@keyframes hint-tick{from{opacity:0}to{opacity:.01}}
+
+.reading-nav, .reading-actions, .reading-resume {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+  flex: none; padding: 8px 20px; font-size: 13px; color: var(--text-2);
+}
+.reading-nav { border-bottom: 1px solid var(--border); }
+.reading-position { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.reading-track {
+  flex: 1 1 84px; height: 6px; position: relative; margin-inline: 5px;
+  border-radius: 6px; background: var(--border);
+}
+.reading-track i, .reading-track b, .reading-track em {
+  position: absolute; border-radius: 6px; background: var(--accent);
+}
+.reading-track i { inset: 0 calc(100% - var(--end)) 0 var(--start); opacity: .35; }
+.reading-track b { left: var(--quote); top: -5px; width: 4px; height: 16px; background: var(--gold); transform: translateX(-50%); }
+.reading-track em { left: var(--pos); top: -2px; width: 10px; height: 10px; transform: translateX(-50%); }
+.reading-nav .v-tool:first-of-type { color: var(--gold-text); }
+.reading-nav [hidden], .reading-resume[hidden], .reading-actions[hidden],
+.reading-audio-only > button, .reading-actions .a-dl { display: none !important; }
+.reading-actions { border-top: 1px solid var(--border); background: var(--surface-2); justify-content: center; }
+.reading-actions .v-tool { background: var(--bg); }
+.reading-actions .v-tool:first-child, .reading-resume button:first-child { color: var(--accent); }
+.reading-resume { padding: 3px 4px; flex-wrap: nowrap; }
+.reading-resume button:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.reading-resume button:last-child { flex: none; }
+.viewer .v-text, .viewer .v-text * { user-select: text; }
+.viewer .v-text ::selection { color: inherit; background: color-mix(in srgb, var(--accent) 25%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="normal"] .reading-track em { transition: left .18s ease-out; }
+  html[data-motion="normal"] .v-chunk.target mark {
+    background: linear-gradient(color-mix(in srgb, var(--gold) 38%, transparent) 0 100%) left bottom / 100% 85% no-repeat;
+    animation: readingInk .8s var(--ease) .35s backwards;
+  }
+  html[data-motion="normal"] .v-chunk.reading-flash { animation: readingArrival 1.1s ease-out; }
+  html[data-motion="normal"] .reading-actions { animation: readingTools .2s ease-out; }
+}
+@keyframes readingInk { from { background-size: 0 85%; } }
+@keyframes readingArrival { 40% { box-shadow: inset 0 0 0 2px var(--accent), 0 0 20px var(--glow); } }
+@keyframes readingTools { from { opacity: 0; transform: translateY(5px); } }
+
+.kb-ficon {display:inline-flex;transition:rotate .22s,translate .22s}
+.kb-fhead:hover .kb-ficon {rotate:-5deg;translate:0 -1px}
+.kb-folder.open.animate .kb-file {animation:proof-in .2s ease-out var(--file-delay) backwards}
+body.dragging #kb-list {outline:1px dashed var(--gold);outline-offset:-3px;border-radius:14px;background:color-mix(in srgb,var(--gold) 6%,transparent)}
+body.dragging .kb-folder.drop-over .kb-ficon {animation:receive-file .8s infinite alternate ease-in-out}
+@keyframes receive-file{to{translate:0 -3px;scale:1.15}}
+#progress-bar {transition:transform .32s ease-out}
+.import-complete #progress-bar {animation:proof-in .25s ease-out}
+
+.source-peek {
+  position: fixed; z-index: 55; pointer-events: none; width: min(386px, 85vw);
+  padding: 14px 17px; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 16px;
+  box-shadow: 0 16px 42px -12px var(--shadow); overflow-wrap: anywhere;
+}
+.source-peek strong { color: var(--accent); font-size: 13px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.source-peek p { margin: 7px 0 0; font-size: 14px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
+.source-peek mark { background: color-mix(in srgb, var(--gold) 32%, transparent); color: inherit; }
+.quick-answers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.quick-draft {
+  border-radius: 14px; color: var(--accent); padding: 5px 10px; font-size: 12.5px;
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+  transition: background-color .18s ease;
+}
+.quick-draft:hover, .search-clear:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.rank li:has(.quick-draft) { align-items: center; }
+.rank .quick-draft { flex: none; }
+.rank li:has(.quick-draft) > span:first-child { flex: 1; min-width: 0; }
+.search-field input { min-width: 0; }
+.search-clear { flex: none; border-radius: 50%; width: 28px; height: 28px; color: var(--text-2); font-size: 20px; margin-right: 7px; }
+.search-count { color: var(--text-2); font-size: 13px; margin: 0 0 12px; }
+.search-count:empty, .search-clear[hidden], .mark-item[hidden], .source-peek[hidden] { display: none !important; }
+@media (prefers-reduced-motion: no-preference) {
+  html[data-motion="normal"] .source-peek { animation: sourceShow .18s ease-out; }
+}
+@keyframes sourceShow { from { opacity: 0; transform: translateY(4px); } }
+
+.session [data-act="pin"] svg{transition:rotate .2s}
+.session [data-act="pin"]:hover svg{rotate:-16deg}
+.session.running .s-state{background:transparent;border:2px solid var(--accent);border-right-color:transparent;animation:pin-spin .9s linear infinite}
+@keyframes pin-spin{to{rotate:1turn}}
+.session .s-state{transition:opacity .2s,transform .25s}
+
+/* A checkmark ending in a young leaf frames the daily illustration. */
+.nc-seal { position:relative; margin:0 auto 15px; width:124px; height:110px; color:var(--accent); display:grid; place-items:center; pointer-events:none }
+.nc-seal .nc-bough { position:absolute; inset:0; width:100%; height:100%; transform:var(--lean,none); transition:transform .65s var(--motion-ease); overflow:visible }
+.empty-state .nc-seal :is(.gi,.ring) { width:62px; height:62px; margin:0 0 10px }
+.nc-leaf { transform-origin:62px 99px; transition:transform .52s var(--motion-ease),color .52s var(--motion-ease) }
+.nc-seal[data-light=writing] .nc-leaf { transform:rotate(-12deg) scale(1.13); color:var(--yes) }
+.nc-seal:is([data-light=writing],[data-light=quiet]) .gi * { animation-play-state:paused }
+.nc-daylight { position:absolute; z-index:1; pointer-events:none; inset:0; opacity:0; transition:opacity 1.2s ease-out }
+.nc-daylight::before { content:""; position:absolute; width:82%; height:90%; top:-26%; right:-14%; background:radial-gradient(ellipse at center,var(--accent),transparent 69%); animation:nc-daylight 19s ease-in-out infinite alternate paused }
+.nc-daylight[data-light=welcome] { opacity:.075 }
+.nc-daylight[data-light=welcome]::before { animation-play-state:running }
+.nc-daylight[data-light=writing] { opacity:.035 }
+.nc-daylight[data-light=thinking] { opacity:.055 }
+.nc-daylight[data-light=thinking]::before { animation:nc-reflect 3.8s ease-in-out infinite alternate }
+@keyframes nc-daylight { to { transform:translate(-28%,19%) scale(1.07) } }
+@keyframes nc-reflect { from { opacity:.42 } to { opacity:1 } }
+@media (prefers-reduced-motion:reduce) {
+  .nc-seal *, .nc-daylight, .nc-daylight::before { transition:none !important; animation:none !important }
+  .nc-daylight { display:none }
+}
+html:is([data-motion=off],[data-motion=calm]) .nc-daylight { display:none }
+
+.reading-recent:not([hidden]){display:block;flex:none;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;color:var(--accent)}
+.v-more.btn{color:var(--text);background:var(--surface-2);border-color:var(--border)}
+.voice-bar[data-state=playing] .vp-wave i:nth-child(3n){animation:voice-level .65s ease-in-out infinite alternate;transform-origin:center}
+.voice-bar[data-state=playing] .vp-wave i:nth-child(4n){animation:voice-level .47s ease-in-out infinite alternate-reverse}
+@keyframes voice-level{to{scale:1 .74}}
+:root:not([data-theme=dark]) .quick-draft {color:#265b32}
+.v-tool[hidden],.reading-recent[hidden]{display:none}
+body.dragging #kb-list{position:relative}
+body.dragging #kb-list::before{content:"";position:sticky;display:block;top:0;z-index:2;height:2px;pointer-events:none;background:repeating-linear-gradient(90deg,var(--gold) 0 7px,transparent 7px 14px);animation:dash-slide .5s linear infinite}
+@keyframes dash-slide{to{background-position:14px 0}}

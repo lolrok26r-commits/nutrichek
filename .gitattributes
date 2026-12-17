@@ -1,0 +1,7 @@
+# Хранить все текстовые файлы в LF: .cmd/.sh и Python одинаково переносимы,
+# а diff не превращается в «переписано всё» из-за переводов строк.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.db binary

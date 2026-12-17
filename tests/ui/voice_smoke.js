@@ -57,7 +57,9 @@ w.HTMLElement.prototype.scrollTo = function () {}; w.Element.prototype.scrollTo 
 w.URL.createObjectURL = () => 'blob:fake'; w.URL.revokeObjectURL = () => {};
 const audios = [];
 w.Audio = function (src) { const a = { src, paused: true, playbackRate: 1, duration: 10, currentTime: 0,
-  play() { a.paused = false; audios.push(a); return Promise.resolve(); }, pause() { a.paused = true; }, removeAttribute() {}, load() {} }; return a; };
+  play() { a.paused = false; audios.push(a); return Promise.resolve(); }, pause() { a.paused = true; }, removeAttribute() {}, load() {} };
+  Object.defineProperty(a,'src',{set(value){src=value;setTimeout(()=>a.onloadedmetadata?.(),0);},get(){return src;}});
+  return a; };
 w.pywebview = { api: new Proxy({}, { get: (_, name) => async (...args) => { calls.push([name, ...args]); const h = handlers[name]; return { ok: true, data: h ? await h(...args) : null }; } }) };
 const code = fs.readFileSync(webDir + 'app.js', 'utf8').replace(/^\uFEFF/, '');
 try { w.eval(code); } catch (e) { errors.push('eval app.js: ' + e.stack); }
@@ -69,7 +71,7 @@ const count = (name) => calls.filter((c) => c[0] === name).length;
 (async () => {
   await sleep(1500);
   const d = w.document;
-  const groups = () => d.querySelectorAll('.a-listen');
+  const groups = () => d.querySelectorAll('#thread .a-listen');
   const pop = () => d.querySelector('.tts-pop');
   const state = (i = 0) => groups()[i].dataset.state;
   const click = async (node, ms = 120) => { node.click(); await sleep(ms); };
@@ -98,11 +100,22 @@ const count = (name) => calls.filter((c) => c[0] === name).length;
   ok('the button says Пауза and the card is marked', groups()[0].querySelector('.al').textContent === 'Пауза' && groups()[0].closest('.msg').classList.contains('speaking'));
   ok('the download pill is replaced by speed and stop', groups()[0].querySelector('.a-rate') && groups()[0].querySelector('.a-stop'));
   await click(groups()[0].querySelector('.a-listen-main'), 30);
+  ok('player with seeking and compact mode', !d.querySelector('.voice-bar').hidden && !!d.querySelector('.vp-track input'));
+  d.querySelector('.vp-mini').click();
+  ok('compact mode', d.querySelector('.voice-bar').classList.contains('compact'));
+  d.querySelector('.vp-mini').click();
   ok('pause', state() === 'paused' && audios[0].paused);
   await click(groups()[0].querySelector('.a-listen-main'), 30);
   ok('resume', state() === 'playing' && !audios[0].paused);
   await click(groups()[0].querySelector('.a-rate'), 20);
   ok('speed 1,25×', groups()[0].querySelector('.a-rate').textContent === '1,25×' && audios[0].playbackRate === 1.25);
+  const track = d.querySelector('.vp-track input');
+  const chunksBefore = count('tts_chunk');
+  track.value='400';
+  track.dispatchEvent(new w.Event('input'));
+  track.dispatchEvent(new w.Event('change'));
+  await sleep(100);
+  ok('seeking reuses the loaded audio', state()==='playing' && audios.at(-1).currentTime>0 && count('tts_chunk')===chunksBefore);
   await click(groups()[0].querySelector('.a-stop'), 60);
   ok('stop returns to idle', state() === 'idle');
   const chip = groups()[0].querySelector('.a-spent');

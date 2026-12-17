@@ -21,12 +21,21 @@ def _jsdom_ready() -> bool:
 
 @unittest.skipUnless(_jsdom_ready(), "node + jsdom are not installed (cd tests/ui && npm install)")
 class VoiceInterfaceSmoke(unittest.TestCase):
-    def test_eye_reads_files(self):
+    def test_interactions(self):
+        run = subprocess.run([shutil.which("node"), "detail_smoke.js"], cwd=UI, capture_output=True, text=True,
+                             encoding="utf-8", timeout=120)
+        self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1500:])
+        self.assertNotIn("FAIL", run.stdout)
+        self.assertGreaterEqual(run.stdout.count("PASS"), 23)
+
+    def test_source_scan(self):
         run = subprocess.run([shutil.which("node"), "scan_smoke.js"], cwd=UI, capture_output=True, text=True,
                              encoding="utf-8", timeout=180)
         self.assertEqual(run.returncode, 0, run.stdout[-3000:] + run.stderr[-1500:])
         self.assertNotIn("FAIL", run.stdout)
-        self.assertGreaterEqual(run.stdout.count("PASS"), 20)
+        # Both motion modes must exercise all 18 source-mark and cleanup checks.
+        for mode in ("normal", "reduced"):
+            self.assertGreaterEqual(run.stdout.count(f"PASS {mode} "), 18)
 
     def test_viewer_and_messages(self):
         run = subprocess.run([shutil.which("node"), "viewer_smoke.js"], cwd=UI, capture_output=True, text=True,

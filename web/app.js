@@ -5,7 +5,11 @@
   /* ------------------------------------------------------------ helpers */
   const $ = (sel, root = document) => root.querySelector(sel);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const motionPref = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let reduced = motionPref.matches || document.documentElement.dataset.motion === 'off';
+  new MutationObserver(() => {
+    reduced = motionPref.matches || document.documentElement.dataset.motion === 'off';
+  }).observe(document.documentElement, { attributes:true, attributeFilter:['data-motion'] });
   const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   function focusBack(node) {           // after a panel closes, the keyboard goes back where it was
     if (!node || !document.contains(node) || typeof node.focus !== 'function') return;
@@ -50,7 +54,7 @@
     pencil: svg('<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>'),
     trash: svg('<g class="tr-lid"><path d="M4 7h16"/><path d="M9 7V4h6v3"/></g><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/>'),
     check: svg('<path d="M5 12.5l4.5 4.5L19 7.5" pathLength="1"/>'),
-    x: svg('<path d="M6 6l12 12M18 6L6 18"/>'),
+    x: svg('<path d="M6 6l12 12"/><path d="M18 6L6 18"/>'),
     file: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>'),
     send: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
     warning: svg('<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>'),
@@ -129,7 +133,6 @@
     usage: null,         // tokens by day, from the backend (all model calls, not tied to sessions)
     marks: {},           // file id -> 'hit' | 'weak' | 'none' for the last answer
     cited: null,         // the file the last answer quotes
-    scanShown: null,
     activeId: null,
     settings: null,
     runs: {},            // sessionId -> running work: {kind:'ask'|'batch', ...}; sessions work in the background
@@ -842,15 +845,39 @@
     if (updated.id === S.activeId) setTopbarTitle(titleOf(updated), { type: true });
   }
 
+  const readingPositions = new Map();
+  function moveSessions(change) {
+    if (reduced || document.documentElement.dataset.motion==='calm') return change();
+    const before = new Map(Array.from(document.querySelectorAll('#session-list .session'),n=>[n,n.getBoundingClientRect().top]));
+    change();
+    for (const [row,top] of before) {
+      if (!row.isConnected) continue;
+      const delta = top-row.getBoundingClientRect().top;
+      if (Math.abs(delta)>1) row.animate?.([{translate:'0 '+delta+'px'},{translate:'0 0'}],{duration:270,easing:'cubic-bezier(.2,.8,.25,1)'});
+    }
+  }
   async function selectSession(id, { force = false } = {}) {
     if (!force && id === S.activeId) return;
     if (S.picker && !force) return;               // the picker is answered or cancelled first
+    const scroll=$('#thread-wrap');
+    if (S.activeId && !$('#thread').classList.contains('leaving')) {
+      const nearEnd=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight < 60;
+      if (nearEnd) readingPositions.delete(S.activeId);
+      else readingPositions.set(S.activeId,scroll.scrollTop);
+    }
+    const lastBar=$('#session-list .active .bar')?.getBoundingClientRect();
     saveDraft();
+    kbList.querySelectorAll('.proof-source,.proof-parent').forEach(n => n.classList.remove('proof-source','proof-parent'));
     const token = ++S.switching;
     S.activeId = id;
     S.unread.delete(id);
     closeKbMenu();
     renderSessions();
+    const bar=$('#session-list .active .bar');
+    if (lastBar && bar && !reduced && document.documentElement.dataset.motion !== 'calm') {
+      const dy=lastBar.top-bar.getBoundingClientRect().top;
+      if (dy) bar.animate?.([{translate:'0 '+dy+'px'},{translate:'0 0'}],{duration:240,easing:'ease-out'});
+    }
     const sess = activeSession();
     if (sess) setTopbarTitle(titleOf(sess));
     loadLibrary();
@@ -869,9 +896,12 @@
     thread.classList.remove('leaving');
     if (!keep) {
       thread.classList.add('entering');
-      setTimeout(() => thread.classList.remove('entering'), 900);
+      setTimeout(() => token === S.switching && thread.classList.remove('entering'), 900);
     }
-    $('#thread-wrap').scrollTop = $('#thread-wrap').scrollHeight;
+    scroll.scrollTop = readingPositions.get(id) ?? scroll.scrollHeight;
+    if (readingPositions.has(id)) requestAnimationFrame(()=>{
+      if (token===S.switching) scroll.scrollTop=readingPositions.get(id);
+    });
     qInput.value = S.drafts[id] || '';
     autosize();
     updateHasText();
@@ -879,7 +909,7 @@
     const note = S.notices[id];
     if (note) { delete S.notices[id]; showError(note); }
     syncDock();
-    if (!activeRun()) setTimeout(() => qInput.focus(), 200);
+    if (!activeRun()) setTimeout(() => { if (token === S.switching && document.activeElement === document.body) qInput.focus(); }, 200);
   }
   function saveDraft() {
     if (S.activeId && !S.picker) S.drafts[S.activeId] = qInput.value;
@@ -921,7 +951,9 @@
     const r = await call('pin_session', s.id, !s.pinned);
     if (!r.ok) return showToastError(r.error);
     S.sessions = r.data;
-    renderSessions();
+    moveSessions(renderSessions);
+    if (!reduced && document.documentElement.dataset.motion!=='calm')
+      li.animate?.([{backgroundColor:'var(--glow)'},{backgroundColor:'transparent'}],{duration:440});
   }
   async function deleteSession(li) {
     const id = li.dataset.id;
@@ -1293,9 +1325,7 @@
     if (!c) return;
     tts.ctl = null;
     c.dead = true;
-    try { if (c.audio) { c.audio.onended = null; c.audio.onerror = null; c.audio.pause(); c.audio.removeAttribute('src'); c.audio.load(); } } catch (e) { /* the player is gone anyway */ }
-    if (c.url) { try { URL.revokeObjectURL(c.url); } catch (e) { /* ignore */ } }
-    try { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    voiceClose(c);
     c.set('idle');
     if (c.paid > 0 && c.spent) { c.spent(c.paid, c.chars); c.paid = 0; }
     if (!silent && c.started) announce('Озвучка остановлена');
@@ -1311,53 +1341,32 @@
       c.set('paused');
     } else if (c.state === 'paused') {
       c.paused = false;
+      if (c.pending != null) {
+        const pos = c.pending; c.pending = null;
+        voicePlay(c, pos); return;
+      }
       if (c.audio) c.audio.play().catch(() => {}); else if ('speechSynthesis' in window) window.speechSynthesis.resume();
       c.set('playing');
     }
   }
-  const ttsWait = (ms) => new Promise((r) => setTimeout(r, ms));
+
   function ttsFetch(c, i) {                                       // a promise of the sound of piece i (asked once)
     if (!c.pre[i]) {
       c.pre[i] = call('tts_chunk', c.chunks[i]).then((r) => {
         if (!r.ok) throw new Error(r.error);
         c.paid += r.data.cost || 0;                               // paid when made, even if the person stops before it is heard
         c.chars += r.data.cached ? 0 : (r.data.chars || 0);
-        return ttsBlobUrl(r.data);
+        if (c.dead) {
+          if (c.paid && c.spent) { c.spent(c.paid, c.chars); c.paid = 0; c.chars = 0; }
+          return null;
+        }
+        const url = ttsBlobUrl(r.data);
+        c.urls.add(url);
+        return url;
       });
       c.pre[i].catch(() => {});                                   // an unused failure must not reach the console
     }
     return c.pre[i];
-  }
-  function ttsPlayUrl(c, url) {
-    return new Promise((resolve, reject) => {
-      const a = new Audio(url);
-      c.audio = a;
-      c.url = url;
-      a.playbackRate = ttsRate();
-      a.onended = () => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } c.url = null; resolve(); };
-      a.onerror = () => reject(new Error('Не удалось воспроизвести звук.'));
-      a.ontimeupdate = () => { if (a.duration) c.set(c.state, (c.i + a.currentTime / a.duration) / c.chunks.length); };
-      a.play().then(() => { if (!c.started) { c.started = true; announce('Озвучка началась'); } c.set('playing', c.i / c.chunks.length); })
-        .catch(() => reject(new Error('Не удалось воспроизвести звук.')));
-    });
-  }
-  async function ttsCloud(c) {
-    try {
-      for (c.i = 0; c.i < c.chunks.length; c.i++) {
-        if (c.dead) return;
-        const now = ttsFetch(c, c.i);
-        if (c.i + 1 < c.chunks.length) ttsFetch(c, c.i + 1);      // the next piece is made while this one plays
-        c.set('loading');
-        const url = await now;
-        if (c.dead) { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } return; }
-        while (c.paused && !c.dead) await ttsWait(120);
-        if (c.dead) return;
-        await ttsPlayUrl(c, url);
-      }
-      if (tts.ctl === c) ttsStop();
-    } catch (e) {
-      if (!c.dead) ttsFail(c, e && e.message);
-    }
   }
   function ttsSmallPieces(chunks) {                               // the system voice stops on long phrases: sentences only
     const out = [];
@@ -1374,36 +1383,14 @@
       setTimeout(done, 1200);
     });
   }
-  async function ttsSystem(c) {
-    if (!('speechSynthesis' in window)) return ttsFail(c, 'В этой системе нет встроенной озвучки. Подключите голос в разделе «Озвучка» настроек.');
-    const voice = await ttsRuVoice();
-    if (c.dead) return;
-    if (!voice) return ttsFail(c, 'В системе нет русского голоса. Добавьте его в настройках Windows (Время и язык → Речь) или выберите модель озвучки в настройках приложения.');
-    const pieces = ttsSmallPieces(c.chunks);
-    c.chunks = pieces;
-    for (c.i = 0; c.i < pieces.length; c.i++) {
-      if (c.dead) return;
-      await new Promise((resolve) => {
-        const u = new SpeechSynthesisUtterance(pieces[c.i]);
-        u.voice = voice;
-        u.lang = voice.lang;
-        u.rate = ttsRate();
-        u.onstart = () => { if (!c.started) { c.started = true; announce('Озвучка началась'); } c.set(c.paused ? 'paused' : 'playing', c.i / pieces.length); };
-        u.onend = resolve;
-        u.onerror = resolve;
-        window.speechSynthesis.speak(u);
-      });
-    }
-    if (tts.ctl === c && !c.dead) ttsStop();
-  }
   /* est: the answer of tts_estimate (its pieces and whether the voice is the service's). */
   function ttsStart(est, set, owner, spent) {
     ttsStop(true);
     const c = { dead: false, started: false, state: 'loading', paused: false, chunks: est.chunks.slice(), i: 0, pre: {}, audio: null, url: null,
-      owner, paid: 0, chars: 0, spent, set(state, frac) { this.state = state; set(state, frac); } };
+      owner, paid: 0, chars: 0, spent, set(state, frac) { this.state = state; set(state, frac); voicePaint(this); } };
     tts.ctl = c;
     c.set('loading');
-    if (est.cloud) ttsCloud(c); else ttsSystem(c);
+    voiceOpen(c, !!est.cloud);
   }
 
   /* ---- the confirmation window: what will be paid, before it is paid ---- */
@@ -1592,7 +1579,9 @@
       store.set('nc-tts-rate', String(next));
       rate.textContent = ttsRateText(next);
       const c = tts.ctl;
-      if (c && c.audio) c.audio.playbackRate = next;               // the sound changes at once; the system voice from the next sentence
+      if (c && c.audio) c.audio.playbackRate = next;
+      if (c && !c.cloud && c.state !== 'loading') voiceSeek(c, c.position / Math.max(1,c.text.length));
+      if (c) voicePaint(c);
     });
     wrap.append(main, dl, rate, stop);
     node._listen = toggle;
@@ -1646,6 +1635,7 @@
     const b = el('button', cls, label);
     b.type = 'button';
     b.title = 'Открыть документ на этом месте';
+    sourcePreview(b, () => docIdFor(m), quote);
     b.addEventListener('click', (e) => { e.stopPropagation(); openViewer(docIdFor(m), quote); });
     return b;
   }
@@ -1714,6 +1704,7 @@
     const quote = firstQuote(m);
     if (quote) row.append((() => {
       const b = toolBtn('book', 'В документе', 'Открыть документ на месте цитаты');
+      sourcePreview(b, () => docIdFor(m), quote);
       b.addEventListener('click', () => openViewer(docIdFor(m), quote));
       return b;
     })());
@@ -1728,6 +1719,7 @@
       row.append(b);
     });
     wrap.append(row, box);
+    quickAnswers(wrap, m, qText, quote);
     return wrap;
   }
 
@@ -1972,6 +1964,17 @@
     if (!meta.textContent && foot.childElementCount === 1) return null;
     return foot;
   }
+  function bindEvidence(cite,a) {
+      function linkSource(on) {
+        const id = Number(docIdFor(a));
+        const file = kbList.querySelector('[data-doc="' + id + '"]');
+        if (!file) return;
+        file.classList.toggle('proof-source',on);
+        file.closest('.kb-folder')?.classList.toggle('proof-parent',on);
+      }
+      for (const event of ['pointerenter','pointerleave','focusin','focusout'])
+        cite.addEventListener(event, () => linkSource(cite.matches(':hover,:focus-within')));
+  }
   function explainEl(a, delay = 350) {
     const n = el('article', 'msg a explain');
     const head = el('div', 'a-head');
@@ -1992,6 +1995,7 @@
       $('.cite-label', cite).append(openInDocBtn('cite-open', { ...a, document_id: c.document_id || a.document_id }, c.quote));
       $('.cite-quote', cite).textContent = c.quote;
       n.append(cite);
+      bindEvidence(cite, {...a,document_id:c.document_id || a.document_id});
       setTimeout(() => cite.classList.add('open'), reduced ? 0 : delay + i * 120);
     });
     if (a.partial) {
@@ -2051,6 +2055,7 @@
       $('.cite-label span', cite).textContent = 'Цитата' + (a.source_location ? ' · ' + a.source_location : '');
       $('.cite-label', cite).append(openInDocBtn('cite-open', a, a.quote));
       $('.cite-quote', cite).textContent = a.quote;
+      bindEvidence(cite,a);
       n.append(cite);
       setTimeout(() => cite.classList.add('open'), reduced ? 0 : delay);
     }
@@ -2089,6 +2094,18 @@
   function clearEmptyState() {
     const e = $('#thread .empty-state');
     if (e) { e.style.animation = 'vanish .25s var(--ease) forwards'; setTimeout(() => e.remove(), 260); }
+  }
+  function followExpansion(delay) {
+    const wrap = $('#thread-wrap'), token = S.switching;
+    const stop = new AbortController();
+    const cancel = () => stop.abort();
+    for (const event of ['wheel','touchstart','pointerdown','keydown'])
+      wrap.addEventListener(event, cancel, {signal: stop.signal, passive:true});
+    document.addEventListener('keydown', cancel, {signal:stop.signal});
+    setTimeout(() => {
+      if (!stop.signal.aborted && token === S.switching) scrollDown();
+      cancel();
+    }, delay);
   }
   function scrollDown(smooth = true) {
     const w = $('#thread-wrap');
@@ -2146,13 +2163,120 @@
   function appendLive(node) {
     $('#thread').append(node);
     if (node.classList && node.classList.contains('msg') && !node.classList.contains('q')) {   // an answer arrives: its text appears softly
-      node.querySelectorAll('.x-text, .a-text').forEach((h) => revealWords(h, { effect: 'blur', delay: 140 }));
+      node.classList.add('fresh-answer');
+      node.querySelectorAll('.x-text > *, .a-expl, .a-text').forEach((part,i)=>{
+        part.style.setProperty('--arrival', (90+Math.min(i,6)*68)+'ms');
+        part.classList.add('ink-arrival');
+      });
     }
     scrollDown();
     return node;
   }
-  function waitingEl() {
-    return el('div', 'waiting', '<i></i><i></i><i></i>');
+  // One clock keeps the page, the pupil and both ends of the ray together.
+  function readingScene(box) {
+    const art = el('div','folio');
+    art.setAttribute('aria-hidden','true');
+    art.innerHTML = '<svg viewBox="0 0 128 90" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
+      '<g stroke-width="1.5"><path d="M10 77H112" opacity=".22"/><path d="M15 73V39Q15 35 19 35H34L40 41H73V74Z" fill="var(--studio-wash)"/>' +
+      '<svg width="128" height="65" overflow="hidden"><g class="back-page"><rect x="23" y="24" width="43" height="48" rx="3" fill="var(--studio-sheet)"/></g>' +
+      '<g class="read-page"><rect x="26" y="17" width="43" height="53" rx="3" fill="var(--studio-sheet)"/>' +
+      '<path d="M33 25h13M33 32h28M33 39h28M33 46h28" opacity=".42"/><path d="M33 25h13" stroke="var(--studio-foil)" stroke-width="2.5"/></g>' +
+      '</svg><path d="M15 72L20 50Q21 47 24 47H76L71 72Q70 75 67 75H18Q15 75 15 72Z" fill="var(--studio-wash)"/><path d="M28 55h11" stroke="var(--studio-foil)" stroke-width="3"/>' +
+      '<g class="beam" stroke="var(--studio-foil)"><path opacity=".13" stroke-width="6"/><path stroke-width="1.4"/><circle r="2.3" fill="var(--studio-foil)" stroke="var(--studio-sheet)"/></g>' +
+      '<g class="reader" transform="translate(101 28)"><path d="M-19 0Q0-24 19 0Q0 24-19 0Z" fill="var(--studio-sheet)" stroke-width="2"/>' +
+      '<g class="gaze"><circle r="7" fill="currentColor"/><circle cx="2" cy="-2" r="2.4" fill="var(--studio-sheet)" stroke="none"/></g>' +
+      '<path d="M-3-18v-5M8-16l3-5M17-11l4-3" stroke="var(--studio-foil)"/></g></g></svg>';
+    box.prepend(art);
+    const page=$('.read-page',art), back=$('.back-page',art), eye=$('.reader',art), pupil=$('.gaze',art);
+    const beam=$('.beam',art), rays=beam.querySelectorAll('path'), dot=$('circle',beam);
+    const move=(node,x,y)=>node.setAttribute('transform','translate('+x.toFixed(2)+' '+y.toFixed(2)+')');
+    const ease=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x);};
+    let previous=0,elapsed=0;
+    function frame(now){
+      if(!box.isConnected) return;
+      if(reduced || document.documentElement.dataset.motion==='calm'){
+        beam.style.opacity='0'; move(page,0,0); move(back,-2,7); return;
+      }
+      if(previous) elapsed+=Math.min(40,now-previous);
+      previous=now;
+      const t=elapsed/1000, p=t%3.8;
+      // The page rises under the beam, then slides into the file during the pause.
+      const rise=ease(p/.65), drop=ease((p-3.04)/.76);
+      const dy=26*(1-rise+drop);
+      move(page,0,dy);
+      move(back,-4*Math.sin(Math.PI*drop),13-9*Math.sin(Math.PI*drop));
+      const sweep=Math.max(0,Math.min(1,(p-.58)/2.46));
+      const x=47-14*Math.cos(sweep*3*Math.PI);
+      const y=25+dy+7*ease((sweep-.27)/.13)+7*ease((sweep-.60)/.13);
+      const ex=101+2*Math.sin(t*1.65), ey=27+2.6*Math.cos(t*1.65);
+      const dx=-3.6+(x-47)*.09, dY=(y-ey)*.105;
+      move(eye,ex,ey);move(pupil,dx,dY);
+      const path='M'+(ex+dx)+' '+(ey+dY)+'L'+x+' '+y;
+      for(const ray of rays) ray.setAttribute('d',path);
+      move(dot,x,y);
+      beam.style.opacity=String(ease((p-.38)/.3)*(1-ease((p-2.94)/.29)));
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+  }
+
+
+  function waitingEl(run) {
+    const box=el('div','waiting reading-now','<div class="proof-status" role="status"></div><div class="proof-files"></div>');
+    if(run.mode!=='chat') readingScene(box);
+    const stop = el('button','a-tool','Остановить');
+    stop.type='button';
+    stop.title='Не сохранять ответ. Провайдер может продолжить обработку.';
+    stop.onclick=async () => {
+      if (run !== activeRun() || run.stopping) return;
+      run.stopping = true;
+      stop.disabled = true;
+      stop.textContent='Останавливаю…';
+      const sid = S.activeId;
+      const r = await call('cancel_question',sid,run.requestId);
+      if (S.runs[sid] !== run) return;
+      if (r.ok && r.data?.cancelled) {
+        run.waitNode?.remove();
+        retractQuestion(sid,run);
+        if (S.activeId === sid) toast('Проверка остановлена. Текст восстановлен');
+      } else {
+        run.stopping = stop.disabled = false;
+        stop.textContent='Остановить';
+        if (!r.ok) toast('Остановить запрос не удалось');
+      }
+    };
+    box.append(stop);
+    return box;
+  }
+  function paintWait(run) {
+    const box = run.waitNode;
+    if (!box?.isConnected) return;
+    const label = $('.proof-status',box);
+    label.replaceChildren();
+    if (run.scan) {
+      const tally = el('small','proof-count');
+      label.append(tally);
+      const total = el('span','');
+      tally.append('Просмотрено файлов: ',total,' · С совпадениями: ' + run.scan.hit.length);
+      countUp(total, run.scan.seen.length, Math.round);
+    }
+    const step = el('span','proof-step');
+    step.textContent = run.scan || run.mode === 'chat' ? 'Готовлю ответ' : 'Ищу в материалах';
+    label.prepend(step);
+    const files=$('.proof-files',box);
+    files.replaceChildren();
+    if (run.scan) {
+      const hits=new Set(run.scan.hit);
+      const docs=S.documents.filter(d=>hits.has(d.id)).slice(0,3);
+      for(const doc of docs){
+        const b=el('button','source-leaf');
+        b.type='button';
+        b.title='Открыть '+doc.name;
+        b.textContent=doc.name;
+        b.onclick=()=>openViewer(doc.id,null);
+        files.append(b);
+      }
+    }
   }
   function clearErrors() {
     document.querySelectorAll('#thread .msg.err').forEach((n) => softRemove(n, 'removing', 300));
@@ -2201,10 +2325,22 @@
   /* ------------------------------------------------------------ composer */
   const qInput = $('#q');
   function autosize() {
+    const old = qInput.offsetHeight;
     qInput.style.height = 'auto';
-    qInput.style.height = Math.min(qInput.scrollHeight, 160) + 'px';
+    const next = Math.min(qInput.scrollHeight,160);
+    qInput.style.height = next + 'px';
+    if (old && next && Math.abs(next-old)>4 && !reduced && qInput.animate && document.activeElement===qInput)
+      qInput.animate([{height:old+'px'},{height:next+'px'}],{duration:145,easing:'ease-out'});
   }
   function updateHasText() {
+    const info = $('#compose-info');
+    if (info) {
+      const count = qInput.value.length;
+      const batch = S.mode === 'check' && parseClaims(qInput.value).length > 1;
+      info.hidden = count < 300 && !batch;
+      info.firstElementChild.hidden = !batch;
+      info.lastElementChild.textContent = count >= 300 ? count + ' / ' + qInput.maxLength : '';
+    }
     $('#composer').classList.toggle('has-text', qInput.value.trim().length > 0);
   }
   function collapseComposer(flag) {
@@ -2235,6 +2371,7 @@
       b.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     qInput.placeholder = PLACEHOLDERS[S.mode];
+    updateHasText();
     $('#batch-toggle').disabled = S.mode !== 'check';
     const ct = $('#chat-toggle');
     if (ct) { ct.classList.toggle('on', S.mode === 'chat'); ct.setAttribute('aria-pressed', S.mode === 'chat' ? 'true' : 'false'); }
@@ -2276,7 +2413,8 @@
         appendLive(run.card.node);
       }
     } else if (run.phase === 'wait' && (!run.waitNode || !run.waitNode.isConnected)) {
-      run.waitNode = appendLive(waitingEl());
+      run.waitNode = appendLive(waitingEl(run));
+      paintWait(run);
     }
   }
   function restoreRunView(sid) {
@@ -2327,7 +2465,12 @@
     const sid = S.activeId;
     if (!sid || S.runs[sid]) return;
     const text = qInput.value.trim();
-    if (!text) return;
+    if (!text) {
+      qInput.focus();
+      if (!reduced && document.documentElement.dataset.motion!=='calm')
+        $('#composer').animate?.([{translate:'0'},{translate:'-3px'},{translate:'3px'},{translate:'0'}],{duration:190});
+      return;
+    }
     const rename = renameCommand(text);
     if (rename) { await applyRenameCommand(sid, rename); return; }
     if (S.mode === 'chat') {
@@ -2345,6 +2488,7 @@
     launchAsk(sid, { kind: 'ask', text, mode: 'check', reasoning: true, phase: 'wait', preset: clarified || null }, true);
   }
   async function launchAsk(sid, run, keepInput = false) {
+    const start = qInput.getBoundingClientRect();
     S.runs[sid] = run;
     if (!keepInput) {
       qInput.value = '';
@@ -2355,10 +2499,15 @@
     attachRunView(sid);
     renderSessions();
     syncDock();
+    if (!keepInput && run.qNode?.animate && !reduced && document.documentElement.dataset.motion !== 'calm') {
+      const end = run.qNode.getBoundingClientRect();
+      run.qNode.animate([{opacity:.25,translate:'0 '+Math.min(90,Math.max(0,start.top-end.top))+'px'},{opacity:1,translate:'0 0'}],{duration:280,easing:'ease-out'});
+    }
     await execAsk(sid, run, run.preset || null);
   }
   async function execAsk(sid, run, clarification) {
-    const opts = { reasoning: run.reasoning };
+    run.requestId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+    const opts = { reasoning: run.reasoning, request_id:run.requestId };
     const send = () => {
       if (run.mode === 'chat') return call('chat_question', sid, run.text, opts);
       if (run.mode === 'explain') return call('explain_question', sid, run.text, opts);
@@ -2368,6 +2517,9 @@
     announce('Проверка идёт');
     const [res] = await Promise.all([send(), sleep(reduced ? 0 : 450)]);
     if (S.runs[sid] !== run) return;         // the session was deleted meanwhile
+    if (res.ok && res.data?.status === 'cancelled') {
+      run.waitNode?.remove(); retractQuestion(sid,run); return;
+    }
     finishAsk(sid, run, res);
   }
   async function finishAsk(sid, run, res) {
@@ -2407,7 +2559,7 @@
       appendLive(d.kind === 'explain' ? explainEl(d)
         : d.kind === 'chat' ? chatEl(d)
         : answerEl(d, 350, { text: run.text }));
-      setTimeout(() => scrollDown(), 900);   // after the citation has expanded
+      followExpansion(900);   // after the citation has expanded
       qInput.focus();
     } else {
       S.unread.add(sid);
@@ -2580,6 +2732,7 @@
         const id = it.document_id || (card && card.dataset.docid ? +card.dataset.docid : null);
         openViewer(id, it.quote);
       });
+      sourcePreview(open, () => it.document_id || Number(row.closest('.msg.batch')?.dataset.docid), it.quote);
       loc.append(open);
       body.append(loc);
     }
@@ -2797,7 +2950,7 @@
     if (d.state === 'done') $('#batch-text').value = '';
     renderSessions();
     syncDock();
-    setTimeout(() => scrollDown(), 700);
+    if (live) followExpansion(700);
   }
   async function stopBatch() {
     const run = activeRun();
@@ -2853,13 +3006,15 @@
     renderKb();
   }
   async function loadLibrary() {
-    const r = await call('get_library', S.activeId);
+    const sid=S.activeId, token=S.switching;
+    const r = await call('get_library', sid);
+    if (sid!==S.activeId || token!==S.switching) return;
     if (r.ok) { setLibrary(r.data); return; }
     // A failed read used to look like «папок нет»: say what happened and keep the list as it was.
     showToastError(r.error || 'Не удалось загрузить базу знаний.');
     if (!S.folders.length && !$('#kb-list .kb-error')) {
       kbList.insertBefore(el('p', 'kb-hint kb-error', 'Не удалось загрузить базу знаний. Попробуйте ещё раз.'),
-        scanEye.node);
+        null);
     }
   }
   function markEl(kind) {
@@ -2912,7 +3067,11 @@
     if (!f.documents.length) {
       files.append(el('p', 'kb-hint', 'Пусто. Перетащите сюда файлы или нажмите «+».'));
     } else {
-      f.documents.forEach((d) => files.append(fileEl(d)));
+      f.documents.forEach((d,i) => {
+        const row=fileEl(d);
+        row.style.setProperty('--file-delay',Math.min(i,8)*24+'ms');
+        files.append(row);
+      });
     }
     box.append(files);
     return box;
@@ -2924,10 +3083,8 @@
   }
   function renderKb() {
     kbEl.dataset.state = S.folders.length ? 'list' : 'empty';
-    const keep = scanEye.node;
     kbList.replaceChildren();
     S.folders.forEach((f) => kbList.append(folderEl(f)));
-    kbList.append(keep);
     paintMarks();
     refreshEmptyText();
   }
@@ -2982,7 +3139,7 @@
     return m.verdict === 'yes' ? m.document_id : null;
   }
   function setMarksFromMessages(messages) {
-    scanEye.cancel();
+    clearSourceGlow();
     resetSpend(S.activeId, messages);
     const last = [...messages].reverse().find((m) => m.role === 'assistant' && m.scan);
     S.marks = last ? marksFromScan(last.scan) : {};
@@ -2990,282 +3147,36 @@
     paintMarks();
   }
 
-  /* The scan. Nothing in the list is scrolled or moved. The eye of a folder floats up to the RIGHT of it and looks
-     down at it; the files are thumbed through inside the folder, like papers in a card index: one sheet after
-     another rises out of the folder's mouth and sinks back, no names, no types. A thin laser from the eye runs along
-     the papers (it is drawn as light on a canvas, with a soft halo and a fading trail, not as shapes), marks pop on
-     the sheets and on the real files in the list, and then the eye floats back home, looking where it goes. */
-  const scanEye = (() => {
-    const node = document.createElement('div');       // kept so renderKb()'s «keep» still works
-    node.className = 'scan-fx';
-    node.setAttribute('aria-hidden', 'true');
-    const LENS = '<svg class="lens" viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">' +
-      '<circle class="lens-glass" cx="17" cy="17" r="13"/><path class="lens-shine" d="M9.5 13.5a9 9 0 0 1 6-4.6" stroke-width="1.8"/><path d="M26.5 26.5l11 11" stroke-width="3.2"/></svg>';
-    let token = 0;
-    const live = new Set();
-    const layer = () => $('#scan-layer') || document.body.appendChild(Object.assign(document.createElement('div'), { id: 'scan-layer' }));
-    const T = (x, y, sc, rot = 0) => `translate(${x}px,${y}px) scale(${sc}) rotate(${rot}deg)`;
-
-    /* The laser. `aimAt(t)` says where it should land (page coordinates); the beam follows that point smoothly. The
-       picture is faded a little on every frame instead of being cleared, so the landing point leaves a short glowing
-       trail; the beam is a thin bright core over a soft halo and bends a little, like light in the air. */
-    function makeLaser(box, src, aimAt, onAim, opts) {
-      const cv = document.createElement('canvas');
-      cv.className = 'laser';
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      cv.width = Math.max(1, Math.round(box.w * dpr));
-      cv.height = Math.max(1, Math.round(box.h * dpr));
-      cv.style.cssText = `left:${box.x}px;top:${box.y}px;width:${box.w}px;height:${box.h}px`;
-      const ctx = cv.getContext ? cv.getContext('2d') : null;
-      const probe = document.createElement('i');
-      probe.style.color = 'var(--accent)';
-      document.body.append(probe);
-      const m = (getComputedStyle(probe).color.match(/\d+(?:\.\d+)?/g) || [90, 120, 255]).slice(0, 3).map((v) => Math.round(+v));
-      probe.remove();
-      const dark = document.documentElement.getAttribute('data-theme') === 'dark';
-      const rgb = m.join(','), lite = m.map((v) => Math.round(dark ? v + (255 - v) * 0.6 : v * 0.8)).join(',');
-      const hot = dark ? '255,255,255' : m.map((v) => Math.round(v * 0.62)).join(',');   // the hot core: white on a dark page, a deep tint on a light one
-      const glowR = Math.max(6, (opts && opts.glow) || 20);      // the landing glow follows the sheet size
-      const aim = { x: src.x, y: src.y }, sparks = [];
-      let raf = 0, last = 0, t0 = 0, on = false, level = 0;
-      function draw(t, dt) {
-        const ox = box.x, oy = box.y;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.globalCompositeOperation = 'destination-out';
-        ctx.fillStyle = 'rgba(0,0,0,.34)';
-        ctx.fillRect(0, 0, box.w, box.h);                                    // fade: the trail
-        ctx.globalCompositeOperation = 'lighter';
-        const sx = src.x - ox, sy = src.y - oy, ax = aim.x - ox, ay = aim.y - oy;
-        const nx = -(ay - sy), ny = ax - sx, len = Math.hypot(nx, ny) || 1;
-        const bend = Math.sin(t * 5.2) * 2.2 + Math.sin(t * 9.1 + 1) * 0.9;
-        const cx = (sx + ax) / 2 + (nx / len) * bend, cy = (sy + ay) / 2 + (ny / len) * bend;
-        const f = (0.88 + 0.12 * Math.sin(t * 37) * Math.sin(t * 13)) * level;   // a slight flicker
-        const path = () => { ctx.beginPath(); ctx.moveTo(sx, sy); ctx.quadraticCurveTo(cx, cy, ax, ay); };
-        ctx.lineCap = 'round';
-        ctx.shadowColor = `rgba(${rgb},${0.85 * f})`;
-        ctx.shadowBlur = 18; ctx.strokeStyle = `rgba(${rgb},${0.1 * f})`; ctx.lineWidth = 10; path(); ctx.stroke();
-        ctx.shadowBlur = 8; ctx.strokeStyle = `rgba(${rgb},${0.34 * f})`; ctx.lineWidth = 3.2; path(); ctx.stroke();
-        ctx.shadowBlur = 0;
-        const g = ctx.createLinearGradient(sx, sy, ax, ay);
-        g.addColorStop(0, `rgba(${hot},${0.95 * f})`);
-        g.addColorStop(1, `rgba(${lite},${0.7 * f})`);
-        ctx.strokeStyle = g; ctx.lineWidth = 1.25; path(); ctx.stroke();       // the core
-        const r = glowR + Math.sin(t * 14) * 1.2;                               // where it lands: a glow that fades to nothing
-        const rg = ctx.createRadialGradient(ax, ay, 0, ax, ay, r);
-        rg.addColorStop(0, `rgba(${hot},${0.09 * f})`);
-        rg.addColorStop(0.35, `rgba(${rgb},${0.05 * f})`);
-        rg.addColorStop(1, `rgba(${rgb},0)`);
-        ctx.fillStyle = rg; ctx.fillRect(ax - r, ay - r, r * 2, r * 2);
-        if (level > 0.35) for (let i = 0; i < 2; i++) sparks.push({ x: ax + (Math.random() - 0.5) * 14, y: ay, vx: (Math.random() - 0.5) * 36, vy: -(14 + Math.random() * 40), life: 0, max: 0.35 + Math.random() * 0.4, s: 2 + Math.random() * 2 });
-        for (let i = sparks.length - 1; i >= 0; i--) {                           // sparks of light thrown up from the paper
-          const p = sparks[i];
-          p.life += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 60 * dt;
-          if (p.life >= p.max) { sparks.splice(i, 1); continue; }
-          const a = (1 - p.life / p.max) * 0.5 * level, sg = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.s * 2);
-          sg.addColorStop(0, `rgba(${hot},${a})`); sg.addColorStop(1, `rgba(${rgb},0)`);
-          ctx.fillStyle = sg; ctx.fillRect(p.x - p.s * 2, p.y - p.s * 2, p.s * 4, p.s * 4);
-        }
-        ctx.globalCompositeOperation = 'source-over';
-      }
-      function frame(now) {
-        if (!raf) return;
-        const dt = Math.min(0.05, (now - last) / 1000 || 0.016), t = (now - t0) / 1000;
-        last = now;
-        const want = aimAt(t), k = 1 - Math.exp(-dt * 16);                        // it follows its target smoothly: no jumps
-        aim.x += (want.x - aim.x) * k; aim.y += (want.y - aim.y) * k;
-        level += ((on ? 1 : 0) - level) * (1 - Math.exp(-dt * 7));
-        if (onAim) onAim(aim);
-        draw(t, dt);
-        if (!on && level < 0.02) { kill(); return; }
-        raf = requestAnimationFrame(frame);
-      }
-      function kill() { if (raf) cancelAnimationFrame(raf); raf = 0; on = false; cv.remove(); }
-      return {
-        canvas: cv,
-        start() { if (!ctx || raf) return; on = true; last = t0 = performance.now(); raf = requestAnimationFrame(frame); },
-        time() { return t0 ? (performance.now() - t0) / 1000 : 0; },
-        stop() { on = false; if (!raf) cv.remove(); },
-        kill,
-      };
-    }
-
-    function cancel() {
-      token++;
-      live.forEach((o) => { if (o.laser) o.laser.kill(); o.wrap.remove(); o.eye.classList.remove('away'); o.fb.classList.remove('peeking'); });
-      live.clear();
-    }
-    async function scanFolder(fb, my) {
-      const head = $('.kb-fhead', fb), eye = $('.kb-eye', fb), icon = $('.kb-ficon', head);
-      const files = [...fb.querySelectorAll('.kb-file')];
-      const quiet = () => { files.forEach(paintRowMark); if (!fb.classList.contains('open')) paintRowMark(head); };
-      const lr = kbList.getBoundingClientRect(), H = head.getBoundingClientRect();
-      if (H.bottom < lr.top || H.top > lr.bottom) return quiet();       // the folder is out of sight: no show
-      const I = icon.getBoundingClientRect(), E = eye.getBoundingClientRect();
-      const u = Math.max(0.8, Math.min(1.8, E.width / 30));
-      const ew = 34 * u;
-      const sw = Math.max(14, I.width * 0.55), sh = sw * 1.9;            // one sheet (narrower than the folder, but tall: the stack must not stick out at the sides)
-      const fx = I.left + I.width / 2, line = I.top + I.height * 0.46;     // the mouth of the folder: the sheets come out here
-      const ex = Math.max(ew / 2 + 8, Math.min(innerWidth - ew / 2 - 12, fx + 78 * u)), ey = Math.max(ew / 2 + 8, I.top - 26 * u);   // right of the folder, a little above
-      const ex0 = E.left + E.width / 2, ey0 = E.top + E.height / 2;
-      const apexY = ey - 16 * u, dirx = ex >= ex0 ? 1 : -1;
-
-      const wrap = el('div', 'scan-run');
-      const rec = { wrap, eye, fb, laser: null };
-      live.add(rec);
-      // the papers: a stack that sticks out of the folder; everything below the folder's mouth is cut off, so they are "inside" it
-      const n = Math.min(6, Math.max(3, files.length)), boxW = sw * 1.9, boxH = sh * 1.15;
-      const stack = el('div', 'sheet-stack');
-      stack.style.cssText = `left:${fx - boxW / 2}px;top:${line - boxH}px;width:${boxW}px;height:${boxH}px`;
-      const rest = sh * 0.28, up = sh * 1.0;
-      const sheets = Array.from({ length: n }, (_, i) => {
-        const c = i - (n - 1) / 2, s = el('i', 'sheet');
-        const x = c * sw * 0.02, rot = c * 1.0;
-        s.style.cssText = `width:${sw}px;height:${sh}px;margin-left:${-sw / 2}px`;
-        s._p = { x, rot, rest: boxH - rest + Math.abs(c) * 1.4, up: boxH - up };
-        s.style.transform = `translate(${x}px,${s._p.rest}px) rotate(${rot}deg)`;
-        stack.append(s);
-        return s;
-      });
-      const place = (s, y) => `translate(${s._p.x}px,${y}px) rotate(${s._p.rot}deg)`;
-      // the laser lands on the top edge of the sheet that is up and runs along it
-      let current = 0, sweepFrom = 0;
-      const aimAt = (t) => {
-        const s = sheets[current], run = Math.sin((t - sweepFrom) * 2 * Math.PI * 1.25);
-        return { x: fx + s._p.x + run * sw * 0.36, y: line - up + sh * 0.1 + Math.abs(Math.sin(t * 7)) * 2 };
-      };
-      const bx0 = Math.max(0, Math.min(ex - ew * 0.8, fx - sw) - 26), by0 = Math.max(0, Math.min(ey - ew * 0.8, line - sh) - 14);
-      const bx1 = Math.min(innerWidth, Math.max(ex + ew * 0.8, fx + sw) + 26), by1 = Math.min(innerHeight, line + 16);
-      const fe = el('div', 'fly-eye', '<div class="fe-in">' + EYE + LENS + '</div>');       // the eye that floats up
-      fe.style.cssText = `width:${ew}px;height:${ew}px;left:${-ew / 2}px;top:${-ew / 2}px;--ew:${ew}px;transform:${T(ex0, ey0, 0.6)}`;
-      const laser = makeLaser({ x: bx0, y: by0, w: Math.max(40, bx1 - bx0), h: Math.max(40, by1 - by0) }, { x: ex, y: ey + ew * 0.04 }, aimAt, (a) => {
-        const lx = Math.max(-2.8, Math.min(2.8, ((a.x - ex) / ew) * 6)), ly = Math.max(0.4, Math.min(2.8, ((a.y - ey) / ew) * 4));
-        fe.style.setProperty('--lx', lx.toFixed(2) + 'px');                          // the pupil follows the laser
-        fe.style.setProperty('--ly', ly.toFixed(2) + 'px');
-      }, { glow: Math.max(8, sw * 0.5) });
-      rec.laser = laser;
-      wrap.append(stack, laser.canvas, fe);
-      layer().append(wrap);
-      eye.classList.add('away');
-      fb.classList.add('peeking');
-      const lens = fe.querySelector('.lens');
-      fe.style.setProperty('--ly', '-1.2px');                          // first it looks up where it is going
-      // 1) straight up  2) a sweeping glide toward the folder, tilting into the turn  3) it settles to the right of it
-      fe.animate([
-        { transform: T(ex0, ey0, 0.6, 0), offset: 0, easing: 'cubic-bezier(.2,.9,.25,1.08)' },
-        { transform: T(ex0, apexY, 1, -7 * dirx), offset: 0.4, easing: 'cubic-bezier(.45,0,.2,1)' },
-        { transform: T(ex + (ex - ex0) * 0.05, ey - 5 * u, 1, 10 * dirx), offset: 0.8, easing: 'cubic-bezier(.3,.9,.3,1)' },
-        { transform: T(ex, ey, 1, 0), offset: 1 },
-      ], { duration: 1300, fill: 'forwards' });
-      setTimeout(() => fe.style.setProperty('--lx', (dirx * 1.8).toFixed(1) + 'px'), 380);
-      setTimeout(() => { fe.style.setProperty('--lx', '-1.6px'); fe.style.setProperty('--ly', '1.8px'); }, 1000);   // then it looks down at the folder
-      await sleep(1300);
-      if (my !== token) return;
-      fe.getAnimations().forEach((an) => an.cancel());
-      fe.style.transform = T(ex, ey, 1);
-      // the magnifying glass is taken out smoothly, handle first
-      const lp = lens.animate([
-        { transform: 'translate(-34%,42%) scale(.15) rotate(-80deg)', opacity: 0, offset: 0 },
-        { transform: 'translate(5%,-7%) scale(1.1) rotate(9deg)', opacity: 1, offset: 0.68 },
-        { transform: 'none', opacity: 1, offset: 1 },
-      ], { duration: 820, easing: 'cubic-bezier(.2,.9,.25,1)', fill: 'forwards' });
-      fe.classList.add('read', 'track');
-      await sleep(860);
-      if (my !== token) return;
-      lp.cancel();
-      laser.start();
-      await sleep(260);                                                                    // the beam comes up before the first sheet
-
-      const step = Math.max(1, Math.ceil(files.length / 10));
-      const groups = [];
-      for (let i = 0; i < files.length; i += step) groups.push(files.slice(i, i + step));
-      const dwell = Math.min(420, Math.max(240, 3000 / Math.max(1, groups.length)));
-      let prev = null;
-      for (let g = 0; g < groups.length; g++) {
-        if (my !== token) return;
-        const s = sheets[g % n];
-        current = g % n;
-        sweepFrom = laser.time();                                       // the run along a new sheet starts from its middle
-        s.querySelectorAll('.mk').forEach((m) => m.remove());           // a reused sheet is clean
-        s.animate([{ transform: place(s, s._p.rest) }, { transform: place(s, s._p.up - 3), offset: 0.7 }, { transform: place(s, s._p.up) }],
-          { duration: 300, easing: 'cubic-bezier(.2,.9,.25,1.12)', fill: 'forwards' });                 // it rises out of the folder
-        if (prev && prev !== s) prev.animate([{ transform: place(prev, prev._p.up) }, { transform: place(prev, prev._p.rest) }],
-          { duration: 360, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });                      // the one before sinks back
-        await sleep(300 + dwell * 0.45);                                                     // the laser reads it
-        if (my !== token) return;
-        let best = null;
-        groups[g].forEach((r) => {
-          paintRowMark(r);
-          const m = S.marks[+r.dataset.doc];
-          if (m && (!best || RANK[m] > RANK[best])) best = m;
-        });
-        if (best) s.append(markEl(best));
-        await sleep(dwell * 0.55);
-        prev = s;
-      }
-      if (my !== token) return;
-      if (prev) prev.animate([{ transform: place(prev, prev._p.up) }, { transform: place(prev, prev._p.rest) }],
-        { duration: 420, easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });
-      laser.stop();
-      fe.classList.remove('read', 'track');
-      // the lens goes back, then the eye rises, turns and flies home, looking the way it goes
-      lens.animate([{ transform: 'none', opacity: 1 }, { transform: 'translate(-34%,42%) scale(.15) rotate(-80deg)', opacity: 0 }],
-        { duration: 560, easing: 'cubic-bezier(.5,0,.8,.3)', fill: 'forwards' });
-      await sleep(520);
-      if (my !== token) return;
-      const hx = ex0 >= ex ? 1 : -1;
-      fe.style.setProperty('--lx', (hx * 2.6).toFixed(1) + 'px');
-      fe.style.setProperty('--ly', '-1.4px');
-      fe.animate([
-        { transform: T(ex, ey, 1, 0), offset: 0, easing: 'cubic-bezier(.5,0,.3,1)' },
-        { transform: T(ex0 + (ex - ex0) * 0.08, apexY, 1, -9 * hx), offset: 0.52, easing: 'cubic-bezier(.55,0,.9,.55)' },
-        { transform: T(ex0, ey0, 0.6, 0), offset: 1 },
-      ], { duration: 1150, fill: 'forwards' });
-      setTimeout(() => { fe.style.setProperty('--lx', '0px'); fe.style.setProperty('--ly', '2.4px'); }, 640);
-      await sleep(1150);
-      if (my !== token) return;
-      live.delete(rec);
-      laser.kill();
-      wrap.remove();
-      eye.classList.remove('away');
-      fb.classList.remove('peeking');
-      if (!fb.classList.contains('open')) paintRowMark(head);
-    }
-
-    async function run() {
-      cancel();
-      const my = ++token;
-      const folders = [...kbList.querySelectorAll('.kb-folder:not(.closed)')];
-      if (!folders.length) return;
-      if (reduced) { kbList.querySelectorAll('.kb-file').forEach(paintRowMark); paintMarks(); return; }
-      for (const fb of folders) {
-        if (my !== token) return;
-        await scanFolder(fb, my);
-      }
-    }
-    return { node, run, cancel };
-  })();
-
+  let glowTimer;
+  function clearSourceGlow(){
+    clearTimeout(glowTimer);
+    kbList.querySelectorAll('.scan-found').forEach(n=>n.classList.remove('scan-found'));
+  }
+  function showSourceGlow(){
+    clearSourceGlow();
+    if (reduced || document.documentElement.dataset.motion==='calm') return;
+    kbList.querySelectorAll('.kb-file[data-mark="hit"]').forEach(row=>{
+      row.closest('.kb-folder')?.classList.add('scan-found');
+    });
+    glowTimer=setTimeout(clearSourceGlow,1100);
+  }
   function onScan(e) {
+    const run = S.runs[e.session_id];
+    if (run?.kind === 'ask' && run.phase === 'wait') {
+      run.scan = {seen:e.seen || [], hit:e.hit || []};
+      paintWait(run);
+    }
     if (e.session_id !== S.activeId) return;
     S.marks = marksFromScan(e);
     S.cited = null;
-    S.scanShown = S.activeId;
-    // marks stay hidden until the eye reaches each file
-    kbList.querySelectorAll('.kb-file .kb-mk, .kb-fhead .kb-fmk').forEach((n) => n.replaceChildren());
-    kbList.querySelectorAll('.kb-file').forEach((r) => { r.dataset.mark = ''; r.classList.remove('cited'); });
-    scanEye.run();
+    paintMarks();
+    showSourceGlow();
   }
   function afterAnswer(d) {
     if (d && d.usage) noteUsage(S.activeId, d.message_id, d.usage, true);
     if (!d || !d.scan) return;
-    const had = S.scanShown === S.activeId;
-    S.scanShown = null;
     S.marks = marksFromScan(d.scan);
     S.cited = citedOf(d);
-    if (!had) { paintMarks(); return; }
-    kbList.querySelectorAll('.kb-file').forEach((r) => {
-      r.classList.toggle('cited', S.cited === +r.dataset.doc);
-    });
     paintMarks();
   }
 
@@ -3462,7 +3373,8 @@
   let busy = false;
   function showProgress(text, value, cancel) {
     progress.hidden = false;
-    $('#kb-progress-text').textContent = text;
+    $('#kb-progress-text').textContent = text + (value < 1 ? ' · ' + Math.floor(value * 100) + '%' : '');
+    progress.classList.toggle('import-complete',value>=1);
     const bar = $('#progress-bar');
     bar.dataset.v = String(value);
     bar.style.transform = `scaleX(${Math.max(0.02, Math.min(1, value))})`;
@@ -3471,11 +3383,18 @@
     c.onclick = cancel || null;
     if (cancel) c.textContent = 'Остановить';
   }
-  function hideProgress() { progress.hidden = true; }
+  let dropProgress = null;
+  function hideProgress() { progress.hidden = true; dropProgress=null; }
   function failureText(failed) {
     if (!failed || !failed.length) return '';
     const shown = failed.slice(0, 3).map((f) => `${f.name}: ${f.error}`).join(' ');
     return `Не удалось добавить ${failed.length} ${plural(failed.length, ['файл', 'файла', 'файлов'])}. ${shown}` + (failed.length > 3 ? ' …' : '');
+  }
+  function folderReceived(id) {
+    const box=kbList.querySelector('[data-fid="'+Number(id)+'"]');
+    if (!box || reduced || document.documentElement.dataset.motion==='calm') return;
+    $('.kb-ficon',box)?.animate?.([{scale:'1'},{scale:'1.22',rotate:'-6deg'},{scale:'1'}],{duration:420});
+    $('.kb-fcount',box)?.animate?.([{translate:'0 -5px',opacity:.1},{translate:'0 0',opacity:1}],{duration:320});
   }
   async function pollImport(jobId) {
     for (;;) {
@@ -3483,7 +3402,7 @@
       if (!r.ok) { showBanner(r.error); break; }
       const d = r.data;
       if (d.state === 'running') {
-        showProgress(`Добавляю ${Math.min(d.done + 1, d.total)} из ${d.total}${d.current ? ': ' + d.current : ''}`, d.total ? d.done / d.total : 0);
+        showProgress(`Добавляю ${Math.min(d.done + 1, d.total)} из ${d.total}${d.current ? ': ' + d.current : ''}`, d.total ? (d.done + (d.partial || 0)) / d.total : 0);
         await sleep(350);
         continue;
       }
@@ -3491,6 +3410,7 @@
       setLibrary(d);
       if (d.folder_id) setExpanded(d.folder_id, d.added <= 12);
       renderKb();
+      if (d.added) folderReceived(d.folder_id);
       const msg = failureText(d.failed);
       if (msg) showBanner(msg); else hideBanner();
       await sleep(900);
@@ -3534,7 +3454,8 @@
       let added = 0;
       for (let i = 0; i < ok.length; i++) {
         const file = ok[i];
-        showProgress(`Добавляю ${i + 1} из ${ok.length}: ${file.name}`, i / ok.length);
+        dropProgress = {i,total:ok.length,sid:S.activeId,name:file.name,label:`Добавляю ${i + 1} из ${ok.length}: ${file.name}`};
+        showProgress(dropProgress.label,i/ok.length);
         let res;
         try {
           res = file.pywebviewFullPath
@@ -3545,9 +3466,11 @@
         }
         if (res.ok) { added++; setLibrary(res.data); } else failed.push({ name: file.name, error: res.error });
       }
+      dropProgress=null;
       showProgress(`Добавлено файлов: ${added} из ${list.length}`, 1);
       setExpanded(fid, added <= 12);
       renderKb();
+      if (added) folderReceived(fid);
       const msg = failureText(failed);
       if (msg) showBanner(msg);
       await sleep(700);
@@ -3591,7 +3514,8 @@
       let added = 0;
       for (let i = 0; i < ok.length; i++) {
         const e = ok[i];
-        showProgress(`Добавляю ${i + 1} из ${ok.length}: ${e.relPath}`, i / ok.length);
+        dropProgress = {i,total:ok.length,sid:S.activeId,name:e.file.name,label:`Добавляю ${i + 1} из ${ok.length}: ${e.relPath}`};
+        showProgress(dropProgress.label,i/ok.length);
         let res;
         try {
           res = await call('load_document_bytes', e.file.name, toBase64(await e.file.arrayBuffer()), folderId, S.activeId);
@@ -3600,9 +3524,11 @@
         }
         if (res.ok) { added++; setLibrary(res.data); } else failed.push({ name: e.relPath, error: res.error });
       }
+      dropProgress=null;
       showProgress(`Добавлено файлов: ${added} из ${entries.length}`, 1);
       setExpanded(folderId, added <= 12);
       renderKb();
+      if (added) folderReceived(folderId);
       const msg = failureText(failed);
       if (msg) showBanner(msg);
       await sleep(700);
@@ -3671,7 +3597,12 @@
       if (e.target.closest('.kb-fhead')) {
         const on = !box.classList.contains('open');
         if (on) box.classList.add('animate');   // animate only a real user expand, never a re-render
+        const files=$('.kb-files',box);
+        const h=files.offsetHeight;
         box.classList.toggle('open', on);
+        if (!on && files.animate && !reduced && document.documentElement.dataset.motion!=='calm') {
+          files.animate([{display:'block',height:h+'px',opacity:1,overflow:'hidden'},{display:'block',height:'0px',opacity:0,overflow:'hidden'}],{duration:160,easing:'ease-out'});
+        }
         setExpanded(fid, on);
         paintMarks();
       }
@@ -3828,7 +3759,7 @@
     copy.title = 'Скопировать фрагмент';
     copy.setAttribute('aria-label', 'Скопировать фрагмент');
     copy.addEventListener('click', async () => {
-      await copyText(c.text);
+      if (!await copyText(c.text)) return toast('Не удалось скопировать. Попробуйте ещё раз.');
       copy.classList.add('done');
       copy.innerHTML = ICONS.check || ICONS.copy;
       setTimeout(() => { copy.classList.remove('done'); copy.innerHTML = ICONS.copy; }, 1400);
@@ -3907,9 +3838,13 @@
       renderViewerEdges();
     }
   }
-  async function openViewer(docId, quote) {
+  let viewRequest = 0;
+  async function openViewer(docId, quote, resumeIndex=null) {
+    const request = ++viewRequest;
     if (!docId) return toast('Документ не найден в библиотеке.');
-    const r = await call('document_view', docId, quote || null);
+    const r = resumeIndex == null ? await call('document_view',docId,quote || null)
+      : await call('document_view',docId,null,Math.max(0,resumeIndex-4),12);
+    if (request!==viewRequest) return;
     if (!r.ok) return toast(r.error);
     const d = r.data;
     V.docId = docId; V.start = d.start; V.end = d.end; V.total = d.total;
@@ -3926,7 +3861,8 @@
     v.classList.add('open');
     v.setAttribute('aria-hidden', 'false');
     setTimeout(() => {
-      const target = $('.v-chunk.target', body);
+      if (request!==viewRequest || !viewerOpen()) return;
+      const target = resumeIndex == null ? $('.v-chunk.target', body) : body.querySelector('[data-i="'+Number(resumeIndex)+'"]');
       if (target) {
         const mk = $('mark', target);
         (mk || target).scrollIntoView({ block: 'center', behavior: 'auto' });
@@ -3936,6 +3872,7 @@
     }, 120);
   }
   function closeViewer() {
+    ++viewRequest;
     const v = $('#viewer');
     v.classList.remove('open');
     v.setAttribute('aria-hidden', 'true');
@@ -4003,15 +3940,18 @@
     body.append(field, results);
     const input = $('input', field);
     results.append(emptyNote('Введите слово. Ищем во всех сессиях сразу.'));
+    const status = extraSearch(field, input);
     let timer = null, seq = 0;
     input.addEventListener('input', () => {
       clearTimeout(timer);
+      const my = ++seq, q = input.value.trim();
+      status.textContent = q ? 'Ищу…' : '';
+      results.replaceChildren();
+      if (!q) { results.append(emptyNote('Введите слово. Ищем во всех сессиях сразу.')); return; }
       timer = setTimeout(async () => {
-        const q = input.value.trim();
-        const my = ++seq;
-        if (!q) { results.replaceChildren(emptyNote('Введите слово. Ищем во всех сессиях сразу.')); return; }
         const r = await call('search_history', q);
-        if (my !== seq) return;
+        if (my !== seq || !field.isConnected) return;
+        status.textContent = r.ok && r.data.length ? 'Найдено: ' + r.data.length : '';
         results.replaceChildren();
         if (!r.ok) { results.append(emptyNote(r.error)); return; }
         if (!r.data.length) { results.append(emptyNote('Ничего не найдено.')); return; }
@@ -4031,6 +3971,7 @@
   async function buildMarks(body) {
     body.append(emptyNote('Загружаю…'));
     const r = await call('list_bookmarks');
+    if (S.side !== 'marks') return;
     body.replaceChildren();
     if (!r.ok) { body.append(emptyNote(r.error)); return; }
     if (!r.data.length) { body.append(emptyNote('Закладок пока нет. Под любым ответом есть кнопка «В закладки».')); return; }
@@ -4047,6 +3988,7 @@
       b.addEventListener('click', () => goToMessage(m.session_id, m.message_id));
       body.append(b);
     });
+    filterMarks(body, r.data);
   }
   async function buildStats(body) {
     body.append(emptyNote('Считаю…'));
@@ -4118,6 +4060,7 @@
         $('.rv-t', li).textContent = i.text;
         $('small', li).textContent = i.document || '';
         li.lastElementChild.textContent = i.times > 1 ? `×${i.times}` : '';
+        li.append(quickDraft('Повторить', 'check', i.text));
         ul.append(li);
       });
       body.append(ul);
@@ -4253,6 +4196,25 @@
       row.append(b);
     });
     composer.before(row);
+    const info = el('div','compose-info','<button class="a-tool" type="button">Проверить списком ↗</button><span></span>');
+    info.id='compose-info'; info.hidden=true;
+    composer.before(info);
+    info.firstElementChild.onclick=()=>{
+      const area=$('#batch-text');
+      if (area.value.trim() && area.value!==qInput.value) { toast('В списке уже есть черновик'); return; }
+      area.value=qInput.value; openBatch();
+    };
+    const hints = [PLACEHOLDERS.check,'Как витамин D связан с кальцием?','Что сказано о магнии в моих материалах?'];
+    let hint=0;
+    function nextExample(){
+      if (document.hidden || reduced || document.documentElement.dataset.motion==='calm' || qInput.value || activeRun() || S.mode!=='check' || S.batchOpen || document.activeElement===qInput) return;
+      qInput.placeholder=hints[++hint%hints.length];
+      qInput.animate?.([{opacity:.4},{opacity:1}],{duration:320});
+    }
+    const cycle = el('span','hint-cycle');
+    cycle.setAttribute('aria-hidden','true');
+    cycle.addEventListener('animationiteration',nextExample);
+    composer.append(cycle);
     qInput.addEventListener('input', syncClaimChips);
     qInput.addEventListener('focus', syncClaimChips);
     syncClaimChips();
@@ -5757,6 +5719,10 @@
   window.NutriChek = {
     onEvent(e) {
       if (!e) return;
+      if (e.event === 'doc_progress' && dropProgress && e.name === dropProgress.name && e.session_id === dropProgress.sid) {
+        const d=dropProgress;
+        showProgress(d.label,(d.i+Math.min(1,e.value))/d.total);
+      }
       if (e.event === 'scan') onScan(e);
       else if (e.event === 'update_progress') {
         const v = typeof e.value === 'number' ? e.value : (e.total ? e.done / e.total : 0);
@@ -5898,11 +5864,670 @@
     });
   }
 
+  function setupReading() {
+    const viewer = $('#viewer'), body = $('#viewer-body');
+    if (!viewer || $('#reading-nav')) return;
+    const full = () => !reduced && document.documentElement.dataset.motion !== 'calm';
+    const button = (label, run) => {
+      const b = el('button', 'v-tool');
+      b.type = 'button';
+      b.textContent = label;
+      b.addEventListener('click', run);
+      return b;
+    };
+    const recent = button('Продолжить чтение',()=>{
+      if (recent._doc) openViewer(recent._doc,null,recent._index);
+    });
+    recent.classList.add('reading-recent');
+    recent.hidden=true;
+    kbList.before(recent);
+    function showRecent(){
+      const [id,index]=store.get('nc-last-read','').split('/').map(Number);
+      const doc=S.documents.find(d=>d.id===id);
+      recent.hidden=!doc || !Number.isInteger(index) || index<0;
+      if (recent.hidden) return;
+      recent._doc=id; recent._index=index;
+      recent.textContent='Продолжить · '+doc.name;
+      recent.title='Продолжить чтение с фрагмента № '+(index+1);
+    }
+    new MutationObserver(showRecent).observe(kbList,{childList:true});
+    let lastChunk=null;
+    function remember(){
+      if (lastChunk && lastChunk.doc===V.docId) {
+        store.set('nc-last-read',lastChunk.doc+'/'+lastChunk.i);
+        showRecent();
+      }
+    }
+    window.addEventListener('pagehide',remember);
+    const nav = el('div', 'reading-nav');
+    nav.id = 'reading-nav';
+    const position = el('span', 'reading-position');
+    const track = el('div', 'reading-track', '<i></i><b></b><em></em>');
+    track.setAttribute('aria-hidden', 'true');
+    const quote = button('К цитате', () => jump(origin));
+    const saved = button('Закладка', () => jump(bookmark()));
+    nav.append(position, track, quote, saved);
+    body.before(nav);
+    const actions = el('div', 'reading-actions');
+    actions.setAttribute('role', 'group');
+    actions.setAttribute('aria-label', 'Действия с выделенным текстом');
+    actions.hidden = true;
+    body.after(actions);
+    const resume = el('div', 'reading-resume');
+    resume.hidden = true;
+    $('.dock-inner').prepend(resume);
+    let origin = null, selected = '', selectedIndex = null, frame = 0, pending = 0;
+    const key = () => 'nc-read-mark-' + V.docId;
+    function bookmark() {
+      const n = Number(store.get(key(), '-1'));
+      return Number.isInteger(n) && n >= 0 && n < V.total ? n : null;
+    }
+    const chunk = i => $('.v-chunk[data-i="' + i + '"]', body);
+    function refresh() {
+      frame = 0;
+      if (!viewerOpen() || !V.total) return;
+      const target = $('.v-chunk.target', body);
+      if (target) origin = target;
+      const box = body.getBoundingClientRect();
+      const center = (box.top + box.bottom) / 2;
+      const list = body.querySelectorAll('.v-chunk');
+      if (!list.length) return;
+      let a = 0, b = list.length - 1;
+      while (a < b) {
+        const mid = (a + b) >> 1;
+        if (list[mid].getBoundingClientRect().bottom < center) a = mid + 1;
+        else b = mid;
+      }
+      const i = Number(list[a].dataset.i);
+      lastChunk={doc:V.docId,i};
+      const pct = n => (100 * (n + .5) / V.total) + '%';
+      position.textContent = '№ ' + (i + 1) + ' / ' + V.total;
+      track.style.setProperty('--pos', pct(i));
+      track.style.setProperty('--start', 100 * V.start / V.total + '%');
+      track.style.setProperty('--end', 100 * V.end / V.total + '%');
+      quote.hidden = $('b', track).hidden = !origin;
+      if (origin) {
+        track.style.setProperty('--quote', pct(Number(origin.dataset.i)));
+        quote.title = 'К цитате во фрагменте № ' + (+origin.dataset.i + 1);
+      }
+      const mark = bookmark();
+      saved.hidden = mark === null;
+      if (mark !== null) saved.textContent = '★ № ' + (mark + 1);
+    }
+    function schedule() { if (!frame) frame = requestAnimationFrame(refresh); }
+    async function jump(where) {
+      if (where == null) return;
+      const id = ++pending;
+      const n = typeof where === 'number' ? where : Number(where.dataset.i);
+      let node = chunk(n);
+      if (node && origin && Number(origin.dataset.i) === n && node !== origin) {
+        node.replaceWith(origin);
+        node = origin;
+      }
+      if (!node) {
+        const r = await call('document_view', V.docId, null, Math.max(0, n - 4), 10);
+        if (id !== pending || !viewerOpen()) return;
+        if (!r.ok) return toast(r.error);
+        if (!r.data.chunks.some(c => c.i === n)) return toast('Фрагмент больше не найден.');
+        V.start = r.data.start;
+        V.end = r.data.end;
+        body.replaceChildren(...r.data.chunks.map((c, i) =>
+          origin && Number(origin.dataset.i) === c.i ? origin : chunkEl(c, null, i)));
+        renderViewerEdges();
+        node = chunk(n);
+      }
+      const to = $('mark', node) || node;
+      to.scrollIntoView({ block: 'center', behavior: full() ? 'smooth' : 'instant' });
+      if (full()) {
+        node.classList.remove('reading-flash');
+        void node.offsetWidth;
+        node.classList.add('reading-flash');
+      }
+      schedule();
+    }
+    function clearSelection() {
+      selected = '';
+      selectedIndex = null;
+      actions.hidden = !actions.classList.contains('speaking');
+      actions.classList.add('reading-audio-only');
+    }
+    function compose(mode) {
+      if (!selected) return;
+      if (activeRun() || S.batchOpen || S.picker) return toast('Сначала завершите текущую проверку.');
+      const text = (mode === 'explain' ? 'Объясни простыми словами: ' : '') + selected;
+      const next = qInput.value.trim() ? qInput.value + '\n' + text : text;
+      if (next.length > qInput.maxLength) return toast('Выделите фрагмент покороче. Лимит поля — ' + qInput.maxLength + ' знаков.');
+      const offset = body.scrollTop;
+      const name = $('#viewer-name').textContent;
+      const back = button('← К чтению · ' + name, () => {
+        if (sideOpen()) closeSide();
+        V.opener = qInput;
+        viewer.classList.add('open');
+        viewer.setAttribute('aria-hidden', 'false');
+        body.scrollTo({ top: offset, behavior: 'instant' });
+        focusBack($('#viewer-close'));
+        resume.hidden = true;
+      });
+      back.title = name;
+      const dismiss = button('×', () => { resume.hidden = true; });
+      dismiss.setAttribute('aria-label', 'Скрыть возврат к чтению');
+      resume.replaceChildren(back, dismiss);
+      resume.hidden = false;
+      window.getSelection()?.removeAllRanges();
+      closeViewer();
+      if (sideOpen()) closeSide();
+      setMode(mode);
+      qInput.value = next;
+      qInput.dispatchEvent(new Event('input', { bubbles: true }));
+      qInput.focus();
+    }
+    const mark = button('Закладка', () => {
+      if (selectedIndex === null) return;
+      const next = bookmark() === selectedIndex ? -1 : selectedIndex;
+      store.set(key(), String(next));
+      if (bookmark() !== (next < 0 ? null : next)) return toast('Не удалось сохранить закладку.');
+      toast(next < 0 ? 'Закладка снята' : 'Закладка на фрагменте № ' + (next + 1));
+      updateMark();
+      schedule();
+    });
+    function updateMark() {
+      const prev = bookmark();
+      mark.textContent = prev === selectedIndex ? 'Снять закладку' : prev === null ? 'Закладка' : 'Перенести закладку';
+      mark.title = 'Одна закладка на документ. На устройстве сохраняется только номер фрагмента.';
+    }
+    const voice = listenEl(() => selected, actions, 'Фрагмент');
+    actions.append(button('Объяснить', () => compose('explain')), button('Проверить', () => compose('check')),
+      button('Копировать', async () => toast(await copyText(selected) ? 'Скопировано' : 'Не удалось скопировать')),
+      mark, voice);
+    actions.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+    new MutationObserver(() => {
+      if (!selected && voice.dataset.state === 'idle') actions.hidden = true;
+    }).observe(voice, { attributes: true, attributeFilter: ['data-state'] });
+    document.addEventListener('selectionchange', () => {
+      if (!viewerOpen()) return;
+      const sel = window.getSelection();
+      if (!sel?.rangeCount || sel.isCollapsed) return clearSelection();
+      const range = sel.getRangeAt(0);
+      const textNode = n => (n.nodeType === 1 ? n : n.parentElement)?.closest('.v-text');
+      const start = textNode(range.startContainer);
+      if (!start || !body.contains(start) || start !== textNode(range.endContainer)) return clearSelection();
+      selected = sel.toString().replace(/\u00ad/g, '').trim();
+      if (!selected) return clearSelection();
+      selectedIndex = Number(start.closest('.v-chunk').dataset.i);
+      updateMark();
+      actions.classList.remove('reading-audio-only');
+      actions.hidden = false;
+    });
+    body.addEventListener('scroll', schedule, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(schedule).observe(body);
+    new MutationObserver(schedule).observe(body, { childList: true });
+    new MutationObserver(() => {
+      ++pending;
+      if (!viewerOpen()) {
+        remember();
+        if (tts.ctl?.owner === voice) ttsStop();
+        clearSelection();
+        return;
+      }
+      if (!resume.hidden) resume.hidden = true;
+      schedule();
+    }).observe(viewer, { attributes: true, attributeFilter: ['aria-hidden'] });
+    new MutationObserver(() => {
+      origin = $('.v-chunk.target', body);
+      resume.hidden = true;
+      schedule();
+    }).observe($('#viewer-name'), { childList: true });
+  }
+
+  function setupExtras() {
+    let active = null, timer;
+    const tip = el('div', 'source-peek');
+    tip.id = 'source-peek';
+    tip.hidden = true;
+    tip.setAttribute('role', 'tooltip');
+    document.body.append(tip);
+    function hide() {
+      clearTimeout(timer);
+      active?.removeAttribute('aria-describedby');
+      active = null;
+      tip.hidden = true;
+    }
+    async function show(button) {
+      const { getId, quote } = button._preview;
+      const id = getId();
+      if (!id) return;
+      const r = await call('document_view', id, quote);
+      if (!r.ok || !r.data || active !== button || !button.isConnected || viewerOpen()) return;
+      const d = r.data, hl = d.highlight;
+      const piece = hl && d.chunks.find(c => c.i === hl.chunk);
+      const title = el('strong'), excerpt = el('p');
+      title.textContent = d.name + (piece ? ' · ' + (piece.label || '№ ' + (piece.i + 1)) : '');
+      if (piece && hl.ranges?.length) {
+        const from = Math.max(0, hl.ranges[0][0] - 78);
+        const to = Math.min(piece.text.length, from + 320);
+        if (from) excerpt.append('…');
+        appendRanged(excerpt, piece.text, from, to, hl.ranges);
+        if (to < piece.text.length) excerpt.append('…');
+      } else excerpt.textContent = quote.slice(0, 300) + (quote.length > 300 ? '…' : '');
+      tip.replaceChildren(title, excerpt);
+      tip.hidden = false;
+      button.setAttribute('aria-describedby', tip.id);
+      const rect = button.getBoundingClientRect(), box = tip.getBoundingClientRect();
+      const scale = box.width / tip.offsetWidth || 1;
+      const x = Math.max(8, Math.min(rect.left, innerWidth - box.width - 8));
+      const y = rect.top > box.height + 16 ? rect.top - box.height - 8 : Math.min(innerHeight - box.height - 8, rect.bottom + 8);
+      tip.style.left = x / scale + 'px';
+      tip.style.top = Math.max(8, y) / scale + 'px';
+    }
+    function enter(e) {
+      const button = e.target.closest?.('.has-preview');
+      if (!button || active === button || e.pointerType === 'touch') return;
+      hide();
+      active = button;
+      timer = setTimeout(() => show(button), 360);
+    }
+    function leave(e) {
+      if (active && active.contains(e.target) && !active.contains(e.relatedTarget)) hide();
+    }
+    document.addEventListener('pointerover', enter);
+    document.addEventListener('focusin', enter);
+    document.addEventListener('pointerout', leave);
+    document.addEventListener('focusout', leave);
+    document.addEventListener('scroll', hide, true);
+    document.addEventListener('click', hide, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+    window.addEventListener('resize', hide);
+  }
+  function sourcePreview(b, getId, quote) {
+    if (!quote) return;
+    b._preview = { getId, quote };
+    b.classList.add('has-preview');
+    b.removeAttribute('title');
+  }
+  function extraDraft(mode, text) {
+    if (activeRun() || S.batchOpen || S.picker) return toast('Сначала завершите текущую проверку.');
+    const value = qInput.value.trim() ? qInput.value + '\n' + text : text;
+    if (value.length > qInput.maxLength) return toast('Не хватает места в черновике. Лимит — ' + qInput.maxLength + ' знаков.');
+    if (sideOpen()) closeSide();
+    setMode(mode);
+    qInput.value = value;
+    qInput.dispatchEvent(new Event('input', { bubbles: true }));
+    qInput.focus();
+    qInput.setSelectionRange(value.length, value.length);
+  }
+  function quickDraft(label, mode, text) {
+    const b = el('button', 'quick-draft');
+    b.type = 'button';
+    b.textContent = label;
+    b.title = 'Добавить в поле ввода без отправки';
+    b.addEventListener('click', () => extraDraft(mode, text));
+    return b;
+  }
+  function quickAnswers(wrap, m, qText, quote) {
+    if (m.kind === 'batch') return;
+    const topic = String(qText || quote || m.text || '').trim();
+    if (!topic) return;
+    const row = el('div', 'quick-answers');
+    const mode = m.kind === 'chat' ? 'chat' : 'explain';
+    row.append(quickDraft('Объяснить проще', mode, 'Объясни простыми словами: ' + topic),
+      quickDraft('Привести пример', mode, 'Приведи пример по теме «' + topic + '».'));
+    if (quote) row.append(quickDraft('Проверить цитату', 'check', quote));
+    else if (qText && m.verdict) row.append(quickDraft('Исправить утверждение', 'check', qText));
+    wrap.append(row);
+  }
+  function extraSearch(field, input) {
+    const clear = el('button', 'search-clear', '×');
+    clear.type = 'button';
+    clear.hidden = true;
+    clear.setAttribute('aria-label', 'Очистить поиск');
+    clear.title = 'Очистить поиск';
+    clear.addEventListener('click', () => {
+      input.value = '';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    });
+    input.addEventListener('input', () => { clear.hidden = !input.value; });
+    field.append(clear);
+    const status = el('div', 'search-count');
+    status.setAttribute('role', 'status');
+    field.after(status);
+    return status;
+  }
+  function filterMarks(body, data) {
+    const field = el('div', 'field search-field', '<input type="text" placeholder="Поиск по закладкам и заметкам" aria-label="Поиск по закладкам" autocomplete="off">');
+    body.prepend(field);
+    const input = $('input', field), status = extraSearch(field, input);
+    const norm = s => s.toLowerCase().replace(/ё/g, 'е').replace(/\u00ad/g, '');
+    const rows = Array.from(body.querySelectorAll('.mark-item'), (node, i) => {
+      const m = data[i], a = m.answer || {};
+      return { node, text: norm([m.session_title, m.note, m.question, a.text, a.document, answerText(a, null)].join(' ')) };
+    });
+    const update = () => {
+      const words = norm(input.value).split(/\s+/).filter(Boolean);
+      let n = 0;
+      rows.forEach(row => {
+        row.node.hidden = !words.every(w => row.text.includes(w));
+        if (!row.node.hidden) n++;
+      });
+      status.textContent = n ? 'Показано ' + n + ' из ' + rows.length : 'Совпадений нет. Попробуйте другое слово.';
+    };
+    input.addEventListener('input', update);
+    update();
+  }
+
+  // Speech player. The timeline is text-based because future clips have no duration yet.
+  let voiceBar;
+  function setupPlayer() {
+    const bar = voiceBar = el('section', 'voice-bar');
+    bar.setAttribute('aria-label', 'Озвучка ответа');
+    bar.hidden = true;
+    $('#dock .dock-inner').prepend(bar);
+    function button(name, icon, title, action) {
+      const b = el('button', 'vp-' + name, icon);
+      b.type = 'button';
+      b.title = title;
+      b.setAttribute('aria-label', title);
+      b.onclick = () => { if (tts.ctl) action(tts.ctl, b); };
+      bar.append(b);
+      return b;
+    }
+    button('toggle', ICONS.pause, 'Пауза', c => ttsPauseToggle(c));
+    button('back', '−10', 'Назад примерно на 10 секунд', c => voiceSkip(c, -1));
+    const track = el('div', 'vp-track', '<div class="vp-caption"></div><div class="vp-wave" aria-hidden="true"></div><input type="range" min="0" max="1000" step="1" value="0" aria-label="Позиция в тексте ответа">');
+    bar.append(track);
+    const slider = $('input', track);
+    slider.oninput = () => {
+      if (!tts.ctl) return;
+      tts.ctl.scrub = slider.value / 1000;
+      voicePaint(tts.ctl);
+    };
+    slider.onchange = () => {
+      const c = tts.ctl;
+      if (!c) return;
+      c.scrub = null;
+      voiceSeek(c, slider.value / 1000);
+    };
+    slider.onpointercancel = () => { if (tts.ctl) tts.ctl.scrub = null; };
+    button('next', '+10', 'Вперёд примерно на 10 секунд', c => voiceSkip(c, 1));
+    button('rate', '1×', 'Изменить скорость', c => {
+      $('.a-rate', c.owner).click();
+      voicePaint(c);
+    });
+    button('follow', svg('<path d="M4 8V4h4m8 0h4v4M4 16v4h4m8 0h4v-4M7 10h10M7 14h7"/>'), 'Следовать за голосом', c => {
+      c.follow = !c.follow;
+      c.lastWord = null;
+      voicePaint(c);
+    });
+    button('mini', ICONS.chevron, 'Свернуть плеер', (_, b) => {
+      const mini = bar.classList.toggle('compact');
+      b.title = mini ? 'Развернуть плеер' : 'Свернуть плеер';
+      b.setAttribute('aria-label', b.title);
+      b.setAttribute('aria-expanded', String(!mini));
+      store.set('nc-voice-mini', mini ? '1' : '0');
+    });
+    button('stop', ICONS.stop, 'Завершить озвучку', c => { ttsStop(); focusBack($('.a-listen-main', c.owner)); });
+    const pauseFollow = () => {
+      const c = tts.ctl;
+      if (c && c.follow) { c.follow = false; voicePaint(c); }
+    };
+    for (const type of ['wheel', 'touchstart', 'pointerdown']) $('#thread-wrap').addEventListener(type, pauseFollow, { passive: true });
+  }
+  function voiceTokens(text) { return [...text.matchAll(/[\p{L}\p{N}]+/gu)]; }
+  function voiceMap(c) {
+    const root = c.owner.closest('.msg');
+    if (!root || !window.Highlight || !window.CSS?.highlights) return;
+    const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const tokens = [];
+    while (nodes.nextNode()) {
+      const n = nodes.currentNode;
+      if (n.parentElement.closest('button,.a-tools,script,style,[hidden]')) continue;
+      for (const token of voiceTokens(n.data)) tokens.push({ n, token });
+    }
+    let i = 0;
+    for (const word of c.words) {
+      for (let j = i; j < Math.min(i + 22, tokens.length); j++) {
+        const { n, token } = tokens[j];
+        if (token[0].toLowerCase() !== word[0].toLowerCase()) continue;
+        word.node = n; word.start = token.index; i = j + 1; break;
+      }
+    }
+  }
+  function voiceOpen(c, cloud) {
+    c.cloud = cloud;
+    if (!cloud) c.chunks = ttsSmallPieces(c.chunks);
+    c.text = c.chunks.join(' ');
+    c.words = voiceTokens(c.text);
+    c.offsets = [];
+    let offset = 0;
+    for (const chunk of c.chunks) { c.offsets.push(offset); offset += chunk.length + 1; }
+    c.run = 0; c.position = 0; c.urls = new Set(); c.follow = true;
+    voiceMap(c);
+    voiceBar.hidden = false;
+    const mini = store.get('nc-voice-mini', '0') === '1';
+    voiceBar.classList.toggle('compact', mini);
+    const fold = $('.vp-mini', voiceBar);
+    fold.title = mini ? 'Развернуть плеер' : 'Свернуть плеер';
+    fold.setAttribute('aria-label', fold.title);
+    fold.setAttribute('aria-expanded', String(!mini));
+    const wave = $('.vp-wave', voiceBar);
+    wave.replaceChildren();
+    // Text density per bucket, not fabricated sound amplitude.
+    for (let i = 0; i < 64; i++) {
+      const s = c.text.slice(Math.floor(i*c.text.length/64), Math.ceil((i+1)*c.text.length/64));
+      const tick = el('i');
+      tick.style.height = 20 + 75 * s.replace(/[^\p{L}\p{N}]/gu,'').length / Math.max(1,s.length) + '%';
+      tick.style.setProperty('--shift', i*100 + '%');
+      wave.append(tick);
+    }
+    voicePaint(c);
+    voicePlay(c, 0);
+  }
+  function voicePaint(c) {
+    if (c.dead || !c.words) return;
+    const bar = voiceBar;
+    const frac = c.scrub ?? c.position / Math.max(1,c.text.length);
+    const pos = Math.floor(frac*c.text.length);
+    const slider = $('input', bar);
+    if (c.scrub == null) slider.value = Math.round(frac*1000);
+    const percent = Math.round(frac*100) + '%';
+    slider.setAttribute('aria-valuetext', percent + ' ответа');
+    bar.style.setProperty('--played', (100*frac) + '%');
+    const toggle = $('.vp-toggle', bar);
+    if (bar.dataset.state !== c.state) {
+      bar.dataset.state = c.state;
+      toggle.innerHTML = c.paused ? ICONS.play : ICONS.pause;
+      toggle.disabled = c.state === 'loading';
+      toggle.title = toggle.disabled ? 'Подготовка озвучки' : c.paused ? 'Продолжить' : 'Пауза';
+      toggle.setAttribute('aria-label', toggle.title);
+    }
+    $('.vp-follow', bar).setAttribute('aria-pressed', String(c.follow));
+    $('.vp-rate', bar).textContent = ttsRateText(ttsRate());
+    const word = c.words.findLast(w => w.index <= pos) || c.words[0];
+    const caption = $('.vp-caption', bar);
+    const prefix = c.scrub != null ? 'Переход' : c.state === 'loading' ? 'Готовлю' : c.paused ? 'Пауза' : c.cloud ? '≈ По тексту' : 'Чтение';
+    const remaining = c.i===c.chunks.length-1 && Number.isFinite(c.audio?.duration)
+      ? Math.ceil(Math.max(0,c.audio.duration-c.audio.currentTime)/ttsRate()) : null;
+    const time = remaining==null ? '' : ' · −'+Math.floor(remaining/60)+':'+String(remaining%60).padStart(2,'0');
+    caption.textContent = prefix + time + ' · ' + percent + '   ' + c.text.slice(word?.index ?? pos, (word?.index ?? pos)+100);
+    if (c.scrub != null || !word || c.lastWord === word) return;
+    c.lastWord = word;
+    window.CSS?.highlights?.delete('nc-voice');
+    if (!word.node?.isConnected || word.start + word[0].length > word.node.length) return;
+    const range = document.createRange();
+    range.setStart(word.node, word.start);
+    range.setEnd(word.node, word.start + word[0].length);
+    CSS.highlights.set('nc-voice', new Highlight(range));
+    if (c.follow) {
+      const wrap = $('#thread-wrap'), box = wrap.getBoundingClientRect(), r = range.getBoundingClientRect();
+      if (r.height && (r.top < box.top + 16 || r.bottom > box.bottom - 20)) {
+        wrap.scrollBy({top: (r.top - box.top - box.height*.4) * wrap.offsetHeight / box.height, behavior: reduced ? 'instant' : 'smooth'});
+      }
+    }
+  }
+  function voicePosition(c, pos) {
+    c.position = pos;
+    c.set(c.state, pos / Math.max(1,c.text.length));
+  }
+  function voiceCancel(c) {
+    c.run++;
+    if (c.audio) {
+      const a = c.audio;
+      c.audio = null;
+      a.onended = a.onerror = a.ontimeupdate = a.onloadedmetadata = null;
+      a.pause(); a.removeAttribute('src'); a.load();
+    }
+    if (c.utterance) {
+      c.utterance.onstart = c.utterance.onboundary = c.utterance.onend = c.utterance.onerror = null;
+      c.utterance = null;
+      window.speechSynthesis.cancel();
+    }
+  }
+  function voiceClose(c) {
+    voiceCancel(c);
+    for (const url of c.urls) URL.revokeObjectURL(url);
+    c.urls.clear();
+    window.CSS?.highlights?.delete('nc-voice');
+    voiceBar.hidden = true;
+    $('.vp-caption', voiceBar).textContent = '';
+  }
+  function voiceSkip(c, direction) {
+    const charsPerSec = c.audio?.duration ? c.chunks[c.i].length / c.audio.duration : 14;
+    voiceSeek(c, (c.position + direction * 10 * charsPerSec) / Math.max(1,c.text.length));
+  }
+  function voiceSeek(c, fraction) {
+    let pos = Math.max(0, Math.min(c.text.length-1, Math.floor(fraction*c.text.length)));
+    if (!c.cloud) pos = c.words.findLast(w => w.index <= pos)?.index ?? 0;
+    if (c.paused) { voiceCancel(c); c.pending = pos; voicePosition(c, pos); return; }
+    voicePlay(c, pos);
+  }
+  async function voicePlay(c, pos) {
+    voiceCancel(c);
+    const run = c.run;
+    const valid = () => !c.dead && c.run === run;
+    const fail = err => { if (valid()) ttsFail(c, err?.message || 'Не удалось воспроизвести звук.'); };
+    const start = () => {
+      if (!valid()) return;
+      if (!c.started) { c.started = true; announce('Озвучка началась'); }
+      c.set('playing', c.position / Math.max(1,c.text.length));
+    };
+    try {
+      if (!c.chunks.length) return ttsStop();
+      const i = c.i = Math.max(0, c.offsets.findLastIndex(x => x <= pos));
+      const base = c.offsets[i], text = c.chunks[i], offset = Math.min(pos-base, Math.max(0,text.length-1));
+      const next = () => {
+        if (!valid()) return;
+        if (i + 1 >= c.chunks.length) return ttsStop();
+        voicePlay(c, c.offsets[i+1]);
+      };
+      c.position = pos;
+      c.set('loading', pos / Math.max(1,c.text.length));
+      if (c.cloud) {
+        const current = ttsFetch(c, i);
+        if (i+1 < c.chunks.length) ttsFetch(c, i+1);
+        const url = await current;
+        if (!valid()) return;
+        const a = c.audio = new Audio();
+        a.onerror = fail;
+        a.onended = next;
+        a.ontimeupdate = () => {
+          if (valid() && Number.isFinite(a.duration) && a.duration > 0) voicePosition(c, base + text.length*a.currentTime/a.duration);
+        };
+        a.onloadedmetadata = () => {
+          if (!valid()) return;
+          if (offset && Number.isFinite(a.duration)) a.currentTime = a.duration * offset / text.length;
+          a.playbackRate = ttsRate();
+          a.play().then(start, fail);
+        };
+        a.preload = 'auto'; a.src = url;
+      } else {
+        if (!window.speechSynthesis) return ttsFail(c, 'Встроенная озвучка недоступна.');
+        const voice = c.voice || await ttsRuVoice();
+        if (!valid()) return;
+        if (!voice) return ttsFail(c, 'Добавьте русский голос в настройках Windows или выберите модель озвучки.');
+        c.voice = voice;
+        const u = c.utterance = new SpeechSynthesisUtterance(text.slice(offset));
+        u.voice = voice; u.lang = voice.lang; u.rate = ttsRate();
+        u.onstart = start;
+        u.onboundary = e => { if (valid()) voicePosition(c, base + offset + e.charIndex); };
+        u.onend = next; u.onerror = fail;
+        window.speechSynthesis.resume();
+        window.speechSynthesis.speak(u);
+      }
+    } catch (e) { fail(e); }
+  }
+
+  function setupEmblem() {
+    const thread = $('#thread'), bg = $('#bg'), composer = $('#composer');
+    if (!thread || !bg || !composer || $('.nc-daylight', bg)) return;
+    const light = el('div', 'nc-daylight');
+    bg.append(light);
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    let seal, frame = 0, x = 0, y = 0;
+    const still = () => media.matches || ['off','calm'].includes(document.documentElement.dataset.motion);
+    function syncSeal() {
+      const empty = $('.empty-state', thread);
+      const state = document.hidden || still() ? 'quiet' : $('.waiting', thread) ? 'thinking' :
+        !empty ? 'reading' : composer.classList.contains('has-text') ? 'writing' : 'welcome';
+      light.dataset.light = state;
+      if (!empty) { seal = null; return; }
+      seal = $('.nc-seal', empty);
+      if (!seal) {
+        const daily = $('.gi, .ring', empty);
+        if (!daily) return;
+        seal = el('div', 'nc-seal');
+        seal.setAttribute('aria-hidden', 'true');
+        daily.before(seal);
+        seal.innerHTML = '<svg class="nc-bough" viewBox="0 0 124 110" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path opacity=".36" stroke-width="1.5" d="M37 9C-8 29 5 97 55 100M86 10C117 26 122 67 92 90"/>' +
+          '<g class="nc-leaf"><path fill="currentColor" stroke="none" d="M62 99C63 84 80 88 88 78C90 93 79 103 62 99Z"/>' +
+          '<path stroke-width="2.7" d="M43 87Q54 91 62 100"/><path stroke="var(--bg)" stroke-width="1.8" d="M63 99Q74 94 81 87"/></g>' +
+          '<circle cx="45" cy="6" r="2" fill="currentColor"/><circle cx="79" cy="7" r="2" fill="currentColor"/></svg>';
+        seal.append(daily);
+      }
+      seal.dataset.light = state;
+      if (state !== 'welcome') seal.style.removeProperty('--lean');
+    }
+    function tilt() {
+      frame = 0;
+      if (seal?.dataset.light !== 'welcome') return;
+      seal.style.setProperty('--lean', 'translate(' + x*3 + 'px,' + y*2 + 'px) rotate(' + x*4 + 'deg)');
+    }
+    window.addEventListener('pointermove', e => {
+      if (e.pointerType === 'touch' || seal?.dataset.light !== 'welcome') return;
+      x = 2*e.clientX/innerWidth - 1; y = 2*e.clientY/innerHeight - 1;
+      if (!frame) frame = requestAnimationFrame(tilt);
+    }, { passive: true });
+    document.documentElement.addEventListener('pointerleave', () => { x = y = 0; tilt(); });
+    const observe = new MutationObserver(syncSeal);
+    observe.observe(thread, {childList:true});
+    observe.observe(composer, {attributes:true, attributeFilter:['class']});
+    observe.observe(document.documentElement, {attributes:true, attributeFilter:['data-motion']});
+    media.addEventListener('change', syncSeal);
+    document.addEventListener('visibilitychange', syncSeal);
+    syncSeal();
+  }
+
   async function init() {
+    setupPlayer();
     fillIcons();
     applyScale(parseFloat(store.get('nc-scale', '1')) || 1, true);
     bindScrollers();
     bindStatic();
+    setupReading();
+    setupExtras();
+    setupEmblem();
+    const composer=$('#composer');
+    let hoverFrame=0;
+    composer.addEventListener('pointermove',e=>{
+      if(reduced || document.documentElement.dataset.motion==='calm' || hoverFrame || e.pointerType==='touch') return;
+      hoverFrame=requestAnimationFrame(()=>{
+        hoverFrame=0;
+        const rect=composer.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        composer.style.setProperty('--mx', (e.clientX-rect.left)*composer.offsetWidth/rect.width+'px');
+        composer.style.setProperty('--my', (e.clientY-rect.top)*composer.offsetHeight/rect.height+'px');
+      });
+    },{passive:true});
     initResizers();
     initDockVars();
     initHyphenation();

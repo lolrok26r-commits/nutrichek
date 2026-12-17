@@ -10,6 +10,7 @@
     html[data-theme="dark"] { background: #0E1117; color-scheme: dark; }
   </style>
   <script src="boot.js?v=1.4.0"></script>
+  <script src="motion.js?v=1.4.0"></script>
   <script>
     /* Apply the saved theme before the first paint, so there is no flash. */
     try { if (localStorage.getItem('nc-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
@@ -20,6 +21,8 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css?v=1.4.0">
   <link rel="stylesheet" href="fx.css?v=1.4.0">
+  <link rel="stylesheet" href="reading.css?v=1.4.0">
+  <link rel="stylesheet" href="motion.css?v=1.4.0">
 </head>
 <body>
   <div id="bg" aria-hidden="true">
@@ -233,6 +236,15 @@
 
       <div class="divider"><b class="dot"></b><span>Интерфейс</span></div>
       <div class="set-group">
+        <div class="set-row">
+          <div class="lbl" id="motion-title">Эффекты интерфейса</div>
+          <div id="motion-options" role="radiogroup" aria-labelledby="motion-title" aria-describedby="motion-hint">
+            <label><input type="radio" name="nc-motion" value="normal">Обычные</label>
+            <label><input type="radio" name="nc-motion" value="calm">Спокойные</label>
+            <label><input type="radio" name="nc-motion" value="off">Отключены</label>
+          </div>
+          <p class="hint" id="motion-hint" aria-live="polite"></p>
+        </div>
         <div class="set-row">
           <div class="range-head">
             <label class="lbl" for="scale-input">Размер интерфейса</label>

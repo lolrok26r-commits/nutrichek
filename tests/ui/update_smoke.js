@@ -41,10 +41,14 @@ async function boot(mode) {
   return { w, d: w.document, errors, animations, calls };
 }
 
+async function awaitUpdate(t) {
+  const end = Date.now()+5000;
+  while (!t.d.querySelector('#update-cta') && Date.now()<end) await sleep(30);
+}
 (async () => {
   /* 1. normal motion: the comet */
   let t = await boot({});
-  await sleep(1450);                                                   // the app asks for updates after one second
+  await awaitUpdate(t); await sleep(160);                                                   // the app asks for updates after one second
   let cta = t.d.querySelector('#update-cta');
   ok('an update found at start puts the button in the top bar', !!cta && cta.parentElement.classList.contains('topbar-right'));
   ok('while the comet flies the button is hidden and takes no room', cta.classList.contains('pre'));
@@ -76,7 +80,7 @@ async function boot(mode) {
 
   /* 4. reduce motion: nothing flies, the button just fades in */
   t = await boot({ reduced: true });
-  await sleep(1300);
+  await awaitUpdate(t); await sleep(150);
   cta = t.d.querySelector('#update-cta');
   ok('reduce motion: the button is there at once, not hidden', !!cta && !cta.classList.contains('pre'));
   ok('reduce motion: no comet, no sparks', !t.d.querySelector('.upd-fx') && t.d.querySelectorAll('.upd-spark').length === 0);
@@ -87,14 +91,14 @@ async function boot(mode) {
 
   /* 5. no animation support at all: the button must still appear */
   t = await boot({ withAnimate: false });
-  await sleep(1300);
+  await awaitUpdate(t); await sleep(150);
   cta = t.d.querySelector('#update-cta');
   ok('without the animation API the button still appears', !!cta && !cta.classList.contains('pre') && t.errors.length === 0);
   t.w.close();
 
   /* 6. the old stage-light version can still be chosen */
   t = await boot({ classic: true });
-  await sleep(1400);
+  await awaitUpdate(t); await sleep(180);
   ok('classic mode: the stage lights come on, not the comet', !!t.d.querySelector('.spots') && !t.d.querySelector('.upd-orb'));
   t.w.close();
 

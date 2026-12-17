@@ -1,7 +1,17 @@
 /* NutriChek — fx.js: water scrollbars with smooth wheel, scroll-to-bottom, slider jelly, ripples. Loaded after app.js. */
 (function () {
   'use strict';
-  var reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var motionQuery = matchMedia('(prefers-reduced-motion: reduce)'), reduced;
+  function syncMotion() {
+    reduced = motionQuery.matches || document.documentElement.dataset.motion === 'off';
+    if (reduced) {
+      document.querySelectorAll('.rip-clip, .theme-wave').forEach(function (n) { n.remove(); });
+      document.querySelectorAll('.kb-eye.hint').forEach(function (n) { n.classList.remove('hint'); });
+    }
+  }
+  syncMotion();
+  motionQuery.addEventListener('change', syncMotion);
+  new MutationObserver(syncMotion).observe(document.documentElement, { attributes: true, attributeFilter: ['data-motion'] });
   var layer = document.createElement('div');
   layer.id = 'wsb-layer';
   document.body.appendChild(layer);
@@ -167,30 +177,37 @@
   }
 
   /* water ripple on buttons */
-  if (!reduced) {
-    document.addEventListener('pointerdown', function (e) {
-      var h = e.target.closest && e.target.closest('.btn, .icon-btn, .mode, .gear');
-      if (!h || h.id === 'dl-btn' || h.disabled) return;
-      var cs = getComputedStyle(h), r = h.getBoundingClientRect(), s = r.width / (h.offsetWidth || r.width) || 1;
-      var size = Math.max(r.width, r.height) * 2 / s;
-      var dot = document.createElement('span');
-      dot.className = 'rip';
-      dot.style.cssText = 'width:' + size + 'px;height:' + size + 'px;left:' + ((e.clientX - r.left) / s - size / 2) + 'px;top:' + ((e.clientY - r.top) / s - size / 2) + 'px';
-      var oldPos = h.style.position, oldOv = h.style.overflow;
-      if (cs.position === 'static') h.style.position = 'relative';
-      h.style.overflow = 'hidden';
-      h.appendChild(dot);
-      setTimeout(function () { dot.remove(); h.style.position = oldPos; h.style.overflow = oldOv; }, 720);
-    }, true);
-  }
+  document.addEventListener('pointerdown', function (e) {
+    if (reduced || e.button !== 0 || !e.isPrimary) return;
+    var h = e.target.closest && e.target.closest('.btn, .icon-btn, .mode, .gear');
+    if (!h || h.id === 'dl-btn' || h.matches(':disabled, [aria-disabled="true"]')) return;
+    var r = h.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    var x = clamp((e.clientX - r.left) / r.width, 0, 1);
+    var y = clamp((e.clientY - r.top) / r.height, 0, 1);
+    var size = 2 * Math.hypot(Math.max(x, 1 - x) * h.clientWidth, Math.max(y, 1 - y) * h.clientHeight);
+    var prev = h.querySelector(':scope > .rip-clip');
+    if (prev) prev.remove();
+    var clip = document.createElement('span'), dot = document.createElement('span');
+    clip.className = 'rip-clip';
+    clip.setAttribute('aria-hidden', 'true');
+    dot.className = 'rip';
+    dot.style.cssText = 'width:' + size + 'px;height:' + size + 'px;left:' + x * 100 + '%;top:' + y * 100 + '%';
+    clip.appendChild(dot);
+    h.appendChild(clip);
+    function clearRipple() { clearTimeout(timer); clip.remove(); }
+    var timer = setTimeout(clearRipple, 1000);
+    dot.addEventListener('animationend', clearRipple);
+    dot.addEventListener('animationcancel', clearRipple);
+  }, true);
 
   /* a soft wave of the new theme spreads from the toggle while the background and the colours change */
   var tt = document.getElementById('theme-toggle'), ttClick = 0;
-  if (tt && !reduced) {
+  if (tt) {
     tt.addEventListener('click', function () { ttClick = performance.now(); }, true);   // capture: runs before the app switches the theme
     new MutationObserver(function () {
       document.querySelectorAll('.empty-state').forEach(function (e) { e.classList.add('reveal-skip'); });   // one big animation at a time
-      if (performance.now() - ttClick > 800) return;
+      if (reduced || performance.now() - ttClick > 800) return;
       var r = tt.getBoundingClientRect(), dark = document.documentElement.dataset.theme === 'dark';
       var w = document.createElement('div');
       w.className = 'theme-wave';
@@ -204,13 +221,13 @@
 
   /* the first time, the eye of a folder pulses softly, so that one notices it can be pressed */
   var kbl = document.getElementById('kb-list');
-  if (kbl && !reduced) {
+  if (kbl) {
     var hinted = false;
     try { hinted = !!localStorage.getItem('nc-eye-hint'); } catch (e) { /* storage is optional */ }
     if (!hinted) {
       var tryHint = function () {
         var eye = kbl.querySelector('.kb-eye');
-        if (!eye || eye._hint) return;
+        if (reduced || !eye || eye._hint) return;
         eye._hint = true;
         eye.classList.add('hint');
         var stop = function () { eye.classList.remove('hint'); try { localStorage.setItem('nc-eye-hint', '1'); } catch (e) { /* optional */ } };

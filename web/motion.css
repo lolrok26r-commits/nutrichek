@@ -1,0 +1,26 @@
+#motion-options { display: flex; flex-wrap: wrap; gap: 6px; }
+#motion-options label {
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  flex: 1 0 auto; padding: 8px 6px; font-size: 13px;
+  border: 1px solid var(--line, #8885); border-radius: 12px; cursor: pointer;
+}
+#motion-options input { margin: 0; accent-color: var(--accent, #198262); }
+#motion-options label:has(:checked) { border-color: var(--accent, #198262); font-weight: 700; }
+#motion-options label:has(:disabled) { cursor: default; }
+html:is([data-motion="calm"], [data-motion="off"]) :is(.rip, .theme-wave) { display: none !important; }
+html:is([data-motion="calm"], [data-motion="off"]),
+html:is([data-motion="calm"], [data-motion="off"]) :is(*, #app),
+html:is([data-motion="calm"], [data-motion="off"]) *::before,
+html:is([data-motion="calm"], [data-motion="off"]) *::after {
+  scroll-behavior: auto !important;
+  /* Keep animationend and transitionend cleanup handlers working. */
+  animation-duration: .01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-delay: 0s !important;
+  transition-duration: .01ms !important;
+}
+html[data-motion="calm"] :is(button, a, input, textarea, label, .btn, #theme-toggle) {
+  transition-property: color, background-color, border-color, opacity !important;
+  transition-duration: 120ms !important;
+}

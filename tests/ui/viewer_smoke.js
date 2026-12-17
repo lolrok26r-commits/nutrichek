@@ -64,7 +64,8 @@ const strip = (t) => t.replace(/\u00AD/g, '');
 const text = (n) => strip(n.textContent).replace(/\s+/g, ' ').trim();
 
 (async () => {
-  await sleep(1400);
+  const deadline = Date.now() + 5000;
+  while (!calls.some(([name]) => name === 'balance') && Date.now() < deadline) await sleep(50);
   /* 1. the messages sit above the input bar */
   const dock = d.querySelector('#dock');
   dock.getBoundingClientRect = () => ({ top: 560, left: 280, width: 700, height: 130, right: 980, bottom: 690, x: 280, y: 560 });
@@ -79,7 +80,7 @@ const text = (n) => strip(n.textContent).replace(/\s+/g, ' ').trim();
   /* 1b. balance only in the settings; hyphens in names */
   ok('the balance chip is no longer in the top bar', !d.querySelector('.topbar #balance-chip') && !d.querySelector('.topbar-right #balance-chip'));
   ok('it is in the settings, in its own row', !!d.querySelector('#settings #balance-row #balance-chip'));
-  ok('the row shows the balance once the service answered', !d.querySelector('#balance-row').hidden && /1.234,50/.test(d.querySelector('#balance-chip').textContent.replace(/\s/g, ' ')));
+  ok('the row shows the balance once the service answered', !d.querySelector('#balance-row').hidden && text(d.querySelector('#balance-chip')) === '1 234,50 ₽');
   const title2 = d.querySelector('.session[data-id="s2"] .s-title');
   ok('a long word in a title gets syllable break points (soft hyphens), never letter breaks', /\u00AD/.test(title2.textContent) && strip(title2.textContent) === LONG_TITLE);
   ok('the break points follow the rules (мо-ни-то-рин-го-вой, not «мониторинговой» cut anywhere)', strip(title2.textContent) === LONG_TITLE && title2.textContent.split('\u00AD').every((p) => p.replace(/[^а-яё]/gi, '').length >= 0));
@@ -138,10 +139,11 @@ const text = (n) => strip(n.textContent).replace(/\s+/g, ' ').trim();
   ok('a fragment without breaks is one paragraph', chunks[0].querySelectorAll('.v-p').length === 1);
 
   /* 4. tools */
-  ok('font size buttons and the progress line exist', d.querySelectorAll('.v-tool').length === 2 && !!d.querySelector('.v-progress i'));
-  d.querySelectorAll('.v-tool')[1].click();
+  ok('reading map and voice for selected text exist', !!d.querySelector('.reading-track') && !!d.querySelector('.reading-actions .a-listen'));
+  ok('font size buttons and the progress line exist', d.querySelectorAll('.v-tools .v-tool').length === 2 && !!d.querySelector('.v-progress i'));
+  d.querySelectorAll('.v-tools .v-tool')[1].click();
   ok('A+ makes the text bigger and remembers it', d.querySelector('#viewer').style.getPropertyValue('--v-size') === '17.5px' && w.localStorage.getItem('nc-v-size') === '17.5');
-  d.querySelectorAll('.v-tool')[0].click(); d.querySelectorAll('.v-tool')[0].click(); d.querySelectorAll('.v-tool')[0].click(); d.querySelectorAll('.v-tool')[0].click();
+  d.querySelectorAll('.v-tools .v-tool')[0].click(); d.querySelectorAll('.v-tools .v-tool')[0].click(); d.querySelectorAll('.v-tools .v-tool')[0].click(); d.querySelectorAll('.v-tools .v-tool')[0].click();
   ok('A− stops at the smallest size', d.querySelector('#viewer').style.getPropertyValue('--v-size') === '14px');
   const vb = d.querySelector('#viewer-body');
   Object.defineProperty(vb, 'scrollHeight', { configurable: true, value: 1000 });
@@ -151,7 +153,16 @@ const text = (n) => strip(n.textContent).replace(/\s+/g, ' ').trim();
   await sleep(80);
   ok('the reading progress follows the scroll (300 of 600 = 50%)', d.querySelector('.v-progress').style.getPropertyValue('--vp') === '50.0%');
   const cp = chunks[1].querySelector('.v-copy');
+  let written = null, fallback = false;
+  Object.defineProperty(w.navigator, 'clipboard', { value: { writeText: async () => { throw new Error('denied'); } } });
+  d.execCommand = cmd => { fallback = cmd === 'copy'; return false; };
   cp.click(); await sleep(60);
+  ok('failed copy tries the fallback and shows an error without a tick',
+    fallback && !cp.classList.contains('done') && d.querySelector('#toast').classList.contains('show') &&
+    text(d.querySelector('#toast')).includes('Не удалось скопировать'));
+  w.navigator.clipboard.writeText = async value => { written = value; };
+  cp.click(); await sleep(60);
+  ok('the clipboard receives the original fragment', written === RAW);
   ok('copying a fragment shows a tick', cp.classList.contains('done'));
   ok('the viewer opened with no script errors', errors.length === 0);
 
