@@ -6,7 +6,7 @@
 #sidebar #app-ver { max-width:100%; overflow:hidden; text-overflow:ellipsis }
 #sidebar :is(.kb-fname,.s-title,.kb-fn) {
   display:block; min-width:0; max-width:100%; white-space:normal;
-  overflow-wrap:anywhere; word-break:normal; hyphens:none; text-wrap:pretty;
+  overflow-wrap:anywhere; word-break:normal; hyphens:manual; text-wrap:pretty;
   overflow:visible; text-overflow:clip; line-height:1.32;
 }
 #sidebar .s-meta { white-space:nowrap; font-size:12px }

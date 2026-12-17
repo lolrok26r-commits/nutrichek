@@ -286,7 +286,18 @@
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
     hyphenateIn(document.body);
     document.addEventListener('copy', (e) => {                    // the break points never reach the clipboard
-      const sel = window.getSelection ? String(window.getSelection()) : '';
+      const selection = window.getSelection && window.getSelection();
+      const sel = String(selection || '');
+      if (e.clipboardData && sel && selection.rangeCount === 1) {
+        const node = selection.getRangeAt(0).commonAncestorContainer;
+        const el = node.nodeType === 1 ? node : node.parentElement;
+        const title = el?.closest('.s-title');
+        if (title?.title && plain(sel) === plain(title.textContent)) {
+          e.clipboardData.setData('text/plain', plain(title.title));
+          e.preventDefault();
+          return;
+        }
+      }
       if (sel.indexOf('\u00AD') >= 0 && e.clipboardData) { e.clipboardData.setData('text/plain', plain(sel)); e.preventDefault(); }
     });
   }
@@ -431,7 +442,8 @@
     if (!li.classList.contains('renaming')) {
       const t = $('.s-title', li), live = LIVE[s.id];
       const full = live || s.title;
-      const label = shortName(full);
+      const visible = shortName(full);
+      const label = window.NutriHyphen?.hyphenate(visible) ?? visible;
       if (t.textContent !== label) t.textContent = label;
       t.title = full;
       t.classList.toggle('typing', !!live);
