@@ -1,0 +1,5 @@
+#batch-text[aria-invalid="true"] { outline: 2px solid currentColor; outline-offset: -2px; }
+#batch .batch-foot, .batch .b-foot { flex-wrap: wrap; }
+#batch-count.bad { flex: 1 0 100%; white-space: normal; }
+.msg.err .failed-question { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 8em; overflow: auto; margin-bottom: .5em; }
+.batch-stats { line-height: 1.5; margin-block: .75em; }

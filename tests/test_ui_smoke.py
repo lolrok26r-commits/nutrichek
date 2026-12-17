@@ -21,6 +21,13 @@ def _jsdom_ready() -> bool:
 
 @unittest.skipUnless(_jsdom_ready(), "node + jsdom are not installed (cd tests/ui && npm install)")
 class VoiceInterfaceSmoke(unittest.TestCase):
+    def test_qa_regressions(self):
+        for script in ("batch_qa.js", "layout_smoke.js", "flow_smoke.js", "effects_smoke.js", "downloads_smoke.js"):
+            with self.subTest(script=script):
+                run = subprocess.run([shutil.which("node"), script], cwd=UI, capture_output=True,
+                                     text=True, encoding="utf-8", timeout=60)
+                self.assertEqual(run.returncode, 0, run.stdout[-1500:] + run.stderr[-1500:])
+
     def test_interactions(self):
         run = subprocess.run([shutil.which("node"), "detail_smoke.js"], cwd=UI, capture_output=True, text=True,
                              encoding="utf-8", timeout=120)

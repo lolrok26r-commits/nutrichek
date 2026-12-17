@@ -6,9 +6,9 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const motionPref = window.matchMedia('(prefers-reduced-motion: reduce)');
-  let reduced = motionPref.matches || document.documentElement.dataset.motion === 'off';
+  let reduced = motionPref.matches || ['calm','off'].includes(document.documentElement.dataset.motion);
   new MutationObserver(() => {
-    reduced = motionPref.matches || document.documentElement.dataset.motion === 'off';
+    reduced = motionPref.matches || ['calm','off'].includes(document.documentElement.dataset.motion);
   }).observe(document.documentElement, { attributes:true, attributeFilter:['data-motion'] });
   const raf2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   function focusBack(node) {           // after a panel closes, the keyboard goes back where it was
@@ -258,7 +258,7 @@
      break points between syllables (soft hyphens, see hyphen.js), and the browser uses one only when the word does
      not fit. The break points are added to text as it appears, and removed again when text is copied or read back. */
   const plain = (t) => (window.NutriHyphen ? window.NutriHyphen.strip(t) : String(t == null ? '' : t));
-  const HY_SEL = '.kb-fname, .kb-fn, .kb-fd, .s-title, .lib-name, .doc-name, .viewer-title span, .vc-opt-name, .vc-opt-hint, .dd-label, .rv-t, .tp-note, .undo-text, #toast, .v-p, .v-h, .v-list li, .a-expl, .hint, .empty-note, .mark-q, .mark-a, .hit-snip, .wn-body, .update-text';
+  const HY_SEL = '.kb-fd, .lib-name, .doc-name, .viewer-title span, .vc-opt-name, .vc-opt-hint, .dd-label, .rv-t, .tp-note, .undo-text, #toast, .v-p, .v-h, .v-list li, .a-expl, .hint, .empty-note, .mark-q, .mark-a, .hit-snip, .wn-body, .update-text';
   function hyphenateIn(root) {
     const H = window.NutriHyphen;
     if (!H || !root) return;
@@ -337,7 +337,11 @@
   /* -------------------------------------------------------------- theme */
   function applyTheme(theme, animate) {
     const root = document.documentElement;
-    root.dataset.theme = theme;              // colour tokens and the background layers crossfade
+    root.classList.add('theme-switch');
+    root.dataset.theme = theme;
+    void root.offsetWidth; // Resolve the entire palette in one paint.
+    root.classList.remove('theme-switch');
+    if (animate) feedback($('#theme-toggle'), [{opacity:.65},{opacity:1}], 160);
     try { localStorage.setItem('nc-theme', theme); } catch (e) { /* storage may be unavailable */ }
   }
   function toggleTheme() {
@@ -390,6 +394,17 @@
     span.textContent = LIVE[sess.id]; span.title = LIVE[sess.id];
     span.classList.add('typing'); sizeTitle(box, LIVE[sess.id]);
   }
+  // Limit only the label. Editing and tooltips always use the full name.
+  const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('ru') : null;
+  function shortName(name) {
+    const text = String(name || '');
+    if (text.length <= 30) return text;
+    let count = 0;
+    for (const part of graphemes ? graphemes.segment(text) : text) {
+      if (++count === 31) return text.slice(0, graphemes ? part.index : Array.from(text).slice(0, 30).join('').length).trimEnd() + '…';
+    }
+    return text;
+  }
   function sessionEl(s) {
     const li = el('li', 'session');
     li.dataset.id = s.id;
@@ -407,7 +422,7 @@
         <button class="icon-btn sm" type="button" data-act="rename" aria-label="Переименовать" title="Переименовать">${ICONS.pencil}</button>
         <button class="icon-btn sm" type="button" data-act="delete" aria-label="Удалить" title="Удалить">${ICONS.trash}</button>
       </div>
-      <div class="s-confirm">
+      <div class="s-confirm"><span>При закрытии приложения корзина очищается.</span>
         <button class="btn btn-del" type="button" data-act="delete-yes">Удалить</button></div>`;
     li.addEventListener('mouseleave', () => li.classList.remove('confirming'));
     return li;
@@ -415,9 +430,11 @@
   function updateSessionEl(li, s) {
     if (!li.classList.contains('renaming')) {
       const t = $('.s-title', li), live = LIVE[s.id];
-      if (live) { clearInterval(t._tt); t._target = null; t.textContent = live; t.title = live; t.classList.add('typing'); }
-      else if (li._seen && !FRESH_TITLE.test(s.title)) typeInto(t, s.title);
-      else { clearInterval(t._tt); t._target = s.title; t.textContent = s.title; t.title = s.title; t.classList.remove('typing'); }
+      const full = live || s.title;
+      const label = shortName(full);
+      if (t.textContent !== label) t.textContent = label;
+      t.title = full;
+      t.classList.toggle('typing', !!live);
       li._seen = true;
     }
     $('.s-meta', li).textContent = `${s.count} ${plural(s.count, ['вопрос', 'вопроса', 'вопросов'])}`;
@@ -957,7 +974,7 @@
   }
   async function deleteSession(li) {
     const id = li.dataset.id;
-    const delTitle = plain(($('.s-title', li) || {}).textContent || '');
+    const delTitle = $('.s-title', li)?.title || '';
     if (S.picker && id === S.activeId) await cancelPicker();
     await Promise.race([absorbSession(id), sleep(1500)]);   // its tokens and roubles stay in the statistics; a huge session never freezes the window
     const r = await call('delete_session', id);
@@ -1088,6 +1105,7 @@
     S.sessions = r.data;
     renderSessions();
     await refreshTagsSoon();          // the restored chat comes back with its tags, then the list is drawn once more
+    toast('Сессия восстановлена');
     refreshTrash();
   }
 
@@ -1096,11 +1114,41 @@
     return `<svg class="ring" viewBox="0 0 74 74" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
       <circle cx="37" cy="37" r="12"/><circle cx="37" cy="37" r="22"/><circle cx="37" cy="37" r="33"/></svg>`;
   }
-  function emptyText() {
-    if (hasVisibleFiles()) return 'Задайте вопрос или напишите свою догадку — ответ будет строго по файлам в открытых папках.';
-    return S.folders.length
-      ? 'Откройте глаз у нужной папки слева, чтобы я мог искать в её файлах.'
-      : 'Сначала создайте папку слева и добавьте в неё файлы. Затем задайте вопрос.';
+  function updateGreeting(box) {
+    const p = $('p', box);
+    const actions = $('.flow-actions', box) || el('div', 'flow-actions');
+    actions.replaceChildren();
+    box.append(actions);
+    function action(label, run, primary = false) {
+      const button = el('button', primary ? 'btn btn-primary' : 'btn btn-soft sm', label);
+      button.type = 'button';
+      button.onclick = run;
+      actions.append(button);
+    }
+    const folder = S.folders.find(f => f.documents.length);
+    const chat = S.mode === 'chat';
+    let hint;
+    if (!chat && !hasVisibleFiles()) {
+      if (folder) {
+        hint = 'Для поиска по файлам включите папку «' + folder.name + '».';
+        action('Включить папку', () => toggleEye(folder.id), true);
+      } else {
+        const target = S.folders.find(f => f.visible) || S.folders[0];
+        hint = target ? 'Добавьте файл в папку «' + target.name + '».' : 'Сначала создайте папку для файлов.';
+        if (target) action('Добавить файл', () => pickFiles(target.id), true);
+        else action('Создать папку', startNewFolder, true);
+      }
+    } else hint = chat ? 'Задайте вопрос без поиска по файлам.' : 'Задайте вопрос или напишите свою догадку — ответ будет строго по файлам в открытых папках.';
+    if (!S.settings?.has_key || !S.settings.model_id) {
+      if (!actions.childElementCount) hint = 'Для ответа укажите ключ API и модель в настройках.';
+      action('Подключить модель', openSettings, !actions.childElementCount);
+      action('Где взять ключ?', () => {
+        openSettings();
+        $('#key-help').open = true; $('#key-help').scrollIntoView({block:'nearest'});
+      });
+    }
+    if (!chat) action('Спросить без файлов', () => { setMode('chat'); $('#q').focus(); });
+    if (p.textContent !== hint) p.textContent = hint;
   }
   /* The greeting: a different headline, icon and way of appearing each time. */
   const GI = (inner, cls) => `<svg class="gi ${cls}" viewBox="0 0 74 74" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
@@ -1143,7 +1191,7 @@
     const box = el('div', 'empty-state');
     box.innerHTML = `${g.icon}<h3></h3><p></p>`;
     $('h3', box).textContent = g.title;
-    $('p', box).textContent = emptyText();
+    updateGreeting(box);
     revealWords($('h3', box), { effect: g.fx, delay: 260, keep: true });
     revealWords($('p', box), { effect: 'blur', delay: 900, step: 16, keep: true });
     const more = el('button', 'greet-shuffle', ICONS.swap);
@@ -1621,6 +1669,7 @@
     if (m.note) out.push('Заметка: ' + m.note);
     return out.join('\n');
   }
+
   function firstQuote(m) {
     if (m.kind === 'batch') { const it = (m.items || []).find((i) => i.verdict === 'yes' && i.quote); return it ? it.quote : null; }
     if (m.kind === 'explain') { const c = (m.citations || []).find((x) => x.quote); return c ? c.quote : null; }
@@ -1656,16 +1705,31 @@
     if (m.kind !== 'batch') row.append(listenEl(() => speechText(m), node, String(qText || '').replace(/\s+/g, ' ').trim().slice(0, 50)));
 
     const copy = toolBtn('copy', 'Копировать', 'Скопировать ответ вместе с цитатой и местом');
-    copy.addEventListener('click', async () => {
-      const ok = await copyText(text());
+    copy.classList.add('answer-copy');
+    copy.setAttribute('aria-live', 'polite');
+    let resetCopy, copying = false;
+    function copyState(label, ok = false) {
       copy.classList.toggle('done', ok);
-      $('span', copy).textContent = ok ? 'Скопировано' : 'Не удалось';
-      setTimeout(() => { copy.classList.remove('done'); $('span', copy).textContent = 'Копировать'; }, 1800);
+      copy.innerHTML = (ok ? ICONS.check : ICONS.copy) + '<span></span>';
+      $('span', copy).textContent = label;
+    }
+    copy.addEventListener('click', async () => {
+      if (copying) return;
+      copying = true;
+      clearTimeout(resetCopy);
+      copyState('Копировать');
+      const ok = await copyText(text());
+      copying = false;
+      copyState(ok ? 'Скопировано' : 'Не удалось', ok);
+      resetCopy = setTimeout(() => copyState('Копировать'), 1800);
     });
     row.append(copy);
 
     const mark = toolBtn('star', 'В закладки', 'Добавить в закладки');
+    mark.classList.add('answer-star');
     const showMark = () => {
+      mark.setAttribute('aria-pressed', String(!!m.bookmarked));
+      mark.title = m.bookmarked ? 'Убрать из закладок' : 'Добавить в закладки';
       mark.classList.toggle('on', !!m.bookmarked);
       $('span', mark).textContent = m.bookmarked ? 'В закладках' : 'В закладки';
     };
@@ -1700,23 +1764,17 @@
     area.addEventListener('input', () => { clearTimeout(saveTimer); PENDING_NOTES.add(saveNote); saveTimer = setTimeout(saveNote, 700); });
     area.addEventListener('blur', saveNote);
     row.append(noteBtn);
-
     const quote = firstQuote(m);
-    if (quote) row.append((() => {
-      const b = toolBtn('book', 'В документе', 'Открыть документ на месте цитаты');
-      sourcePreview(b, () => docIdFor(m), quote);
-      b.addEventListener('click', () => openViewer(docIdFor(m), quote));
-      return b;
-    })());
 
-    ['docx', 'pdf'].forEach((fmt) => {
+    (m.kind === 'batch' ? ['pdf'] : ['docx', 'pdf']).forEach((fmt) => {
       const b = toolBtn('download', fmt === 'docx' ? 'Word' : 'PDF', 'Сохранить этот ответ в ' + (fmt === 'docx' ? 'Word' : 'PDF'));
       b.addEventListener('click', async () => {
         const r = await call('export_session', S.activeId, fmt, m.id);
         if (!r.ok) return toast(r.error);
         if (!r.data.cancelled) toast('Сохранено: ' + r.data.path);
       });
-      row.append(b);
+      if (m.kind === 'batch') $('.b-saved', node).before(b);
+      else row.append(b);
     });
     wrap.append(row, box);
     quickAnswers(wrap, m, qText, quote);
@@ -1975,7 +2033,33 @@
       for (const event of ['pointerenter','pointerleave','focusin','focusout'])
         cite.addEventListener(event, () => linkSource(cite.matches(':hover,:focus-within')));
   }
-  function explainEl(a, delay = 350) {
+  const leafPath = 'M62 99C63 84 80 88 88 78C90 93 79 103 62 99Z';
+  function leafIcon() {
+    return el('span', 'result-leaf', '<svg aria-hidden="true" viewBox="60 76 32 26"><path fill="currentColor" d="' + leafPath + '"/></svg>');
+  }
+  function feedback(node, frames, duration = 360) {
+    const mode = document.documentElement.dataset.motion;
+    if (!node?.animate || motionPref.matches || mode === 'off') return;
+    const calm = mode === 'calm';
+    const animation = node.animate(calm ? [{opacity:.74},{opacity:1}] : frames,
+      {duration:calm ? 120 : duration, easing:'ease-out'});
+    animation.id = 'nc-feedback';
+  }
+  function revealQuote(cite, source, fresh) {
+    cite.classList.add('open');
+    // Backend assigns a location only after matching the quote against the document.
+    if (!source?.quote?.trim() || !source.source_location || source.verified === false) return;
+    const body = $('.cite-body', cite) || cite;
+    const leaf = leafIcon();
+    body.append(leaf);
+    if (!fresh || !cite.isConnected || document.hidden) return;
+    feedback(leaf, [{transform:'rotate(-35deg) scale(.1)'},{transform:'none'}], 500);
+    const stripe = 'linear-gradient(105deg,transparent 35%,rgba(218,169,63,.24),transparent 65%)';
+    feedback($('.cite-quote', body) || body, ['100%', '0%'].map(x => ({
+      backgroundImage:stripe, backgroundSize:'320% 100%', backgroundPosition:x + ' 0'
+    })), 500);
+  }
+  function explainEl(a, delay = 350, fresh = false) {
     const n = el('article', 'msg a explain');
     const head = el('div', 'a-head');
     head.innerHTML = '<span class="badge info"><span>Объяснение</span></span>';
@@ -1996,7 +2080,7 @@
       $('.cite-quote', cite).textContent = c.quote;
       n.append(cite);
       bindEvidence(cite, {...a,document_id:c.document_id || a.document_id});
-      setTimeout(() => cite.classList.add('open'), reduced ? 0 : delay + i * 120);
+      setTimeout(() => revealQuote(cite, a.status === 'answer' && a.cited && a.verified !== false ? c : null, fresh), fresh && document.documentElement.dataset.motion === 'normal' ? delay + i * 120 : 0);
     });
     if (a.partial) {
       const note = el('p', 'a-note');
@@ -2028,7 +2112,7 @@
     if (tools) n.append(tools);
     return n;
   }
-  function answerEl(a, delay = 350, q = null) {
+  function answerEl(a, delay = 350, q = null, fresh = false) {
     const yes = a.verdict === 'yes';
     const n = el('article', 'msg a');
     const head = el('div', 'a-head');
@@ -2057,7 +2141,7 @@
       $('.cite-quote', cite).textContent = a.quote;
       bindEvidence(cite,a);
       n.append(cite);
-      setTimeout(() => cite.classList.add('open'), reduced ? 0 : delay);
+      setTimeout(() => revealQuote(cite, a.error || (a.status && a.status !== 'answer') ? null : a, fresh), fresh && document.documentElement.dataset.motion === 'normal' ? delay : 0);
     }
     if (!yes && a.partial) {
       const note = el('p', 'a-note');
@@ -2294,6 +2378,15 @@
     const n = el('div', 'msg err' + (severityOf(res.code) === 'warn' ? ' warn' : ''),
                  `<span data-icon="warning"></span><div><p></p></div>`);
     $('p', n).textContent = res.error || 'Что-то пошло не так. Попробуйте ещё раз.';
+    if (res.failedQuestion) {
+      const question = el('p', 'failed-question');
+      question.textContent = res.failedQuestion;
+      $('div', n).prepend(question);
+    }
+    if (res.failedItems) {
+      const retry = retryButton(res.failedItems);
+      if (retry) $('div', n).append(retry);
+    }
     fillIcons(n);
     if (res.code === 'no_key' || res.code === 'invalid_key' || res.code === 'bad_settings') {
       const b = el('button', 'btn btn-soft sm', 'Открыть настройки');
@@ -2336,7 +2429,7 @@
     const info = $('#compose-info');
     if (info) {
       const count = qInput.value.length;
-      const batch = S.mode === 'check' && parseClaims(qInput.value).length > 1;
+      const batch = S.mode === 'check' && inspectClaims(qInput.value).claims.length > 1;
       info.hidden = count < 300 && !batch;
       info.firstElementChild.hidden = !batch;
       info.lastElementChild.textContent = count >= 300 ? count + ' / ' + qInput.maxLength : '';
@@ -2391,6 +2484,7 @@
     setTimeout(syncClaimChips, 0);
     if (mode !== 'check' && S.batchOpen) S.batchOpen = false;
     syncDock();
+    refreshEmptyText();
   }
   function toggleChat() { setMode(S.mode === 'chat' ? (S.lastMode || 'check') : 'chat'); }
   function toggleThink() {
@@ -2534,6 +2628,7 @@
     }
     if (S.runs[sid] !== run) return;
     if (!res.ok) {
+      res.failedQuestion = run.text;
       if (sid === S.activeId) { showError(res); retractQuestion(sid, run); }
       else { S.notices[sid] = res; S.unread.add(sid); retractQuestion(sid, run); }
       return;
@@ -2556,9 +2651,9 @@
     if (sid === S.activeId) {
       afterAnswer(d);
       if (d.kind === 'explain' || d.kind === 'chat') d.question_text = run.text;
-      appendLive(d.kind === 'explain' ? explainEl(d)
+      appendLive(d.kind === 'explain' ? explainEl(d, 350, true)
         : d.kind === 'chat' ? chatEl(d)
-        : answerEl(d, 350, { text: run.text }));
+        : answerEl(d, 350, { text: run.text }, true));
       followExpansion(900);   // after the citation has expanded
       qInput.focus();
     } else {
@@ -2698,17 +2793,46 @@
   const MAX_CLAIMS = 500;
   const VERDICT_TEXT = { pending: 'Ждёт', yes: 'Да', no: 'Нет', unclear: 'Уточнить', error: 'Ошибка', skipped: 'Не проверено' };
 
-  function parseClaims(text) {   // same rules as backend/batch.py
-    return text.split(/\r?\n/)
-      .map((l) => l.replace(/^\s*(?:[-•*–]|\d+[.)])\s+/, '').replace(/\s+/g, ' ').trim())
-      .filter(Boolean)
-      .map((l) => l.slice(0, 500));
+  function inspectClaims(text) {
+    const claims = [];
+    let problem = '';
+    text.split(/\r\n|[\n\r\v\f\x1c-\x1e\u0085\u2028\u2029]/).forEach((raw, i) => {
+      const line = raw.replace(/^\s*(?:[-•*–]|\d+[.)])\s+/, '').replace(/\s+/g, ' ').trim();
+      if (!line) return;
+      const length = Array.from(line).length;
+      if (!problem && length > 500) problem = 'Строка ' + (i + 1) + ': ' + length +
+        ' символов. Сократите до 500 или разбейте на несколько строк.';
+      claims.push(line);
+    });
+    if (!problem && claims.length > MAX_CLAIMS) problem = 'Разделите список на части до ' + MAX_CLAIMS + ' утверждений.';
+    return { claims, problem };
+  }
+  function retryText(items) {
+    return items.filter(i => ['error', 'skipped', 'pending'].includes(i.verdict))
+      .map(i => i.claim).join('\n');
+  }
+  function retryButton(items) {
+    const text = retryText(items);
+    if (!text) return null;
+    const btn = el('button', 'btn btn-soft sm b-retry', 'Вернуть неудачные строки');
+    btn.type = 'button';
+    btn.onclick = () => {
+      if (activeRun()) return toast('Дождитесь завершения проверки.');
+      const area = $('#batch-text');
+      const original = items.map(i => i.claim).join('\n');
+      if (area.value.trim() && inspectClaims(area.value).claims.join('\n') !== original && area.value !== text) {
+        area.value += '\n' + text;
+      } else area.value = text;
+      setMode('check');
+      openBatch();
+    };
+    return btn;
   }
   function batchTitle(n) {
     return `Проверка списка: ${n} ${plural(n, ['утверждение', 'утверждения', 'утверждений'])}`;
   }
 
-  function fillBatchRow(row, it) {
+  function fillBatchRow(row, it, fresh = false) {
     const status = it.verdict || 'pending';
     row.className = row.className.replace(/\bs-\w+\b/g, '').trim() + ' s-' + status;
     $('.b-label', row).textContent = VERDICT_TEXT[status] || '';
@@ -2720,6 +2844,7 @@
       s.textContent = it.quote;
       q.append(s);
       body.append(q);
+      revealQuote(q, it, fresh);
       const loc = el('div', 'b-loc');
       const where = el('span');
       where.textContent = it.source_location || '';
@@ -2763,7 +2888,7 @@
   function summaryText(items) {
     const c = { yes: 0, no: 0, unclear: 0, error: 0, skipped: 0, pending: 0 };
     items.forEach((i) => { c[i.verdict || 'pending'] = (c[i.verdict || 'pending'] || 0) + 1; });
-    const parts = [`Проверено ${items.length - c.pending - c.skipped} из ${items.length}`];
+    const parts = [`Обработано ${items.length - c.pending - c.skipped} из ${items.length}`, `Успешно ${c.yes + c.no + c.unclear}`];
     if (c.yes) parts.push(`Да ${c.yes}`);
     if (c.no) parts.push(`Нет ${c.no}`);
     if (c.unclear) parts.push(`Уточнить ${c.unclear}`);
@@ -2793,13 +2918,15 @@
       update(list) {
         list.forEach((it, i) => {
           const prev = api.items[i];
-          if (!prev || prev.verdict !== it.verdict) fillBatchRow(rowEls[i], it);
+          if (!prev || prev.verdict !== it.verdict) fillBatchRow(rowEls[i], it, true);
           api.items[i] = it;
         });
         $('.b-summary', node).textContent = summaryText(api.items);
       },
       finish(note, m = {}) {
         const saved = $('.b-saved', node);
+        const retry = retryButton(api.items);
+        if (retry) $('.b-foot', node).prepend(retry);
         node.querySelectorAll('.b-export').forEach((btn) => {
           btn.disabled = false;
           btn.classList.add('show');
@@ -2833,17 +2960,21 @@
   }
 
   function updateBatchCount() {
-    const n = parseClaims($('#batch-text').value).length;
+    const area = $('#batch-text');
+    const { claims, problem } = inspectClaims(area.value);
+    const n = claims.length;
+    area.setAttribute('aria-invalid', String(!!problem));
     const cnt = $('#batch-count');
     cnt.textContent = n
       ? `${n} ${plural(n, ['утверждение', 'утверждения', 'утверждений'])}` + (n > 30 ? ' · проверка займёт несколько минут' : '')
       : 'Впишите утверждения или загрузите файл';
-    cnt.classList.toggle('bad', n > MAX_CLAIMS);
-    $('#batch-run').disabled = n === 0 || n > MAX_CLAIMS;
+    if (problem) cnt.textContent = problem;
+    cnt.classList.toggle('bad', !!problem);
+    $('#batch-run').disabled = !n || !!problem;
   }
   function updateBatchProgress(run) {
     const done = run.done || 0;
-    $('#batch-progress-text').textContent = `Проверено ${done} из ${run.total}`;
+    $('#batch-progress-text').textContent = `Обработано ${done} из ${run.total}`;
     $('#batch-bar').style.transform = `scaleX(${run.total ? done / run.total : 0})`;
     const stop = $('#batch-stop');
     stop.disabled = !!run.stopping;
@@ -2885,12 +3016,11 @@
     const sid = S.activeId;
     if (!sid || activeRun()) return;
     const text = $('#batch-text').value;
-    const claims = parseClaims(text);
-    if (!claims.length || claims.length > MAX_CLAIMS) return;
+    const { claims, problem } = inspectClaims(text);
+    if (!claims.length || problem) return;
     if (!needFiles()) return;
     const r = await call('start_batch', sid, text, askOptions());
     if (!r.ok) {                                  // e.g. no document or no key: show it like any other error
-      closeBatch();
       if (sid === S.activeId) showError(r);
       return;
     }
@@ -2940,14 +3070,14 @@
       else if (d.state === 'failed') {                // nothing was checked: remove the empty card, show the reason
         softRemove(run.card.node, 'removing', 300);
         if (run.qNode) softRemove(run.qNode, 'removing', 300);
-        showError({ error: failedText, code: /Ключ API/.test(failedText) ? 'invalid_key' : '' });
+        showError({ error: failedText, failedItems: d.items, code: /Ключ API/.test(failedText) ? 'invalid_key' : '' });
       } else run.card.finish(null, meta);
     } else if (d.state === 'failed' && !worked) {
-      S.notices[sid] = { error: failedText };
+      S.notices[sid] = { error: failedText, failedItems: d.items };
     }
     if (!live) S.unread.add(sid);
     if (d.session) patchSession(d.session);
-    if (d.state === 'done') $('#batch-text').value = '';
+    if (live && d.state === 'done') $('#batch-text').value = '';
     renderSessions();
     syncDock();
     if (live) followExpansion(700);
@@ -3034,7 +3164,7 @@
       `<div class="kb-facts"><button class="icon-btn sm" type="button" data-act="file-edit" aria-label="Описание файла" title="Описание и ключевые слова">${ICONS.edit}</button>` +
       `<button class="icon-btn sm" type="button" data-act="file-del" aria-label="Удалить файл" title="Удалить файл">${ICONS.trash}</button></div>` +
       '<div class="lib-confirm"><span>Удалить?</span><button class="btn btn-del" type="button" data-act="file-del-yes">Да</button><button class="btn btn-soft" type="button" data-act="file-del-no">Нет</button></div>';
-    $('.kb-fn', row).textContent = d.name;
+    $('.kb-fn', row).textContent = shortName(d.name);
     $('.kb-fn', row).title = d.name + (d.orig_name && d.orig_name !== d.name ? '\nФайл: ' + d.orig_name : '') + (d.warnings && d.warnings.length ? '\n' + d.warnings.join(' ') : '');
     const desc = d.description || d.lead || '';
     const fd = $('.kb-fd', row);
@@ -3059,7 +3189,7 @@
       `<button class="icon-btn sm" type="button" data-act="add" aria-label="Добавить файлы" title="Добавить файлы в папку">${ICONS.plus}</button>` +
       `<button class="icon-btn sm" type="button" data-act="more" aria-label="Ещё" title="Ещё">${ICONS.dots}</button>` +
       '<div class="lib-confirm"><span>Удалить папку и файлы?</span><button class="btn btn-del" type="button" data-act="folder-del-yes">Да</button><button class="btn btn-soft" type="button" data-act="folder-del-no">Нет</button></div>';
-    $('.kb-fname', head).textContent = f.name;
+    $('.kb-fname', head).textContent = shortName(f.name);
     $('.kb-fname', head).title = f.name;
     $('.kb-fcount', head).textContent = f.documents.length ? String(f.documents.length) : '';
     box.append(head);
@@ -3079,7 +3209,7 @@
 
   function refreshEmptyText() {
     const empty = $('#thread .empty-state');
-    if (empty) { const t = emptyText(), p = $('p', empty); if (p.textContent !== t) p.textContent = t; }   // refresh the wording in place; the same text is left alone, so a running reveal is not cut
+    if (empty) updateGreeting(empty);
   }
   function renderKb() {
     kbEl.dataset.state = S.folders.length ? 'list' : 'empty';
@@ -3320,8 +3450,11 @@
         const r = await call('set_folder_visible', S.activeId, fid, want);
         if (!r.ok) { applyEye(fid, !want); showBanner(r.error); break; }
         setLibraryData(r.data);
-        applyEye(fid, want);                          // keep the folder in the state the user asked for
-        if (eyeWant.get(fid) === want) break;         // nothing was asked for while we were waiting
+        if (eyeWant.get(fid) === want) {
+          applyEye(fid, want);
+          toast(want ? 'Модель видит папку' : 'Папка скрыта от модели');
+          break;
+        }
       }
     } finally {
       eyeBusy.delete(fid);
@@ -3385,16 +3518,39 @@
   }
   let dropProgress = null;
   function hideProgress() { progress.hidden = true; dropProgress=null; }
-  function failureText(failed) {
-    if (!failed || !failed.length) return '';
-    const shown = failed.slice(0, 3).map((f) => `${f.name}: ${f.error}`).join(' ');
-    return `Не удалось добавить ${failed.length} ${plural(failed.length, ['файл', 'файла', 'файлов'])}. ${shown}` + (failed.length > 3 ? ' …' : '');
+  function importFeedback({failed = [], duplicates = [], warnings = []}) {
+    const n = failed.length;
+    const duplicate = duplicates.length === 1 ? 'Файл уже есть' : 'Уже есть файлов: ' + duplicates.length;
+    if (!n && !duplicates.length && !warnings.length) return hideBanner();
+    showBanner(n ? 'Не удалось добавить ' + n + ' ' + plural(n, ['файл', 'файла', 'файлов'])
+      : duplicates.length ? duplicate : 'Есть предупреждения PDF');
+    const details = $('#import-info');
+    $('pre', details).textContent = [
+      ...failed.map(f => f.name + ': ' + f.error),
+      ...duplicates.map(name => 'Файл уже есть: ' + name),
+      ...warnings.map(f => f.name + ': ' + f.warning)
+    ].join('\n');
+    const link = el('button', 'flow-link', 'Подробности');
+    link.type = 'button';
+    link.onclick = () => details.showModal();
+    $('#doc-banner-text').append(link);
+  }
+
+  function recordImport(res, name, report) {
+    if (!res.ok) return report.failed.push({ name, error: res.error });
+    setLibrary(res.data);
+    if (res.data.duplicate) report.duplicates.push(name);
+    else report.added++;
+    for (const warning of res.data.document?.warnings || []) report.warnings.push({name, warning});
   }
   function folderReceived(id) {
     const box=kbList.querySelector('[data-fid="'+Number(id)+'"]');
-    if (!box || reduced || document.documentElement.dataset.motion==='calm') return;
-    $('.kb-ficon',box)?.animate?.([{scale:'1'},{scale:'1.22',rotate:'-6deg'},{scale:'1'}],{duration:420});
-    $('.kb-fcount',box)?.animate?.([{translate:'0 -5px',opacity:.1},{translate:'0 0',opacity:1}],{duration:320});
+    const icon = box && $('.kb-ficon', box);
+    if (!icon) return;
+    const leaf = leafIcon();
+    icon.append(leaf);
+    feedback(leaf, [{transform:'translate(8px,-12px)'},{transform:'translateY(3px) scale(.5)'}], 420);
+    setTimeout(() => leaf.remove(), 650);
   }
   async function pollImport(jobId) {
     for (;;) {
@@ -3411,8 +3567,7 @@
       if (d.folder_id) setExpanded(d.folder_id, d.added <= 12);
       renderKb();
       if (d.added) folderReceived(d.folder_id);
-      const msg = failureText(d.failed);
-      if (msg) showBanner(msg); else hideBanner();
+      importFeedback(d);
       await sleep(900);
       break;
     }
@@ -3451,7 +3606,7 @@
       const list = [...files];
       const ok = list.filter((f) => /\.(txt|docx|pdf)$/i.test(f.name));
       const failed = list.filter((f) => !ok.includes(f)).map((f) => ({ name: f.name, error: 'Поддерживаются только .txt, .docx и .pdf.' }));
-      let added = 0;
+      const report = {added: 0, failed, duplicates: [], warnings: []};
       for (let i = 0; i < ok.length; i++) {
         const file = ok[i];
         dropProgress = {i,total:ok.length,sid:S.activeId,name:file.name,label:`Добавляю ${i + 1} из ${ok.length}: ${file.name}`};
@@ -3464,15 +3619,15 @@
         } catch (e) {
           res = { ok: false, error: 'Не удалось прочитать файл.' };
         }
-        if (res.ok) { added++; setLibrary(res.data); } else failed.push({ name: file.name, error: res.error });
+        recordImport(res, file.name, report);
       }
       dropProgress=null;
+      const {added} = report;
       showProgress(`Добавлено файлов: ${added} из ${list.length}`, 1);
       setExpanded(fid, added <= 12);
       renderKb();
       if (added) folderReceived(fid);
-      const msg = failureText(failed);
-      if (msg) showBanner(msg);
+      importFeedback(report);
       await sleep(700);
       hideProgress();
     });
@@ -3511,7 +3666,7 @@
         folderId = r.data.folder_id;
         setLibrary(r.data);
       }
-      let added = 0;
+      const report = {added: 0, failed, duplicates: [], warnings: []};
       for (let i = 0; i < ok.length; i++) {
         const e = ok[i];
         dropProgress = {i,total:ok.length,sid:S.activeId,name:e.file.name,label:`Добавляю ${i + 1} из ${ok.length}: ${e.relPath}`};
@@ -3522,15 +3677,15 @@
         } catch (err) {
           res = { ok: false, error: 'Не удалось прочитать файл.' };
         }
-        if (res.ok) { added++; setLibrary(res.data); } else failed.push({ name: e.relPath, error: res.error });
+        recordImport(res, e.relPath, report);
       }
       dropProgress=null;
+      const {added} = report;
       showProgress(`Добавлено файлов: ${added} из ${entries.length}`, 1);
       setExpanded(folderId, added <= 12);
       renderKb();
       if (added) folderReceived(folderId);
-      const msg = failureText(failed);
-      if (msg) showBanner(msg);
+      importFeedback(report);
       await sleep(700);
       hideProgress();
     });
@@ -3871,7 +4026,12 @@
       }
     }, 120);
   }
+  function expandViewer(on) {
+    $('#viewer').classList.toggle('expanded', on);
+    $('#viewer-expand').textContent = on ? 'Свернуть' : 'На весь экран';
+  }
   function closeViewer() {
+    expandViewer(false);
     ++viewRequest;
     const v = $('#viewer');
     v.classList.remove('open');
@@ -3896,9 +4056,11 @@
     if (settingsPanel.classList.contains('open')) closeSettings();
     if (sideOpen() && S.side === mode) return;
     S.sideOpener = document.activeElement;
+    sidePanel.classList.remove("chart-wide");
     S.side = mode;
     const body = $('#side-body');
     body.replaceChildren();
+    body.scrollTop=0;
     $('#side-title').textContent = { search: 'Поиск по истории', marks: 'Закладки', stats: 'Статистика', export: 'Сохранить сессию', tags: 'Теги и подборки' }[mode];
     $('#scrim').classList.add('on');
     sidePanel.classList.add('open');
@@ -3990,23 +4152,145 @@
     });
     filterMarks(body, r.data);
   }
+  function statsChart(body, history) {
+    const ledgerDays = Object.keys(S.usage || {}).length ? S.usage : ledger();
+    const p = price();
+    const rows = history.map(({date,count})=>{
+      const d = ledgerDays[date] || {};
+      return {date, checks:count, tokens:d.total || 0,
+        cost:d.rub ?? rubOf(d.inn||0,d.out||0,d.unsplit||0,p)};
+    });
+    let metric = rows.slice(-30).some(r=>r.checks) ? 'checks' : 'tokens';
+    let span = 30, cumulative = false;
+    const toggle=el('button','market-toggle','<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v16h18M6 15l5-6 4 3 6-8"/></svg>График');
+    toggle.type='button';
+    toggle.setAttribute('aria-expanded','false');
+    toggle.setAttribute('aria-controls','market');
+    const chart=el('section','market');
+    chart.id='market';
+    chart.hidden=true;
+    chart.innerHTML='<div class="market-row"><div class="market-options metrics"></div><div class="market-options periods"></div></div>'+
+      '<div class="market-total"><small></small><strong></strong><span></span></div>'+
+      '<div class="market-row"><div class="market-options mode-chart"></div><div class="market-readout"></div></div>'+
+      '<div class="market-plot" role="slider" tabindex="0" aria-label="Значение по дням"><div class="market-grid"></div><svg class="market-svg" viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true"></svg><div class="market-v"></div><div class="market-h"></div><div class="market-dot"></div><div class="market-tip"></div></div>'+
+      '<div class="market-axis"></div><div class="market-facts"></div><p class="market-note"></p>';
+    body.append(toggle,chart);
+    const plot=$('.market-plot',chart), tip=$('.market-tip',chart);
+    const label=(d,full=false)=>new Date(d+'T12:00:00').toLocaleDateString('ru-RU',{day:'numeric',month:'short',...(full?{year:'numeric'}:{})});
+    const number=(v)=>metric==='cost'?fmtRub(v):v.toLocaleString('ru-RU',{maximumFractionDigits:1});
+    const names={checks:'Проверки',tokens:'Токены',cost:'Расходы, ₽'};
+    function switches(cls,values,set){
+      const host=$(cls,chart);
+      for(const [key,title] of values){
+        const b=el('button'); b.type='button'; b.textContent=title; b.dataset.value=String(key);
+        b.onclick=()=>{set(key);draw();}; host.append(b);
+      }
+    }
+    switches('.metrics',Object.entries(names),key=>metric=key);
+    switches('.periods',[7,14,30,90].map(n=>[n,n+' дн.']),n=>span=n);
+    switches('.mode-chart',[[false,'По дням'],[true,'Накопительно']],v=>cumulative=v);
+    let select, index=0, pinned=false;
+    function draw(){
+      pinned=false;
+      for(const [cls,key] of [['.metrics',metric],['.periods',span],['.mode-chart',cumulative]]){
+        $(cls,chart).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.value===String(key))));
+      }
+      const days=rows.slice(-span), daily=days.map(r=>r[metric]);
+      const total=daily.reduce((a,b)=>a+b,0);
+      const prev=rows.slice(-span*2,-span).reduce((a,r)=>a+r[metric],0);
+      const info=$('.market-total',chart);
+      $('small',info).textContent=names[metric]+'  ·  '+label(days[0].date)+' — '+label(days.at(-1).date);
+      $('strong',info).textContent=number(total);
+      const delta=$('span',info);
+      delta.textContent=prev ? ((total>prev?'+':'')+((total-prev)*100/prev).toLocaleString('ru-RU',{maximumFractionDigits:1})+'% к предыдущему периоду') : 'Предыдущие '+span+' дн. — '+number(prev);
+      delta.dataset.dir=total<prev?'down':'up';
+      let sum=0;
+      const series=daily.map(v=>cumulative?(sum+=v):v);
+      const peak=Math.max(...series), rough=(peak||1)/4;
+      const pow=10**Math.floor(Math.log10(rough));
+      const scaleStep=Math.ceil(rough/pow*2)*pow/2;
+      const step=metric==='cost'?Math.max(.0001,scaleStep):Math.ceil(scaleStep);
+      const top=step*4;
+      const px=i=>i/(days.length-1), py=v=>.97-.94*v/top;
+      const grid=$('.market-grid',chart);grid.replaceChildren();
+      for(let j=0;j<=4;j++){
+        const line=el('span');line.style.top=100*py(j*step)+'%';
+        line.textContent=(j*step).toLocaleString('ru-RU',{notation:'compact',maximumFractionDigits:4});
+        grid.append(line);
+      }
+      const path=series.map((v,i)=>(i?'L':'M')+(px(i)*1000).toFixed(2)+' '+(py(v)*300).toFixed(2)).join(' ');
+      $('.market-svg',chart).innerHTML='<defs><linearGradient id="chart-wash" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".26"/><stop offset="1" stop-color="currentColor" stop-opacity=".01"/></linearGradient></defs>'+
+        '<path fill="url(#chart-wash)" d="'+path+' L1000 291H0Z"/><path class="market-line" pathLength="1" vector-effect="non-scaling-stroke" d="'+path+'" stroke="currentColor" fill="none" stroke-width="2.4" stroke-linejoin="round"/>';
+      const axis=$('.market-axis',chart);axis.replaceChildren();
+      for(const i of [0,Math.round((span-1)/3),Math.round(2*(span-1)/3),span-1]){
+        const tick=el('span');tick.textContent=label(days[i].date);tick.style.left=(px(i)*100)+'%';axis.append(tick);
+      }
+      const facts=$('.market-facts',chart);facts.replaceChildren();
+      for(const [k,v] of [['В среднем за день',number(total/span)],['Максимум за день',number(Math.max(...daily))],['Дней с активностью',daily.filter(v=>v>0).length+' из '+span]]){
+        const item=el('div','','<small></small><b></b>'); $('small',item).textContent=k; $('b',item).textContent=v;facts.append(item);
+      }
+      $('.market-note',chart).textContent= (total?'':'За этот период данных нет. ')+(metric==='cost'?'Расходы модели без озвучки. Без данных о цене часть затрат может быть не учтена.':metric==='tokens'?'Все обращения к модели, включая служебные запросы.':'Проверки утверждений из истории, включая проверки списком.')+' Сегодняшний день ещё не завершён.';
+      plot.setAttribute('aria-valuemin','1'); plot.setAttribute('aria-valuemax',String(days.length));
+      select=(i,inspect=true)=>{
+        index=Math.max(0,Math.min(days.length-1,i));
+        const x=px(index), y=py(series[index]);
+        const text=label(days[index].date,true)+' · '+number(series[index]);
+        plot.style.setProperty('--cx',100*x+'%');plot.style.setProperty('--cy',100*y+'%');
+        plot.classList.toggle('inspect',inspect);
+        plot.setAttribute('aria-valuenow',String(index+1));plot.setAttribute('aria-valuetext',text);
+        $('.market-readout',chart).textContent=text;
+        tip.textContent=text;
+        tip.style.left='clamp(0px, calc(var(--cx) - 87px), 100% - 174px)';
+        tip.style.top='calc(var(--cy) + '+(y<.32?15:-48)+'px)';
+      };
+      select(days.length-1,false);
+    }
+    const at=e=>{const r=plot.getBoundingClientRect();return Math.max(0,Math.min(span-1,Math.round((e.clientX-r.left)/Math.max(1,r.width)*(span-1))));};
+    plot.onpointermove=e=>{if((!pinned || e.buttons) && (at(e)!==index || !plot.classList.contains('inspect'))) select(at(e));};
+    plot.onpointerdown=e=>{const i=at(e);pinned=!(pinned && i===index);select(i);};
+    plot.onpointerleave=()=>{if(!pinned) select(span-1,false);};
+    plot.onkeydown=e=>{
+      const target={ArrowLeft:index-1,ArrowRight:index+1,Home:0,End:span-1,Escape:span-1}[e.key];
+      if(target==null)return;
+      e.preventDefault();e.stopPropagation();pinned=e.key!=='Escape';select(target,pinned);
+    };
+    toggle.onclick=()=>{
+      chart.hidden=!chart.hidden;
+      toggle.setAttribute('aria-expanded',String(!chart.hidden));
+      sidePanel.classList.toggle('chart-wide',!chart.hidden);
+      if(!chart.hidden) draw();
+    };
+  }
+
+
   async function buildStats(body) {
     body.append(emptyNote('Считаю…'));
-    const r = await call('get_stats');
-    body.replaceChildren();
-    if (!r.ok) { body.append(emptyNote(r.error)); return; }
-    const ur = await call('usage_stats');                 // tokens of every model call, not tied to sessions
+    const loading=body.firstElementChild;
+    const r = await call('get_stats',180);
+    if (!loading.isConnected || S.side!=='stats') return;
+    if (!r.ok) { body.replaceChildren(emptyNote(r.error)); return; }
+    const ur = await call('usage_stats');
+    if(S.side!=='stats' || !loading.isConnected) return;
+    loading.remove();
     if (ur && ur.ok && ur.data) S.usage = ur.data;
     const d = r.data;
-    if (!d.checks && !d.explain && !(S.usage && Object.keys(S.usage).length)) { body.append(emptyNote('Пока нет данных. Задайте несколько вопросов, и здесь появится статистика.')); return; }
+    statsChart(body,d.timeline);
+    const fortnight=d.timeline.slice(-14);
+    if (!d.checks && !d.errors && !d.skipped && !d.explain && !(S.usage && Object.keys(S.usage).length)) { body.append(emptyNote('Пока нет данных. Задайте несколько вопросов, и здесь появится статистика.')); return; }
     const grid = el('div', 'stat-grid');
-    [['Проверок', d.checks], ['Подтверждено', d.yes_share == null ? '—' : d.yes_share + '%'], ['Сессий', d.sessions]].forEach(([label, val]) => {
+    [[plural(d.checks, ['проверка', 'проверки', 'проверок']), d.checks], ['Подтверждено', d.yes_share == null ? '—' : d.yes_share + '%'], [plural(d.sessions, ['сессия', 'сессии', 'сессий']), d.sessions]].forEach(([label, val]) => {
       const c = el('div', 'stat-card', '<b></b><span></span>');
       $('b', c).textContent = val;
       $('span', c).textContent = label;
       grid.append(c);
     });
     body.append(grid);
+    const errors = d.errors || 0;
+    const detail = el('p', 'hint batch-stats');
+    detail.textContent = `Подтверждено ${d.yes} из ${d.yes + d.no} ответов «Да» или «Нет». ` +
+      `В процент не входят ${errors} ${plural(errors, ['ошибка', 'ошибки', 'ошибок'])}, ` +
+      `ответы «Нужно уточнить» (${d.unclear}) и пропущенные строки (${d.skipped || 0}).`;
+    body.append(detail);
     const sp = spendSummary(), pr = price(), hasPrice = !!(pr.inn || pr.out);
     body.append(el('div', 'divider', '<b class="dot"></b><span>Потрачено</span>'));
     const money = el('div', 'stat-grid');
@@ -4039,20 +4323,21 @@
       ? 'Учёт идёт по дням и не зависит от сессий: удалили сессию, а траты остались. Рубли считаются по ценам из настроек.'
       : 'Укажите цену входа и выхода в настройках, и здесь появятся рубли. Пока считаются токены.'));
     await buildVoiceStats(body, sp, hasPrice);
+    if (!grid.isConnected || S.side!=='stats') return;
 
     body.append(el('div', 'divider', '<b class="dot"></b><span>Последние 14 дней</span>'));
-    const max = Math.max(1, ...d.timeline.map((t) => t.count));
+    const max = Math.max(1, ...fortnight.map((t) => t.count));
     const spark = el('div', 'spark');
-    d.timeline.forEach((t) => {
+    fortnight.forEach((t) => {
       const col = el('div', t.count ? '' : 'zero');
       col.style.height = (t.count ? Math.max(6, (100 * t.count) / max) : 4) + '%';
       col.title = `${t.date}: ${t.count}`;
       spark.append(col);
     });
-    body.append(spark, el('div', 'spark-axis', `<span>${d.timeline[0].date.slice(5)}</span><span>${d.timeline[d.timeline.length - 1].date.slice(5)}</span>`));
+    body.append(spark, el('div', 'spark-axis', `<span>${fortnight[0].date.slice(5)}</span><span>${fortnight.at(-1).date.slice(5)}</span>`));
 
     body.append(el('div', 'divider', '<b class="dot"></b><span>Стоит повторить</span>'));
-    if (!d.review.length) body.append(emptyNote('Всё, что вы проверяли, подтвердилось или уже исправлено.'));
+    if (!d.review.length) body.append(emptyNote('Нет утверждений с ответом «Нет» или «Нужно уточнить» для повтора.'));
     else {
       const ul = el('ul', 'rank');
       d.review.forEach((i) => {
@@ -4344,18 +4629,22 @@
     }
   }
   /* The changelog saved when the app was updated, shown once after the restart. */
+  function hasReleaseNotes(data) {
+    const notes = String(data?.notes || '').trim();
+    return notes && !/^Нет заметок об изменениях[.!]?$/i.test(notes);
+  }
   async function checkWhatsNew() {
     const cur = String(S.version || '');
     const seen = store.get('nc-seen-version', '');
     const r = await call('whats_new');
     store.set('nc-seen-version', cur);
-    if (r.ok && r.data) {                       // notes saved by an in-app update
+    if (r.ok && hasReleaseNotes(r.data)) {      // notes saved by an in-app update
       showWhatsNew(r.data);
       return;
     }
     if (seen !== cur) {                         // the app was updated another way (installer, manual, first run)
       const c = await call('changelog');
-      if (c.ok && c.data) showWhatsNew(c.data);
+      if (c.ok && hasReleaseNotes(c.data)) showWhatsNew(c.data);
     }
   }
   function stagger(host) { [...host.children].forEach((c, i) => c.style.setProperty('--i', Math.min(i, 14))); }
@@ -4459,23 +4748,17 @@
         background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--accent);
         font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
         transition: background-color .3s var(--ease), box-shadow .3s var(--ease), transform .3s var(--ease);
-        animation: updateCtaIn .45s var(--ease) backwards; }
+      }
       .update-cta:hover { background: color-mix(in srgb, var(--accent) 20%, transparent); box-shadow: 0 0 22px var(--glow); }
       .update-cta:active { transform: scale(.97); }
       .update-cta:disabled { opacity: .6; cursor: default; }
       .update-cta .update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
         box-shadow: 0 0 0 0 var(--glow); animation: updatePulse 2s ease-in-out infinite; }
-      @keyframes updateCtaIn { from { opacity: 0; transform: translateY(-6px) scale(.96); } to { opacity: 1; transform: none; } }
       @keyframes updatePulse { 0%, 100% { box-shadow: 0 0 0 0 var(--glow); } 50% { box-shadow: 0 0 0 6px transparent; } }
       @media (prefers-reduced-motion: reduce) { .update-cta, .update-cta .update-dot { animation: none !important; } }
     `;
     document.head.appendChild(st);
   }
-  /* ------------------------------------------------ the update arrives (v1.6)
-     When an update is found, a small gold comet flies along an arc to the place of the «Обновиться» button, hits it
-     with a ring and a burst of sparks, and the button springs open from a dot with a sheen across it. Every few
-     seconds afterwards it gives a small nudge so it is not forgotten. The old stage-light version is still there:
-     localStorage 'nc-upd-anim' = 'classic'. With «reduce motion» it only fades in. */
   function sparkBurst(cx, cy, opts) {
     const o = opts || {};
     if (reduced || !document.body.animate) return;
@@ -4492,78 +4775,38 @@
       { duration: 650 + Math.random() * 400, easing: 'cubic-bezier(.12,.7,.3,1)', fill: 'forwards' });
     }
   }
-  function updReveal(b, fancy) {
-    b.classList.remove('pre');
-    if (reduced || !b.animate) return;
-    if (!fancy) { b.animate([{ opacity: 0, transform: 'scale(.9)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' }); return; }
-    const cs = getComputedStyle(b), natural = b.offsetWidth;
-    const edge = ['paddingLeft', 'paddingRight', 'marginLeft', 'marginRight', 'borderLeftWidth', 'borderRightWidth'];
-    const from = { maxWidth: '0px', opacity: 0 }, to = { maxWidth: (natural || 160) + 'px', opacity: 1 };
-    edge.forEach((p) => { from[p] = '0px'; to[p] = cs[p]; });
-    b.animate([from, to], { duration: 800, easing: 'cubic-bezier(.22,1,.36,1)' });      // the room it takes grows without a jerk
-    b.animate([
-      { transform: 'scale(.4) rotate(-8deg)', filter: 'blur(6px)' },
-      { transform: 'scale(1.12) rotate(2deg)', filter: 'blur(0px)', offset: 0.5 },
-      { transform: 'scale(.97) rotate(0deg)', offset: 0.78 },
-      { transform: 'none', filter: 'none' },
-    ], { duration: 900, easing: 'cubic-bezier(.34,1.56,.64,1)' });                     // the springy part is only a look (no layout)
-    const label = b.querySelector('span:nth-of-type(2)');
-    if (label) label.animate([{ opacity: 0, transform: 'translateX(-8px)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'none' }],
-      { duration: 520, delay: 300, easing: 'ease-out', fill: 'backwards' });
-    const sheen = el('i', 'upd-shine');
-    b.append(sheen);
-    const run = sheen.animate([{ transform: 'translateX(-130%) skewX(-20deg)' }, { transform: 'translateX(330%) skewX(-20deg)' }], { duration: 800, delay: 520, easing: 'ease-in-out' });
-    run.onfinish = () => sheen.remove();
-    setTimeout(() => sheen.remove(), 1600);
-  }
-  function scheduleUpdateWiggle(b) {
-    if (reduced || !b.animate) return;
-    let n = 0;
-    const t = setInterval(() => {
-      if (!document.contains(b) || ++n > 8) { clearInterval(t); return; }
-      if (b.disabled || b.matches(':hover')) return;
-      b.animate([{ transform: 'none' }, { transform: 'rotate(-4deg) scale(1.06)' }, { transform: 'rotate(4deg) scale(1.06)' },
-        { transform: 'rotate(-2deg) scale(1.03)' }, { transform: 'none' }], { duration: 760, easing: 'ease-in-out' });
-    }, 30000);
-  }
-  function playUpdateArrival(b) {
-    if (store.get('nc-upd-anim', '') === 'classic') return playUpdateArrivalClassic(b);
-    const r = b.getBoundingClientRect();
-    const T = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    if (reduced || !b.animate) { updReveal(b, false); return; }
-    b.classList.add('pre');                                // takes no room and is invisible while the comet flies
-    const layer = el('div', 'upd-fx');
+  function playUpdateArrival(button) {
+    if (reduced || !button.animate) return;
+    if (store.get('nc-upd-anim', '') === 'classic') return playUpdateArrivalClassic(button);
+    const layer = el('div', 'update-vines');
+    layer.setAttribute('aria-hidden', 'true');
+    const stem = `<path class="vine-stem" pathLength="1" d="M37 -4 C32 15 8 25 22 46 S43 69 29 90 Q23 98 32 102"/>
+      <path class="vine-leaf" d="M19 38 Q2 35 4 20 Q20 23 19 38Z"/>
+      <path class="vine-leaf late" d="M35 69 Q34 52 51 50 Q51 67 35 69Z"/>
+      <path class="vine-leaf tip" d="M28 94 Q12 91 12 77 Q28 78 28 94Z"/>`;
+    layer.innerHTML = `<svg viewBox="0 0 124 104" preserveAspectRatio="none">
+      <g>${stem}</g><g transform="translate(124 0) scale(-1 1)">${stem}</g></svg>`;
+    const rect = button.getBoundingClientRect();
+    const scale = rect.width / button.offsetWidth || 1;
+    const distance = Math.max(48, (rect.bottom + 5) / scale);
+    layer.style.cssText = 'left:' + rect.left + 'px;width:' + rect.width + 'px;height:' + (rect.top + 6 * scale) + 'px';
     document.body.append(layer);
-    const W = window.innerWidth || 1000, H = window.innerHeight || 700;
-    const S = { x: -40, y: H * 0.58 }, C = { x: T.x * 0.55, y: H * 0.9 }, N = 36, DUR = 980;
-    const ease = (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
-    const at = (t) => { const u = ease(t), v = 1 - u; return { x: v * v * S.x + 2 * v * u * C.x + u * u * T.x, y: v * v * S.y + 2 * v * u * C.y + u * u * T.y }; };
-    const frames = (k, o) => Array.from({ length: N + 1 }, (_, i) => {
-      const t = i / N, p = at(t), sc = (0.45 + 0.75 * Math.sin(Math.PI * Math.min(1, t * 1.05))) * k;
-      return { offset: t, transform: `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) translate(-50%, -50%) scale(${sc.toFixed(3)})`,
-        opacity: Math.min(1, t * 12) * o * (t > 0.96 ? (1 - t) * 25 : 1) };
-    });
-    layer.append(el('i', 'upd-orb'));
-    layer.firstChild.animate(frames(1, 1), { duration: DUR, easing: 'linear', fill: 'both' });
-    for (let i = 1; i <= 9; i++) {                         // the tail: copies of the comet that follow it a little later
-      const g = el('i', 'upd-orb ghost');
-      layer.append(g);
-      g.animate(frames(1 - i * 0.07, 0.5 * (1 - i / 10)), { duration: DUR, delay: i * 32, easing: 'linear', fill: 'both' });
+    const slide = button.animate([
+      {transform:'translateY(-' + distance + 'px)', opacity:0},
+      {transform:'translateY(-' + distance * .7 + 'px)', opacity:1, offset:.32},
+      {transform:'translateY(3px)', opacity:1, offset:.85},
+      {transform:'translateY(0)', opacity:1}
+    ], {duration:890, easing:'cubic-bezier(.36,.02,.2,1)', fill:'backwards'});
+    slide.id = 'nc-feedback';
+    function clear() {
+      layer.remove();
+      window.removeEventListener('resize', clear);
     }
-    setTimeout(() => {                                     // the hit
-      [0, 130].forEach((delay, k) => {
-        const ring = el('i', 'upd-ring' + (k ? ' b' : ''));
-        ring.style.cssText = `left:${T.x}px;top:${T.y}px`;
-        layer.append(ring);
-        ring.animate([{ transform: 'translate(-50%, -50%) scale(.25)', opacity: 0.95 },
-          { transform: `translate(-50%, -50%) scale(${k ? 5 : 3.6})`, opacity: 0 }], { duration: 760, delay, easing: 'cubic-bezier(.16,.8,.3,1)', fill: 'both' });
-      });
-      sparkBurst(T.x, T.y, { layer, n: 20 });
-      updReveal(b, true);
-      setTimeout(() => layer.remove(), 1500);
-      scheduleUpdateWiggle(b);
-    }, DUR);
+    slide.oncancel = clear;
+    window.addEventListener('resize', clear, {once:true});
+    setTimeout(clear, 1780);
   }
+
   function playUpdateArrivalClassic(b) {
     if (reduced) return;
     const natural = b.offsetWidth;                      // its real width, measured before it is folded
@@ -4622,56 +4865,6 @@
   let dlUI = null;
   function setupDownloads() {
     if ($('#dl-panel')) return;
-    const style = document.createElement('style');
-    style.textContent = `
-      #dl-btn.on { color: var(--accent); }
-      #dl-panel { position: fixed; z-index: 60; top: 0; right: 0; height: 100%; width: 460px; max-width: 94vw;
-        display: flex; flex-direction: column; background: #143a25 url("bg-downloads.png") center / cover no-repeat;
-        border-left: 1px solid rgba(255,255,255,.18); box-shadow: -24px 0 70px -34px rgba(0,0,0,.6); color: #fff;
-        visibility: hidden; pointer-events: none; opacity: 0; transform: translateX(112%) skewX(-5deg); transform-origin: 100% 50%; will-change: transform;
-        transition: transform .5s cubic-bezier(.5,0,.8,.4), opacity .35s ease, visibility 0s linear .5s;
-        --text: #FFFFFF; --text-2: rgba(255,255,255,.84); --border: rgba(255,255,255,.2);
-        --surface: rgba(255,255,255,.1); --surface-2: rgba(255,255,255,.16);
-        --accent: #9BE3AE; --glow: rgba(155,227,174,.28); --on-accent: #0F2E1B; }
-      #dl-panel.open { visibility: visible; pointer-events: auto; opacity: 1; transform: none;
-        transition: transform 1s cubic-bezier(.2,1.32,.3,1), opacity .3s ease, visibility 0s; }
-      #dl-panel.open .dl-head, #dl-panel.open .dl-body > * { animation: dlRise .65s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 70ms + 260ms); }
-      @keyframes dlRise { from { opacity: 0; transform: translateX(38px); filter: blur(4px); } }
-      #dl-panel input { color: #fff; } #dl-panel input::placeholder { color: rgba(255,255,255,.55); }
-      @media (prefers-reduced-motion: reduce) { #dl-panel, #dl-panel.open { transition-duration: .01s; } #dl-panel.open .dl-head, #dl-panel.open .dl-body > * { animation: none; } }
-      .dl-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--border); }
-      .dl-head h2 { font-size: 18px; color: #fff; }
-      .dl-body { padding: 16px 20px 24px; overflow: auto; flex: 1; }
-      .dl-row { display: flex; gap: 8px; margin: 0 0 10px; flex-wrap: wrap; align-items: center; }
-      .dl-row .field { flex: 1; min-width: 0; }
-      .dl-only { display: flex; align-items: center; gap: 12px; font-size: 14px; color: #fff; margin: 2px 0 12px; cursor: pointer; user-select: none; -webkit-user-select: none; position: relative; }
-      .dl-only input { position: absolute; opacity: 0; pointer-events: none; }
-      .dl-sw { position: relative; flex: none; width: 46px; height: 26px; border-radius: 99px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border);
-        transition: background-color .4s var(--ease), box-shadow .4s var(--ease); }
-      .dl-sw i { position: absolute; left: 3px; top: 3px; width: 20px; height: 20px; border-radius: 99px; background: #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35);
-        transition: transform .5s var(--spring), width .25s var(--ease); }
-      .dl-only input:checked + .dl-sw { background: var(--accent); }
-      .dl-only input:checked + .dl-sw i { transform: translateX(20px); }
-      .dl-only:active .dl-sw i { width: 27px; }
-      .dl-only:active input:checked + .dl-sw i { transform: translateX(13px); }
-      .dl-only input:focus-visible + .dl-sw { outline: 2px solid var(--accent); outline-offset: 3px; }
-      .dl-status { font-size: 13px; color: #fff; margin: 4px 0 10px; min-height: 18px; line-height: 1.5; }
-      .dl-meter { display: flex; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--text-2); margin: -4px 0 12px; min-height: 18px; font-variant-numeric: tabular-nums; }
-      .dl-meter b { color: #fff; font-weight: 600; }
-      .dl-list { border: 1px solid var(--border); border-radius: 12px; overflow: hidden; margin-top: 6px; }
-      .dl-list:empty { display: none; }
-      .dl-item { display: flex; gap: 8px; align-items: baseline; padding: 7px 10px; border-top: 1px solid var(--border); font-size: 12.5px; animation: dlRise .5s var(--ease) backwards; animation-delay: calc(var(--i, 0) * 30ms); }
-      .dl-item:first-child { border-top: 0; }
-      .dl-item .dl-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .dl-item .dl-s { flex: none; font-size: 11.5px; }
-      .dl-item.pending { color: var(--text-2); }
-      .dl-item.done { color: #fff; }
-      .dl-item.error { color: var(--no); }
-      .dl-progress { height: 6px; border-radius: 6px; background: var(--border); overflow: hidden; margin: 4px 0 12px; }
-      .dl-progress i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s var(--ease); }
-    `;
-    document.head.appendChild(style);
-
     const btn = document.createElement('button');
     btn.id = 'dl-btn';
     btn.className = 'icon-btn';
@@ -4685,34 +4878,54 @@
     const panel = el('aside', 'dl-panel');
     panel.id = 'dl-panel';
     panel.setAttribute('aria-label', 'Загрузки с edpro');
+    panel.setAttribute('role','dialog');
+    panel.setAttribute('aria-labelledby','dl-title');
+    btn.setAttribute('aria-controls',panel.id);
+    btn.setAttribute('aria-expanded','false');
     panel.innerHTML = `
-      <header class="dl-head"><h2>Загрузки с edpro</h2>
-        <button id="dl-close" class="icon-btn" type="button" aria-label="Закрыть">✕</button></header>
-      <div class="dl-body">
-        <p class="dl-status">1. Войдите на сайт — откроется отдельное окно.</p>
-        <div class="dl-row">
-          <button id="dl-login" class="btn btn-soft sm" type="button">Войти на edpro</button>
-          <button id="dl-logged" class="btn btn-primary sm" type="button">Я вошёл</button>
+      <header class="dl-head">
+        <div class="dl-logo" data-icon="globe"></div>
+        <div><h2 id="dl-title">Загрузки с edpro</h2><p>Материалы курса → База знаний</p></div>
+        <button id="dl-close" class="icon-btn" type="button" aria-label="Закрыть" data-icon="x"></button>
+      </header>
+      <div class="dl-body scroller">
+        <section class="dl-step" id="dl-account">
+          <div class="dl-line"><span class="dl-num">1</span><h3>Вход в edpro</h3>
+            <button type="button" class="kb-link" id="dl-change" hidden>Сменить</button>
+          </div>
+          <div id="dl-auth">
+            <p>Войдите в отдельном окне, затем вернитесь сюда и подтвердите вход.</p>
+            <div class="dl-row">
+              <button id="dl-login" class="btn btn-primary" type="button">Войти в edpro ↗</button>
+              <button id="dl-logged" class="btn btn-soft" type="button">Я вошёл</button>
+            </div>
+          </div>
+        </section>
+        <section class="dl-step" id="dl-course">
+          <div class="dl-line"><span class="dl-num">2</span><h3>Выбор курса</h3></div>
+          <label for="dl-url">Ссылка на курс</label>
+          <input id="dl-url" type="text" autocomplete="off" spellcheck="false" placeholder="https://my.edprodpo.ru/course/view/…">
+          <label class="dl-only"><input id="dl-only" type="checkbox" checked><span class="dl-sw"></span>Только конспекты под видео</label>
+          <button id="dl-scan" class="btn btn-primary" type="button" disabled><span data-icon="search"></span>Найти файлы</button>
+        </section>
+        <section class="dl-step" id="dl-results">
+          <div class="dl-line"><span class="dl-num">3</span><h3>Материалы</h3><span id="dl-count"></span></div>
+          <p id="dl-empty">Здесь появится список файлов. Видео останутся на сайте.</p>
+          <div id="dl-list" role="list"></div>
+        </section>
+      </div>
+      <footer class="dl-footer" hidden>
+        <p id="dl-status" role="status"></p>
+        <div id="dl-running" hidden>
+          <div class="dl-progress"><i id="dl-bar"></i></div>
+          <div id="dl-meter"></div>
         </div>
-        <p class="dl-status">2. Укажите курс и найдите файлы.</p>
-        <div class="dl-row">
-          <div class="field"><input id="dl-url" type="text" spellcheck="false" placeholder="https://my.edprodpo.ru/course/view/…"></div>
-          <button id="dl-scan" class="btn btn-soft sm" type="button">Найти файлы</button>
-        </div>
-        <label class="dl-only" for="dl-only"><input id="dl-only" type="checkbox" checked><span class="dl-sw"><i></i></span><span>Только конспекты под видео</span></label>
-        <p id="dl-status" class="dl-status"></p>
-        <div class="dl-progress"><i id="dl-bar"></i></div>
-        <div id="dl-meter" class="dl-meter"></div>
-        <div class="dl-row">
-          <button id="dl-start" class="btn btn-primary sm" type="button">Скачать в приложение</button>
-          <button id="dl-stop" class="btn btn-soft sm" type="button">Стоп</button>
-        </div>
-        <div id="dl-list" class="dl-list"></div>
-      </div>`;
+        <button id="dl-start" class="btn btn-primary" type="button" hidden><span data-icon="download"></span>Скачать в приложение</button>
+        <button id="dl-stop" class="btn btn-soft" type="button" hidden>Стоп</button>
+      </footer>`;
+    fillIcons(panel);
     $('#stage').append(panel);
     panel.setAttribute('aria-hidden', 'true');
-    [...$('.dl-body', panel).children].forEach((n, i) => n.style.setProperty('--i', i + 1));   // the blocks arrive one after another
-
     btn.insertAdjacentHTML('beforeend', '<span class="dl-badge"></span>');
     const badge = $('.dl-badge', btn);
     let badgeTimer = 0;
@@ -4782,56 +4995,161 @@
       }
       return d.total ? Math.max(0, Math.min(1, d.done / d.total)) : 0;
     }
-    const show = () => { panel.classList.add('open'); panel.setAttribute('aria-hidden', 'false'); btn.classList.add('on'); };
-    const hide = () => { panel.classList.remove('open'); panel.setAttribute('aria-hidden', 'true'); btn.classList.remove('on'); };
+    const show = () => { panel.classList.add('open'); panel.setAttribute('aria-hidden', 'false'); btn.classList.add('on'); btn.setAttribute('aria-expanded','true'); $('#dl-close').focus({preventScroll:true}); };
+    const hide = () => { panel.classList.remove('open'); panel.setAttribute('aria-hidden', 'true'); btn.classList.remove('on'); btn.setAttribute('aria-expanded','false'); btn.focus({preventScroll:true}); };
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && panel.classList.contains('open') && !$('#palette')) hide(); });
     btn.addEventListener('click', () => (panel.classList.contains('open') ? hide() : show()));
     $('#dl-close').addEventListener('click', hide);
     $('#dl-url').value = 'https://my.edprodpo.ru/course/view/257301';
 
-    $('#dl-login').addEventListener('click', async () => {
+    const url = $('#dl-url'), only = $('#dl-only'), scan = $('#dl-scan');
+    const start = $('#dl-start'), stop = $('#dl-stop'), logIn = $('#dl-login'), confirm = $('#dl-logged');
+    const change = $('#dl-change'), footer = $('.dl-footer', panel), listBox = $('#dl-list');
+    let connected = false, phase = 'login', automatic = false;
+    function setPhase(next, message = '') {
+      phase = next;
+      const loading = next === 'loading', searching = next === 'searching';
+      const locked = loading || searching || next === 'stopping' || next === 'auth';
+      const ready = next === 'ready';
+      panel.dataset.phase = next;
+      $('#dl-auth').hidden = connected;
+      change.hidden = !connected;
+      change.disabled = locked;
+      $('#dl-account h3').textContent = connected ? 'Вход выполнен' : 'Вход в edpro';
+      $('#dl-account .dl-num').textContent = connected ? '✓' : '1';
+      $('#dl-account').classList.toggle('complete', connected);
+      $('#dl-course').classList.toggle('active', connected && !ready && !loading && next !== 'stopping');
+      $('#dl-results').classList.toggle('active', ready || loading || next === 'stopping');
+      logIn.disabled = confirm.disabled = locked;
+      url.disabled = only.disabled = locked;
+      scan.disabled = !connected || locked || !url.value.trim();
+      scan.lastChild.textContent = searching ? 'Ищу материалы…' : 'Найти файлы';
+      start.hidden = !ready;
+      stop.hidden = $('#dl-running').hidden = !(loading || next === 'stopping');
+      stop.disabled = next === 'stopping';
+      stop.textContent = stop.disabled ? 'Останавливаю…' : 'Стоп';
+      footer.hidden = !message && start.hidden && stop.hidden;
+      indeterminate(loading);
+      busy(searching || loading || next === 'stopping', '…');
+      status(message);
+    }
+    function clearResults() {
+      listBox.replaceChildren();
+      $('#dl-count').textContent = '';
+      $('#dl-empty').hidden = false;
+      meterEl.replaceChildren();
+      $('#dl-bar').style.width = '0%';
+      dlStart = ema = 0;
+      lastB = null;
+    }
+    function resetCourse() {
+      clearResults();
+      setPhase(connected ? 'course' : 'login');
+    }
+    function failed(message) {
+      automatic = false;
+      setPhase('error', message || 'Операцию не удалось завершить. Попробуйте ещё раз.');
+    }
+    function searching() {
+      clearResults();
+      setPhase('searching', only.checked ? 'Ищу конспекты…' : 'Ищу файлы…');
+    }
+    logIn.addEventListener('click', async () => {
+      setPhase('auth', 'Открываю окно входа…');
       const r = await call('open_login');
-      status(r.ok ? 'Войдите в открывшемся окне, затем вернитесь и нажмите «Я вошёл».' : r.error);
+      if (phase === 'auth') setPhase('login', r.ok ? 'После входа нажмите «Я вошёл».' : r.error);
     });
-    $('#dl-logged').addEventListener('click', async () => {
+    confirm.addEventListener('click', async () => {
+      setPhase('auth', 'Проверяю вход…');
       const r = await call('login_done');
-      status(r.ok ? 'Сессия получена. Теперь «Найти файлы».' : r.error);
+      if (phase !== 'auth') return;
+      if (!r.ok) return failed(r.error);
+      connected = true;
+      resetCourse();
+      url.focus();
     });
-    $('#dl-scan').addEventListener('click', async () => {
-      const r = await call('dl_scan', $('#dl-url').value, $('#dl-only').checked);
-      if (r.ok) { status($('#dl-only').checked ? 'Ищу конспекты…' : 'Ищу файлы…'); indeterminate(true); busy(true, '…'); } else status(r.error);
+    change.addEventListener('click', () => {
+      connected = false;
+      resetCourse();
+      logIn.focus();
     });
-    $('#dl-start').addEventListener('click', async () => {
+    url.addEventListener('input', resetCourse);
+    only.addEventListener('change', resetCourse);
+    url.addEventListener('keydown', e => { if (e.key === 'Enter') scan.click(); });
+    scan.addEventListener('click', async () => {
+      if (scan.disabled) return;
+      searching();
+      const r = await call('dl_scan', url.value.trim(), only.checked);
+      if (!r.ok && phase === 'searching') failed(r.error);
+    });
+    function begin() {
+      dlStart = performance.now();
+      setPhase('loading', 'Готовлю загрузку…');
+    }
+    start.addEventListener('click', async () => {
+      if (phase !== 'ready') return;
+      begin();
       const r = await call('dl_start');
-      status(r.ok ? 'Готовлю загрузку…' : r.error);
-      if (r.ok) { indeterminate(true); busy(true, '…'); }
+      if (!r.ok && phase === 'loading') setPhase('ready', r.error);
     });
-    $('#dl-stop').addEventListener('click', () => { indeterminate(false); busy(false); call('dl_cancel'); });
+    stop.addEventListener('click', async () => {
+      if (phase !== 'loading') return;
+      setPhase('stopping', 'Завершаю текущую загрузку…');
+      const r = await call('dl_cancel');
+      if (!r.ok && phase === 'stopping') setPhase('loading', r.error);
+    });
+    setPhase('login');
 
     function renderTasks(list) {
-      dlStart = 0; ema = 0; lastB = null; meterEl.replaceChildren();
-      const box = $('#dl-list');
-      box.replaceChildren();
-      const filesList = list.filter((t) => t.kind === 'file');   // videos are not imported, do not list them as pending
-      filesList.forEach((t) => {
+      clearResults();
+      connected = true;
+      const files = list.filter(t => t.kind === 'file');
+      for (const t of files) {
         const row = el('div', 'dl-item pending');
-        row.style.setProperty('--i', Math.min(box.children.length, 20));
+        row.setAttribute('role', 'listitem');
         row.dataset.url = t.url;
-        row.dataset.kind = t.kind;
-        row.innerHTML = '<span class="dl-n"></span><span class="dl-s"></span>';
-        $('.dl-n', row).textContent = t.name;
-        $('.dl-n', row).title = (t.lesson ? t.lesson + ' — ' : '') + t.name;
-        box.append(row);
-      });
-      const files = filesList.length;
-      const kons = filesList.filter((t) => t.konspekt).length;
-      const vids = list.length - files;
-      const label = ($('#dl-only').checked || (files && kons === files)) ? 'конспектов' : 'файлов';
-      indeterminate(false); busy(false);
-      $('#dl-bar').style.width = '0%';
-      status(`Найдено ${label}: ${files}` + (vids ? `, видео: ${vids} (видео не скачиваются)` : '') + '. Нажмите «Скачать в приложение».');
+        const icon = el('span', 'dl-type', ICONS.file);
+        const info = el('div', 'dl-info');
+        const name = el('div', 'dl-n');
+        name.textContent = shortName(t.name);
+        name.title = t.name;
+        info.append(name);
+        if (t.lesson) {
+          const lesson = el('small');
+          lesson.textContent = t.lesson;
+          info.append(lesson);
+        }
+        row.append(icon, info, el('span', 'dl-s'));
+        listBox.append(row);
+      }
+      $('#dl-empty').hidden = files.length > 0;
+      $('#dl-count').textContent = files.length + ' ' + plural(files.length, ['файл','файла','файлов']);
+      if (automatic && files.length) begin();
+      else setPhase(files.length ? 'ready' : 'course', files.length
+        ? 'Проверьте список перед загрузкой.' : 'Материалы не найдены. Проверьте ссылку и фильтр.');
+      automatic = false;
+      if (files.length && panel.classList.contains('open')) {
+        $('.dl-body', panel).scrollTo({top: $('#dl-results').offsetTop - 12, behavior: reduced ? 'auto' : 'smooth'});
+      }
     }
+    function scanned(e) {
+      if (phase !== 'searching') searching();
+      busy(true, e.total ? Math.round(e.done / e.total * 100) + '%' : '…');
+      status('Проверяю уроки: ' + e.done + ' из ' + e.total + (e.lesson ? ' · ' + e.lesson : ''));
+    }
+    function fromChat(course) {
+      if (course) url.value = course;
+      automatic = true;
+      searching();
+    }
+    function logged() {
+      connected = true;
+      show();
+      fromChat();
+    }
+
     function item(d) {
+      if (phase !== 'loading' && phase !== 'stopping') begin();
       const row = [...$('#dl-list').children].find((r) => r.dataset.url === d.url);
       if (!row) return;
       row.classList.remove('pending', 'done', 'error');
@@ -4847,6 +5165,7 @@
       meter(d);
     }
     function progress(d) {
+      if (phase !== 'loading' && phase !== 'stopping') begin();
       indeterminate(false);
       const pct = barPct(d);
       $('#dl-bar').style.width = (pct * 100).toFixed(1) + '%';
@@ -4856,23 +5175,21 @@
       meter(d);
     }
     function done(d) {
-      indeterminate(false);
-      meterEl.replaceChildren();
-      const secs = dlStart ? (performance.now() - dlStart) / 1000 : 0;
-      if (d.cancelled) {
-        busy(false);
-        status(d.done
-          ? `Остановлено: ${d.done} из ${d.total}. Уже скачанные файлы добавлены в базу знаний приложения.`
-          : 'Остановлено. Файлы не скачивались.');
-      } else {
-        $('#dl-bar').style.width = '100%';
-        busy(true, '✓'); badgeTimer = setTimeout(() => busy(false), 4000);
-        status(`Готово: ${d.done} из ${d.total}.` + (secs > 1 ? ` За ${fmtEta(secs)}.` : '') + ' Файлы добавлены в базу знаний приложения.');
+      automatic = false;
+      const errors = listBox.querySelectorAll('.dl-item.error').length;
+      const added = Math.max(0, d.done - errors);
+      const intro = d.cancelled ? 'Остановлено.' : 'Готово.';
+      const counts = ' Добавлено в базу знаний: ' + added + ' из ' + d.total + '.';
+      setPhase('finished', intro + counts + (errors ? ' Ошибок: ' + errors + '.' : ''));
+      if (added) {
+        busy(true, '✓');
+        badgeTimer = setTimeout(() => busy(false), 4000);
+        loadLibrary();
       }
-      dlStart = 0; ema = 0; lastB = null;
+      dlStart = ema = 0;
+      lastB = null;
     }
-
-    dlUI = { status, renderTasks, item, progress, done, show, indeterminate, busy };
+    dlUI = { renderTasks, item, progress, done, show, scanned, logged, failed, fromChat };
   }
 
   /* A chat command like «зайди на edpro и скачай файлы» starts the downloader instead of the model. */
@@ -4889,8 +5206,10 @@
     autosize();
     updateHasText();
     appendLive(questionEl(text));
-    if (dlUI) dlUI.show();
+    if (dlUI) { dlUI.show(); dlUI.fromChat(url); }
     const r = await call('chat_download', url);
+    if (!r.ok) dlUI?.failed(r.error);
+    else if (r.data.need_login) dlUI?.failed('Войдите в edpro в открывшемся окне.');
     const msg = !r.ok ? r.error
       : r.data.need_login
         ? 'Открыл отдельное окно для входа на edpro. Войдите в НЁМ (не в своём браузере) — загрузка начнётся автоматически. Если окно не появилось, нажмите «Войти на edpro» в панели «Загрузки».'
@@ -4977,7 +5296,7 @@
   }
   function buildExtraKeys() {
     if ($('#xk-block')) return;
-    const iface = [...document.querySelectorAll('.divider')].find((d) => /Интерфейс/.test(d.textContent));
+    const iface = $('#appearance-heading');
     const prices = $('#price-out') && $('#price-out').closest('.set-group');
     const anchor = iface || (prices && prices.nextElementSibling);
     if (!anchor) return;
@@ -5461,16 +5780,16 @@
     h.setAttribute('role', 'separator');
     h.setAttribute('aria-orientation', 'vertical');
     h.setAttribute('aria-label', cfg.label);
-    h.title = cfg.label + ': потяните, стрелки на клавиатуре, двойной щелчок — сбросить';
+    h.title = cfg.label + ': потяните или используйте стрелки. Двойной щелчок — сброс (Enter)';
     h.tabIndex = 0;
     h.innerHTML = '<i class="rz-line"></i><i class="rz-grip"><b></b><b></b><b></b></i><span class="rz-tip" aria-hidden="true"></span>';
     host.append(h);
     const tip = $('.rz-tip', h);
-    const maxPx = () => Math.max(cfg.min, Math.min(cfg.maxAbs, window.innerWidth / zoomK(host) - cfg.reserve));
+    const maxPx = () => Math.max(cfg.min, Math.min(cfg.maxAbs, Math.floor(($('#stage').clientWidth || window.innerWidth / zoomK(host)) - cfg.reserve)));
     const clamp = (v) => Math.round(Math.min(maxPx(), Math.max(cfg.min, v)));
     const current = () => host.offsetWidth || width || cfg.def;      // the real width if it can be measured, else what was set
     let width = parseFloat(store.get(cfg.key, ''));
-    width = Number.isFinite(width) && width > 0 ? clamp(width) : null;
+    width = Number.isFinite(width) && width > 0 ? width : null;
     const apply = (px) => {
       width = px == null ? null : clamp(px);
       if (width == null) cfg.target.style.removeProperty(cfg.cssVar); else cfg.target.style.setProperty(cfg.cssVar, width + 'px');
@@ -5479,13 +5798,17 @@
       h.setAttribute('aria-valuenow', String(width == null ? current() : width));
       tip.textContent = (width == null ? current() : width) + ' px';
     };
-    const save = () => store.set(cfg.key, width == null ? '' : String(width));
+    const save = () => {
+      preferred = width;
+      store.set(cfg.key, width == null ? '' : String(width));
+    };
     const flash = () => { h.classList.add('tip'); clearTimeout(h._t); h._t = setTimeout(() => h.classList.remove('tip'), 900); };
-    if (width != null) apply(width);
+    let preferred = width;
     let drag = null;
     h.addEventListener('pointerdown', (e) => {
       if (e.button) return;
       e.preventDefault();
+      h.focus({ preventScroll: true });
       drag = { x: e.clientX, w: current(), k: zoomK(host) };
       try { h.setPointerCapture(e.pointerId); } catch (err) { /* not everywhere */ }
       h.classList.add('drag');
@@ -5494,19 +5817,24 @@
     h.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const dx = (e.clientX - drag.x) / drag.k;
+      if (!drag.moved && !dx) return;
+      drag.moved = true;
       apply(drag.w + (cfg.edge === 'left' ? -dx : dx));
       tip.textContent = width + ' px';
     });
     const end = () => {
       if (!drag) return;
+      const moved = drag.moved;
       drag = null;
       h.classList.remove('drag');
       document.documentElement.classList.remove('resizing');
+      if (!moved) return;
       save();
       flash();
     };
     h.addEventListener('pointerup', end);
     h.addEventListener('pointercancel', end);
+    h.addEventListener('lostpointercapture', end);
     h.addEventListener('dblclick', () => {
       const root = document.documentElement;
       root.classList.add('snap');
@@ -5530,22 +5858,25 @@
       save();
       flash();
     });
-    window.addEventListener('resize', () => { if (width != null) apply(width); });
+    const fit = () => { if (!drag) apply(preferred); };
+    window.addEventListener('resize', fit);
+    if (window.ResizeObserver) new ResizeObserver(fit).observe($('#stage'));
     apply(width);
     h.addEventListener('focus', flash);
   }
   function initResizers() {
     const app = $('#app');
     const common = { reserve: 0 };
-    makeResizer({ ...common, host: $('#sidebar'), target: app, cssVar: '--sb-w', key: 'nc-w-sidebar', edge: 'right', label: 'Ширина левой панели', min: 210, maxAbs: 560, def: 290, reserve: 380 });
+    makeResizer({ ...common, host: $('#sidebar'), target: app, cssVar: '--sb-w', key: 'nc-w-sidebar', edge: 'right', label: 'Ширина левой панели', min: 210, maxAbs: 560, def: 290, reserve: 620 });
     makeResizer({ ...common, host: $('#settings'), target: $('#settings'), cssVar: '--pw', key: 'nc-w-settings', edge: 'left', label: 'Ширина настроек', min: 340, maxAbs: 980, def: 420, reserve: 80 });
     makeResizer({ ...common, host: $('#side'), target: $('#side'), cssVar: '--pw', key: 'nc-w-side', edge: 'left', label: 'Ширина панели', min: 360, maxAbs: 1100, def: 520, reserve: 80 });
   }
 
   /* ---------------------------------------------- speech in the statistics panel (v1.5) */
   async function buildVoiceStats(body, sp, hasPrice) {
+    const chart=$('#market',body);
     const r = await call('tts_stats');
-    if (!r.ok || !r.data) return;
+    if (!r.ok || !r.data || !chart?.isConnected) return;
     const st = r.data, t = st.total;
     if (!t.calls && !t.hit && !ttsReady()) return;
     body.append(el('div', 'divider', '<b class="dot"></b><span>Озвучка</span>'));
@@ -5622,6 +5953,13 @@
       r.className = 'result ' + (kind || '') + ' show';
     }, 120);
   }
+  for (const button of settingsPanel.querySelectorAll('[data-jump]')) {
+    button.onclick = () => {
+      const heading = document.getElementById(button.dataset.jump);
+      heading.focus({preventScroll: true});
+      heading.scrollIntoView({block: 'start'});
+    };
+  }
   function openSettings() {
     if (sideOpen()) closeSide();
     S.settingsOpener = document.activeElement;
@@ -5638,7 +5976,7 @@
     const body = $('.panel-body', settingsPanel);
     if (body) body.scrollTop = 0;                         // always open at the top (API key)
     setTimeout(() => { if (body) body.scrollTop = 0; }, 60);
-    if (!S.settings.has_key) setTimeout(() => $('#key-input').focus(), 350);
+    if (!S.settings.has_key) $('#key-input').focus({preventScroll: true});
   }
   function closeSettings() {
     const wasOpen = settingsPanel.classList.contains('open');
@@ -5708,11 +6046,13 @@
     renderSpend();
     refreshBalance();                     // the account may be on another service now
     S.settings = res.data;
+    refreshEmptyText();
     syncTtsFlag();
     $('#model-label').textContent = res.data.model_label;
     $('#model-label').title = res.data.model_label;
     fillSettings();
     setResult('Настройки сохранены.', 'ok');
+    feedback($('#save-settings'), [{boxShadow:'0 0 0 4px var(--accent)'},{boxShadow:'none'}]);
   }
 
   /* --------------------------------------------------------------- init */
@@ -5730,13 +6070,13 @@
         setUpdateProgress(v, e);
         setUpdateScreenPct(v);
       }
-      else if (e.event === 'dl_scan') { if (dlUI) dlUI.busy(true, e.total ? Math.round(e.done / e.total * 100) + '%' : '…'); if (dlUI) dlUI.status(`Сканирую уроки: ${e.done} из ${e.total}` + (e.lesson ? ` — ${e.lesson}` : '')); }
+      else if (e.event === 'dl_scan') dlUI?.scanned(e);
       else if (e.event === 'dl_tasks') { if (dlUI) dlUI.renderTasks(e.tasks || []); }
       else if (e.event === 'dl_item') { if (dlUI) dlUI.item(e); }
       else if (e.event === 'dl_progress') { if (dlUI) dlUI.progress(e); }
       else if (e.event === 'dl_done') { if (dlUI) dlUI.done(e); }
-      else if (e.event === 'dl_logged') { if (dlUI) { dlUI.show(); dlUI.indeterminate(true); dlUI.busy(true, '…'); dlUI.status('Вход выполнен. Запускаю загрузку…'); } }
-      else if (e.event === 'dl_error') { if (dlUI) { dlUI.indeterminate(false); dlUI.busy(false); } if (dlUI) dlUI.status('Ошибка: ' + (e.message || '')); }
+      else if (e.event === 'dl_logged') dlUI?.logged();
+      else if (e.event === 'dl_error') dlUI?.failed(e.message);
       else if (e.event === 'session_title') {
         const s = S.sessions.find((x) => x.id === e.session_id);
         if (s) { s.title = e.title; delete LIVE[s.id]; renderSessions(); if (s.id === S.activeId) setTopbarTitle(e.title, { type: true }); }
@@ -5756,6 +6096,7 @@
     $('#btn-export').addEventListener('click', () => openSide('export'));
     $('#btn-tags').addEventListener('click', () => openSide('tags'));
     $('#side-close').addEventListener('click', closeSide);
+    $('#viewer-expand').addEventListener('click', () => expandViewer(!$('#viewer').classList.contains('expanded')));
     $('#viewer-close').addEventListener('click', closeViewer);
     $('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closeViewer(); });
     // The interface size is applied only after the handle is released, not while dragging.
@@ -6479,7 +6820,7 @@
         daily.before(seal);
         seal.innerHTML = '<svg class="nc-bough" viewBox="0 0 124 110" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
           '<path opacity=".36" stroke-width="1.5" d="M37 9C-8 29 5 97 55 100M86 10C117 26 122 67 92 90"/>' +
-          '<g class="nc-leaf"><path fill="currentColor" stroke="none" d="M62 99C63 84 80 88 88 78C90 93 79 103 62 99Z"/>' +
+          '<g class="nc-leaf"><path fill="currentColor" stroke="none" d="' + leafPath + '"/>' +
           '<path stroke-width="2.7" d="M43 87Q54 91 62 100"/><path stroke="var(--bg)" stroke-width="1.8" d="M63 99Q74 94 81 87"/></g>' +
           '<circle cx="45" cy="6" r="2" fill="currentColor"/><circle cx="79" cy="7" r="2" fill="currentColor"/></svg>';
         seal.append(daily);

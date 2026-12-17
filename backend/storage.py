@@ -412,6 +412,7 @@ class Storage:
             sessions = self._db.execute("SELECT COUNT(*) AS n FROM sessions").fetchone()["n"]
             documents = self._db.execute("SELECT COUNT(*) AS n FROM documents").fetchone()["n"]
         counts = {"yes": 0, "no": 0, "unclear": 0}
+        excluded = {"error": 0, "skipped": 0}
         explain = 0
         per_day: dict[str, int] = {}
         places: dict[str, int] = {}
@@ -422,6 +423,9 @@ class Storage:
             return time.strftime("%Y-%m-%d", time.localtime(ts))
 
         def record(claim: str, verdict: str, ts: float, doc: str | None, place: str | None) -> None:
+            if verdict in excluded:
+                excluded[verdict] += 1
+                return
             if verdict in counts:
                 counts[verdict] += 1
                 d = day_of(ts)
@@ -466,6 +470,7 @@ class Storage:
         return {
             "checks": counts["yes"] + counts["no"] + counts["unclear"],
             "yes": counts["yes"], "no": counts["no"], "unclear": counts["unclear"],
+            "errors": excluded["error"], "skipped": excluded["skipped"],
             "yes_share": round(100 * counts["yes"] / decided) if decided else None,
             "explain": explain, "sessions": sessions, "documents": documents,
             "timeline": timeline,
@@ -512,6 +517,11 @@ class Storage:
     def save_document(self, name: str, kind: str, chunks: list[dict[str, str]], warnings: list[str],
                       folder_id: int | None = None) -> int:
         """Add a document to a folder. The same content is stored once per folder (the name is refreshed)."""
+        return self.save_document_status(name, kind, chunks, warnings, folder_id)[0]
+
+    def save_document_status(self, name: str, kind: str, chunks: list[dict[str, str]], warnings: list[str],
+                             folder_id: int | None = None) -> tuple[int, bool]:
+        """Return (id, duplicate) in the same critical section as the content check."""
         digest = _digest(chunks)
         chars = sum(len(c["text"]) for c in chunks)
         with self._lock:
@@ -528,7 +538,7 @@ class Storage:
                     (name, time.time(), json.dumps(warnings, ensure_ascii=False), row["id"]),
                 )
                 self._db.commit()
-                return row["id"]
+                return row["id"], True
             cur = self._db.execute(
                 """INSERT INTO documents (name, kind, chars, chunks_json, warnings, digest, loaded_at, folder_id, lead)
                    VALUES (?,?,?,?,?,?,?,?,?)""",
@@ -536,7 +546,7 @@ class Storage:
                  json.dumps(warnings, ensure_ascii=False), digest, time.time(), folder_id, self._lead(name, chunks)),
             )
             self._db.commit()
-            return int(cur.lastrowid)
+            return int(cur.lastrowid), False
 
     @staticmethod
     def _doc_row(row: sqlite3.Row) -> dict[str, Any]:

@@ -45,11 +45,14 @@ ChatFn = Callable[..., str]
 def parse_claims(text: str) -> list[str]:
     """One claim per line. Bullets and numbering ("1.", "2)", "-") are removed; "1.5 мг" is kept."""
     claims: list[str] = []
-    for line in (text or "").splitlines():
+    for number, line in enumerate((text or "").splitlines(), 1):
         line = re.sub(r"^\s*(?:[-•*–]|\d+[.)])\s+", "", line)
         line = " ".join(line.split())
         if line:
-            claims.append(line[:MAX_CLAIM_CHARS])
+            if len(line) > MAX_CLAIM_CHARS:
+                raise err("batch_too_long", f"Строка {number}: {len(line)} символов. "
+                          f"Сократите до {MAX_CLAIM_CHARS} или разбейте на несколько строк.")
+            claims.append(line)
     return claims
 
 

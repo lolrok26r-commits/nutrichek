@@ -24,3 +24,52 @@ html[data-motion="calm"] :is(button, a, input, textarea, label, .btn, #theme-tog
   transition-property: color, background-color, border-color, opacity !important;
   transition-duration: 120ms !important;
 }
+/* Share the notebook palette with panels, statistics and the reader. */
+:root[data-theme=dark], :root[data-theme=dark] #settings {
+  --bg:var(--studio-paper); --surface:var(--studio-sheet); --surface-2:var(--studio-wash);
+  --text:var(--studio-ink); --text-2:#c1d9cf; --border:#41645a;
+  --accent:var(--studio-jade); --on-accent:var(--studio-on); --folder:#79cba7;
+  --gold:#efcd86; --gold-text:var(--gold); --glow:rgba(118,222,175,.15);
+  --scrim:rgba(4,21,17,.32); --thumb:#72978b;
+}
+:root[data-theme=dark] :is(.hint,.a-foot,.a-spent,.s-meta,#compose-info,.lbl) {
+  color:var(--text-2); opacity:1;
+}
+html.theme-switch, html.theme-switch *, html.theme-switch *::before, html.theme-switch *::after,
+html.resizing #app *, html.resizing .panel * { transition:none !important }
+#scrim, .viewer, .palette-scrim, .wn-scrim {
+  backdrop-filter:blur(1px); -webkit-backdrop-filter:blur(1px);
+}
+#scrim { transition:opacity .16s ease }
+html[data-motion=normal]:not(.resizing):not(.snap) #settings {
+  transition:opacity .16s ease, transform .18s ease, visibility 0s .18s;
+}
+html[data-motion=normal]:not(.resizing):not(.snap) #settings.open { transition-delay:0s }
+#settings:not(.open) { transform:translateX(10px) }
+#dock #modes .modes-thumb {
+  background:color-mix(in srgb,var(--studio-jade) 20%,var(--studio-paper));
+  transition:transform .19s ease-out, opacity .12s;
+}
+#dock #modes .mode.on { color:var(--studio-ink); text-decoration:underline; text-underline-offset:3px; transition:none }
+#thread .answer-copy { inline-size:10em; justify-content:center; white-space:nowrap; flex:none }
+#thread .answer-star.on svg { fill:var(--studio-foil); color:var(--gold-text) }
+#thread .answer-star svg { transition:fill .16s ease; animation:none }
+#thread .answer-star:not(.on) svg { fill:transparent }
+.kb-ficon { position:relative }
+.result-leaf { position:absolute; pointer-events:none; width:15px; height:13px;
+  left:2px; top:17px; color:var(--studio-jade); transform-origin:0 100% }
+.result-leaf svg { width:100%; height:100% }
+.b-quote .result-leaf { width:10px; height:9px; top:12px; left:0 }
+.kb-ficon .result-leaf { top:0; left:10px; color:var(--gold-text); background:var(--bg); border-radius:50% }
+#thread .cite { transition:opacity .12s }
+#thread .fresh-answer .cite-body::after { display:none }
+#thread .b-quote::before, .session.active .s-glow, .composer.has-text .btn-primary,
+.doc[data-state=empty] .dz, .kb-empty-icon svg, .kb-eye .eye, .to-bottom svg,
+#think-toggle.on svg, .gear.busy, button:hover svg * { animation:none !important }
+#bg .nc-daylight:not([data-light=welcome])::before { animation-play-state:paused }
+html[data-motion=normal] #bg::before, html[data-motion=normal] #bg::after {
+  animation:quiet-leaves 25s ease-in-out infinite alternate paused;
+}
+html[data-motion=normal] #bg:has(.nc-daylight[data-light=welcome])::before,
+html[data-motion=normal] #bg:has(.nc-daylight[data-light=welcome])::after { animation-play-state:running }
+@keyframes quiet-leaves { from {scale:1} to {scale:1.012} }

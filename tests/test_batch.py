@@ -57,8 +57,10 @@ class ParseClaimsTests(unittest.TestCase):
     def test_decimal_numbers_are_not_numbering(self):
         self.assertEqual(parse_claims("1.5 мг витамина B6 в день"), ["1.5 мг витамина B6 в день"])
 
-    def test_long_line_is_cut(self):
-        self.assertEqual(len(parse_claims("а" * 900)[0]), 500)
+    def test_long_line_is_rejected(self):
+        from backend.errors import AppError
+        with self.assertRaises(AppError):
+            parse_claims("а" * 900)
 
 
 class BatchEngineTests(unittest.TestCase):

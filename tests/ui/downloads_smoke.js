@@ -1,0 +1,65 @@
+/* Synthetic course and event stream. No network or login window. */
+const assert = require('node:assert/strict');
+const fs = require('node:fs'), path = require('node:path');
+const {JSDOM, VirtualConsole} = require('jsdom');
+const read = f => fs.readFileSync(path.join(__dirname,'../../web',f),'utf8');
+const errors = [], calls = [];
+const vc = new VirtualConsole().on('jsdomError', e => errors.push(e.message));
+const w = new JSDOM(read('index.html'),{url:'https://example.invalid/',runScripts:'outside-only',pretendToBeVisual:true,virtualConsole:vc}).window;
+const $ = s=>w.document.querySelector(s), wait = ms=>new Promise(r=>setTimeout(r,ms));
+w.matchMedia = ()=>({matches:true,addEventListener(){}});
+w.Element.prototype.scrollTo = w.Element.prototype.scrollIntoView = ()=>{};
+w.HTMLCanvasElement.prototype.getContext = ()=>null;
+const exact = '12345678901234567890123456789🌿', longer=exact+'X';
+const documents=[{id:7,name:longer,folder_id:3}];
+const folders=[{id:3,name:exact,documents,visible:true}];
+const info={version:'test',settings:{theme:'light',scale:1,model_id:'qa',extra_keys:[],prompt_defaults:{}},
+  sessions:[{id:'one',title:exact,count:0},{id:'two',title:longer,count:10}],documents,folders,features:{}};
+const data={bootstrap:info,get_library:{folders,documents},get_messages:[]};
+w.pywebview={api:new Proxy({},{get:(_,name)=>async (...args)=>{
+  calls.push([name,...args]); return {ok:true,data:data[name]||null};
+}})};
+const fire=(event,d={})=>w.NutriChek.onEvent({event,...d});
+async function test(){
+  for(const file of ['hyphen.js','app.js'])w.eval(read(file));
+  await wait(350);
+  assert.equal($('.s-title').textContent,exact);
+  assert.equal($('.session[data-id="two"] .s-title').textContent,exact+'…');
+  assert.equal($('.kb-fname').textContent,exact);
+  assert.equal($('.kb-fn').textContent,exact+'…');
+  assert.equal($('.kb-fn').title,longer);
+  $('#dl-btn').click();
+  assert.ok($('#dl-scan').disabled && $('#dl-start').hidden && $('#dl-stop').hidden);
+  $('#dl-logged').click();await wait(10);
+  assert.ok($('#dl-auth').hidden && !$('#dl-scan').disabled);
+  $('#dl-scan').click();await wait(10);
+  fire('dl_scan',{done:1,total:2});
+  assert.ok($('#dl-stop').hidden && $('#dl-running').hidden);
+  const task={name:longer,kind:'file',url:'test',lesson:'Урок'};
+  fire('dl_tasks',{tasks:[task,{kind:'video',name:'video'}]});
+  assert.equal($('#dl-count').textContent,'1 файл');
+  assert.equal($('.dl-n').title,longer);
+  assert.equal(calls.filter(([n])=>n==='dl_start').length,0);
+  $('#dl-only').click();
+  assert.ok($('#dl-start').hidden && !$('.dl-item'));
+  $('#dl-scan').click(); await wait(10);
+  fire('dl_tasks',{tasks:[]});
+  assert.ok($('#dl-start').hidden);
+  $('#dl-scan').click();await wait(10);
+  fire('dl_tasks',{tasks:[task]});
+  $('#dl-start').click(); await wait(10);
+  fire('dl_progress',{index:0,count:1,file_done:20,file_total:100});
+  assert.ok(!$('#dl-running').hidden && !$('#dl-stop').hidden && $('#dl-url').disabled);
+  assert.equal($('#dl-bar').style.width,'20%');
+  $('#dl-stop').click();await wait(10);
+  assert.ok(calls.some(([n])=>n==='dl_cancel'));
+  fire('dl_done',{done:0,total:1,cancelled:true});
+  assert.ok($('#dl-running').hidden && $('#dl-stop').hidden && !$('#dl-scan').disabled);
+  $('#dl-scan').click(); await wait(10);
+  fire('dl_error',{message:'Ошибка курса'});
+  assert.equal($('#dl-status').textContent,'Ошибка курса');
+  assert.ok(!$('#dl-scan').disabled);
+  assert.deepEqual(errors,[]);
+  console.log('PASS sidebar and edpro');
+}
+test().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>w.close());

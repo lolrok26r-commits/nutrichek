@@ -9,8 +9,8 @@
     html { background: #FFFFFF; }
     html[data-theme="dark"] { background: #0E1117; color-scheme: dark; }
   </style>
-  <script src="boot.js?v=1.4.2"></script>
-  <script src="motion.js?v=1.4.2"></script>
+  <script src="boot.js?v=1.4.3"></script>
+  <script src="motion.js?v=1.4.3"></script>
   <script>
     /* Apply the saved theme before the first paint, so there is no flash. */
     try { if (localStorage.getItem('nc-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
@@ -19,10 +19,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.4.2">
-  <link rel="stylesheet" href="fx.css?v=1.4.2">
-  <link rel="stylesheet" href="reading.css?v=1.4.2">
-  <link rel="stylesheet" href="motion.css?v=1.4.2">
+  <link rel="stylesheet" href="style.css?v=1.4.3">
+  <link rel="stylesheet" href="fx.css?v=1.4.3">
+  <link rel="stylesheet" href="reading.css?v=1.4.3">
+  <link rel="stylesheet" href="motion.css?v=1.4.3">
+  <link rel="stylesheet" href="batch.css?v=1.4.3">
+  <link rel="stylesheet" href="flow.css?v=1.4.3">
+  <link rel="stylesheet" href="layout.css?v=1.4.3">
+  <link rel="stylesheet" href="downloads.css?v=1.4.3">
 </head>
 <body>
   <div id="bg" aria-hidden="true">
@@ -128,12 +132,12 @@
               <div id="batch" class="batch-panel" data-mode="edit">
                 <div class="batch-edit">
                   <p class="batch-title">Проверка списка</p>
-                  <p class="hint">По одному утверждению в строке. Можно вставить длинный список или загрузить его из файла.</p>
+                  <p class="hint">По одному утверждению в строке, до 500 символов. Можно вставить длинный список или загрузить его из файла.</p>
                   <p id="batch-think-note" class="hint think-note">Размышление включено: проверка займёт больше времени и токенов.</p>
-                  <div class="field"><textarea id="batch-text" rows="6" spellcheck="true" aria-label="Список утверждений"
+                  <div class="field"><textarea id="batch-text" aria-describedby="batch-count" rows="6" spellcheck="true" aria-label="Список утверждений"
                     placeholder="Витамин C участвует в синтезе коллагена&#10;Железо входит в состав гемоглобина&#10;…"></textarea></div>
                   <div class="batch-foot">
-                    <span id="batch-count" class="batch-count"></span>
+                    <span id="batch-count" role="status" class="batch-count"></span>
                     <div class="batch-actions">
                       <button id="batch-file" class="btn btn-soft sm" type="button" title="Загрузить список из .txt, .docx, .xlsx или .csv">Из файла…</button>
                       <button id="batch-close" class="btn btn-soft sm" type="button">Закрыть</button>
@@ -155,6 +159,10 @@
     </main>
   </div>
 
+  <dialog id="import-info" aria-label="Подробности импорта">
+    <form method="dialog"><button class="btn btn-soft sm">Закрыть</button></form>
+    <h3>Подробности импорта</h3><pre></pre>
+  </dialog>
   <!-- ============ Settings ============ -->
   <div id="scrim"></div>
   <aside id="settings" class="panel" aria-hidden="true" role="dialog" aria-label="Настройки">
@@ -162,8 +170,13 @@
       <h2>Настройки</h2>
       <button id="settings-close" class="icon-btn" type="button" aria-label="Закрыть" data-icon="x"></button>
     </header>
+    <nav class="flow-actions" aria-label="Разделы настроек">
+      <button class="btn btn-soft sm" type="button" data-jump="connection-heading">Подключение</button>
+      <button class="btn btn-soft sm" type="button" data-jump="appearance-heading">Внешний вид</button>
+    </nav>
     <div class="panel-body scroller">
-      <div class="divider"><b class="dot"></b><span>Подключение</span></div>
+      <div id="connection-heading" tabindex="-1" class="divider"><b class="dot"></b><span>Подключение</span></div>
+      <details id="key-help" class="hint"><summary>Где взять ключ?</summary>Войдите в личный кабинет поставщика модели. В разделе API Keys создайте ключ, скопируйте его в поле ниже, выберите модель и сохраните настройки.</details>
       <div class="set-group">
         <div class="set-row">
           <label class="lbl" for="key-input">Ключ API</label>
@@ -234,7 +247,7 @@
         </div>
       </div>
 
-      <div class="divider"><b class="dot"></b><span>Интерфейс</span></div>
+      <div id="appearance-heading" tabindex="-1" class="divider"><b class="dot"></b><span>Внешний вид</span></div>
       <div class="set-group">
         <div class="set-row">
           <div class="lbl" id="motion-title">Эффекты интерфейса</div>
@@ -308,6 +321,7 @@
     <div class="viewer-card">
       <header class="viewer-head">
         <div class="viewer-title"><span id="viewer-name"></span><small id="viewer-info"></small></div>
+        <button id="viewer-expand" type="button" class="btn btn-soft sm" aria-controls="viewer-body">На весь экран</button>
         <button id="viewer-close" class="icon-btn" type="button" aria-label="Закрыть" data-icon="x"></button>
       </header>
       <div id="viewer-body" class="viewer-body scroller"></div>
@@ -317,9 +331,9 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div><!-- /stage -->
 
-  <script src="hyphen.js?v=1.4.2"></script>
-  <script src="app.js?v=1.4.2"></script>
-  <script src="fx.js?v=1.4.2"></script>
+  <script src="hyphen.js?v=1.4.3"></script>
+  <script src="app.js?v=1.4.3"></script>
+  <script src="fx.js?v=1.4.3"></script>
   <script>
     /* Animated controls for Settings: dropdown (memory) and size slider.
        app.js keeps using the plain #memory-select / #scale-input elements (value, events);

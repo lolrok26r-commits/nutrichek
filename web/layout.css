@@ -1,0 +1,101 @@
+#stage #app {
+  grid-template-columns: min(var(--sb-w, clamp(230px,26vw,308px)), max(210px,100% - 620px)) minmax(0,1fr);
+}
+#sidebar { container: sidebar / inline-size; min-width:0 }
+#sidebar .brand { flex-wrap:wrap; row-gap:3px }
+#sidebar #app-ver { max-width:100%; overflow:hidden; text-overflow:ellipsis }
+#sidebar :is(.kb-fname,.s-title,.kb-fn) {
+  display:block; min-width:0; max-width:100%; white-space:normal;
+  overflow-wrap:anywhere; word-break:normal; hyphens:none; text-wrap:pretty;
+  overflow:visible; text-overflow:clip; line-height:1.32;
+}
+#sidebar .s-meta { white-space:nowrap; font-size:12px }
+#sidebar .session:is(.running,.unread) .s-title { padding-right:12px }
+#sidebar .session.renaming .s-actions { display:none }
+@container sidebar (max-width: 346px) {
+  #sidebar .session:not(.renaming,.confirming) {
+    display:flex; flex-wrap:wrap; gap:3px 4px; padding:9px 7px 7px 12px;
+  }
+  #sidebar .session:not(.renaming,.confirming) .s-main { display:contents }
+  #sidebar .session:not(.renaming) .s-rename { display:none }
+  #sidebar .s-title { flex:0 0 100% }
+  #sidebar .s-tags:not([hidden]) { order:3; flex-basis:100% }
+  #sidebar .s-actions { margin-left:auto; gap:0 }
+  #sidebar .s-actions .icon-btn { width:25px; height:26px; padding:3px }
+  #sidebar .kb-fhead { flex-wrap:wrap; column-gap:3px; row-gap:4px; padding-inline:3px }
+  #sidebar .kb-fhead .kb-fname { flex:1 0 calc(100% - 86px) }
+  #sidebar .kb-fhead .kb-eye { margin-left:auto }
+  #sidebar .kb-fhead .icon-btn { opacity:1 }
+  #sidebar .kb-files { padding-inline:8px 0 }
+  #sidebar .kb-file { flex-wrap:wrap; gap:2px 6px }
+  #sidebar .kb-fmain { flex:1 0 100% }
+  #sidebar .kb-facts { margin-left:auto; gap:2px }
+  #sidebar .kb-facts .icon-btn { width:26px; height:24px; opacity:.8 }
+}
+@container sidebar (max-width: 260px) {
+  #sidebar .kb-bar { flex-direction:column; gap:4px }
+  #sidebar .kb-bar .btn { flex:auto; width:100% }
+  #sidebar .kb-fhead :is(.kb-ficon,.kb-fmk,[data-act="add"]) { display:none }
+  #sidebar .kb-fhead .kb-fname { flex-basis:calc(100% - 30px) }
+  #sidebar .kb-fcount { margin-left:20px; align-self:center; padding-top:0 }
+  #sidebar .brand .title { font-size:17px }
+  #sidebar .brand { margin-bottom:8px; column-gap:5px }
+  #sidebar .kb-empty { overflow:auto; min-height:0 }
+  #sidebar .kb-fhead.confirming { min-height:78px }
+  #sidebar .kb-fhead .lib-confirm { flex-wrap:wrap; justify-content:center }
+}
+#composer #q:placeholder-shown { min-height:calc(2lh + 26px) }
+.resizer:is(.r-left,.r-right) { width:16px; user-select:none }
+.resizer .rz-grip { opacity:.85; transform:none }
+.resizer:focus .rz-grip { outline:2px solid var(--accent); outline-offset:1px; opacity:1 }
+.resizer:focus .rz-line { opacity:1; transform:translateX(-50%) scaleY(1) }
+.resizer:is(:hover,.tip):not(.drag) .rz-tip {
+  opacity:1; transform:translateY(-50%); white-space:normal; width:162px; text-align:center;
+}
+.resizer:is(:hover,.tip):not(.drag) .rz-tip::after { display:block; content:"Двойной щелчок — сброс (Enter)" }
+html.resizing #stage :is(#app,.panel) { transition:none !important }
+#viewer.expanded { padding:0 }
+#viewer.expanded .viewer-card { width:100%; height:100%; max-width:none; border-radius:0 }
+#viewer.expanded .viewer-body { flex:1; min-height:0 }
+#viewer .viewer-head { flex-wrap:wrap; gap:6px }
+#viewer .viewer-title { flex:1 1 150px; min-width:0 }
+#viewer-expand { white-space:nowrap }
+
+/* The usable chat height changes with both interface scale and the composer. */
+#thread-wrap:has(.empty-state) { container: welcome / size }
+@container welcome (max-height: 440px) {
+  #thread:has(.empty-state) { padding-block: 8px }
+  #thread .empty-state { position:relative; padding: 6px 0; max-width: 100% }
+  #thread .nc-seal { width:68px; height:60px; margin-bottom:6px }
+  #thread .nc-seal :is(.gi,.ring) { width:34px; height:34px; margin-bottom:5px }
+  #thread .empty-state h3 { font-size:20px; margin-bottom:4px }
+  #thread .flow-actions { padding:8px 0; gap:6px }
+  #thread .greet-shuffle { margin-top:0 }
+}
+@container welcome (max-height: 290px) {
+  #thread .nc-seal { width:45px; height:40px }
+  #thread .nc-seal :is(.gi,.ring) { width:23px; height:23px; margin-bottom:3px }
+  #thread .greet-shuffle { position:absolute; top:4px; right:0 }
+  #thread .flow-actions button { min-height:30px; padding:5px 9px; font-size:13px }
+}
+
+.update-vines {
+  position:fixed; top:0; z-index:12; pointer-events:none; overflow:hidden;
+  color:var(--accent); filter:drop-shadow(0 1px 3px var(--glow));
+}
+.update-vines svg { width:100%; height:100%; display:block }
+.vine-stem {
+  fill:none; stroke:currentColor; stroke-width:2.5; stroke-linecap:round;
+  vector-effect:non-scaling-stroke; stroke-dasharray:1; stroke-dashoffset:1;
+  animation:vine-grow 1.68s cubic-bezier(.4,0,.2,1) both;
+}
+.vine-leaf {
+  fill:currentColor; transform-box:fill-box; transform-origin:bottom right;
+  animation:vine-unfold 1.36s ease-in-out .18s both;
+}
+.vine-leaf.late { transform-origin:bottom left; animation-delay:.33s; animation-duration:1.04s }
+.vine-leaf.tip { fill:var(--gold); animation-delay:.5s; animation-duration:.74s }
+@keyframes vine-grow { 0%,100% { stroke-dashoffset:1 } 44%,58% { stroke-dashoffset:0 } }
+@keyframes vine-unfold { 0%,100% { transform:scale(0) rotate(-30deg) } 32%,70% { transform:scale(1) rotate(0) } }
+html:not([data-motion=normal]) .update-vines { display:none }
+@media (prefers-reduced-motion:reduce) { .update-vines { display:none } }

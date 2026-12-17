@@ -1,0 +1,15 @@
+.flow-actions { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; padding:16px 8px; }
+.flow-actions .btn { white-space:normal; }
+#settings .flow-actions { flex:none; border-bottom:1px solid var(--border); }
+#key-help { margin:12px 0; }
+#key-help summary, .flow-link { cursor:pointer; color:var(--accent); text-decoration:underline; }
+.flow-link { display:block; font:inherit; background:none; border:none; margin-top:4px; }
+#doc-banner-text { min-width:0; overflow-wrap:anywhere; max-height:7em; overflow:auto; }
+#import-info { margin:auto; width:min(90vw,540px); color:var(--text); background:var(--bg); padding:22px; border:1px solid var(--border); border-radius:18px; }
+#import-info::backdrop { background:rgba(0,0,0,.4); }
+#import-info form { float:right; }
+#import-info pre { clear:both; padding-top:14px; white-space:pre-wrap; overflow-wrap:anywhere; font:inherit; max-height:55vh; overflow:auto; }
+.session:not(.confirming) .s-confirm { visibility:hidden; }
+.session.confirming:not(.removing) { height:auto; flex-wrap:wrap; }
+.session.confirming .s-main, .session.confirming .s-actions { display:none; }
+.session.confirming .s-confirm { position:static; flex-wrap:wrap; padding:0; overflow-wrap:anywhere; }

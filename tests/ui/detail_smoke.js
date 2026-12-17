@@ -26,7 +26,10 @@ w.HTMLCanvasElement.prototype.getContext = () => null;
 const docs = [{id:11,name:'Конспект.pdf',folder_id:1}];
 const settings = {theme:'light',scale:1,has_key:true,model_id:'test',model_label:'test',extra_keys:[],prompt_defaults:{}};
 let ask, cancel, release;
+const timeline=Array.from({length:180},(_,i)=>({date:new Date(2026,0,i+1,12).toISOString().slice(0,10),count:i>=150?2:1}));
 const handlers = {
+  get_stats:n=>({checks:210,sessions:2,timeline:timeline.slice(-n),review:[],places:[]}),
+  usage_stats:()=>Object.fromEntries(timeline.map(d=>[d.date,{total:5,rub:0.25,inn:5,out:0,unsplit:0}])),
   list_bookmarks:()=>[
     {session_title:'Урок',question:'Первый',note:'Мёд',answer:{kind:'check',verdict:'yes'}},
     {session_title:'Урок',question:'Второй',answer:{kind:'explain',text:'Источник кальция'}}
@@ -132,6 +135,26 @@ for (const file of ['motion.js','hyphen.js','app.js','fx.js']) w.eval(read(file)
   release({status:'cancelled'});
   await sleep(550);
   check('late completion preserves new draft',q.value==='Новый черновик' && !$('.waiting') && d.querySelectorAll('.msg.a').length===1);
+  $('#btn-stats').click();
+  await until(()=>$('.market-toggle'));
+  check('chart initially collapsed',$('#market').hidden);
+  $('.market-toggle').click();
+  const total=()=>$('.market-total strong').textContent;
+  check('30 days and change',total()==='60' && $('.market-total span').textContent.includes('+100%'));
+  $('.periods button:last-child').click();
+  check('90 days',total()==='120');
+  $('.metrics button:nth-child(2)').click();
+  check('token totals',total()==='450');
+  $('.periods button:first-child').click();
+  $('.metrics button:last-child').click();
+  check('cost totals',total().includes('1,75'));
+  $('.mode-chart button:last-child').click();
+  const plot=$('.market-plot');
+  check('cumulative end',plot.getAttribute('aria-valuetext').includes('1,75'));
+  plot.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Home'}));
+  check('crosshair start',plot.getAttribute('aria-valuetext').includes('0,25') && plot.classList.contains('inspect'));
+  $('.market-toggle').click();
+  check('collapse restores sidebar',$('#market').hidden && !$('#side').classList.contains('chart-wide'));
   check('no script errors',!errors.length);
   process.exit(0);
 })().catch(e=>{ console.error('FAIL',e,errors); process.exit(1); });

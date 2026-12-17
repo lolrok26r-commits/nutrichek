@@ -90,6 +90,8 @@ class _ImportJob:
         self.current = ""
         self.partial = 0.0
         self.failed: list[dict[str, str]] = []
+        self.duplicates: list[str] = []
+        self.warnings: list[dict[str, str]] = []
 
 
 class _DescribeJob:
@@ -484,8 +486,8 @@ class Api:
         return self._storage.search(str(query or "")[:200])
 
     @_safe
-    def get_stats(self) -> dict[str, Any]:
-        return self._storage.stats()
+    def get_stats(self, days: int = 14) -> dict[str, Any]:
+        return self._storage.stats(max(1, min(180, int(days))))
 
     def _record_usage(self, prompt: int = 0, completion: int = 0, reasoning: int = 0,
                       cost: float = 0.0, price_in: float | None = None,
@@ -678,8 +680,13 @@ class Api:
             try:
                 with open(path, "rb") as fh:
                     data = fh.read()
-                self._load(name, data, session_id, folder_id, job)
-                job.added += 1
+                result = self._load(name, data, session_id, folder_id, job)
+                if result["duplicate"]:
+                    job.duplicates.append(name)
+                else:
+                    job.added += 1
+                    for warning in result["document"]["warnings"]:
+                        job.warnings.append({"name": name, "warning": warning})
             except AppError as exc:
                 job.failed.append({"name": name, "error": exc.message})
             except Exception:
@@ -696,7 +703,8 @@ class Api:
         if not job:
             raise err("internal")
         out = {"state": job.state, "total": len(job.items), "done": job.done, "added": job.added,
-               "current": job.current, "partial": job.partial, "failed": job.failed, "folder_id": job.folder_id}
+               "current": job.current, "partial": job.partial, "failed": job.failed, "folder_id": job.folder_id,
+               "duplicates": job.duplicates, "warnings": job.warnings}
         if job.state != "running":
             out.update(self._library(session_id))
         return out
@@ -747,11 +755,12 @@ class Api:
             "Document %r parsed: kind=%s chars=%d chunks=%d warnings=%d",
             name, parsed.kind, sum(len(s.text) for s in parsed.segments), len(chunks), len(parsed.warnings),
         )
-        doc_id = self._storage.save_document(name, parsed.kind, chunks, parsed.warnings, folder_id)
+        doc_id, duplicate = self._storage.save_document_status(name, parsed.kind, chunks, parsed.warnings, folder_id)
         session = self._storage.set_session_document(session_id, doc_id) if session_id else None
         if job is None:
             self._emit("doc_progress", name=name, session_id=session_id, value=1.0)
         return {
+            "duplicate": duplicate,
             "document": self._storage.document_info(doc_id),
             "documents": self._storage.list_documents(),
             "session": session,

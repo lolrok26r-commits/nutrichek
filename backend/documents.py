@@ -167,26 +167,29 @@ def _parse_pdf(data: bytes, progress: Progress | None, ocr: OcrFn | None = None)
         if progress:
             progress(0.9 * (i + 1) / total)
 
-    # Pages without text are scans: recognise them (Windows OCR) when that is possible.
-    empty = [i for i, t in enumerate(texts) if len(t) < 40]
+    # Preserve real text even on a short page. OCR is a fallback for missing layers.
+    empty = [i for i, t in enumerate(texts) if not t]
+    unavailable = False
     recognised: list[int] = []
     if empty:
         try:
             sub = (lambda f: progress(0.9 + 0.09 * f)) if progress else None
             found = (ocr or _default_ocr)(data, empty, sub)
         except Exception:
+            unavailable = True
             found = {}
         for i, text in (found or {}).items():
             text = _clean_pdf_text(text or "")
-            if len(text) >= 20 and 0 <= i < len(texts):
+            if len(text) >= 20 and 0 <= i < len(texts) and not texts[i]:
                 texts[i] = text
                 recognised.append(i)
 
     segments = [Segment(t, page=i + 1) for i, t in enumerate(texts) if t]
-    with_text = sum(1 for t in texts if len(t) >= 40)
-    n_pages = len(pages)
-    if n_pages == 0 or with_text == 0 or with_text / n_pages < 0.5:
-        raise err("scanned_pdf")
+    if not pages:
+        raise err("empty_document", "В PDF нет страниц.")
+    reason = "Распознавание недоступно." if unavailable else "Распознавание не нашло достаточно текста."
+    if not segments:
+        raise err("scanned_pdf", f"В PDF нет доступного текста. Возможно, это скан. {reason} Добавьте PDF с текстовым слоем или TXT.")
     warnings: list[str] = []
     if recognised:
         recognised.sort()
@@ -194,10 +197,10 @@ def _parse_pdf(data: bytes, progress: Progress | None, ocr: OcrFn | None = None)
             f"Текст страниц {_page_list([i + 1 for i in recognised])} распознан автоматически (OCR): "
             "в нём возможны ошибки, цитаты лучше сверять со сканом."
         )
-    left = [i + 1 for i, t in enumerate(texts) if len(t) < 40]
+    left = [i + 1 for i, t in enumerate(texts) if not t]
     if left:
         warnings.append(
-            f"Страницы без текста пропущены {_page_list(left)}. Возможно, это сканы или картинки."
+            f"Страницы без текста пропущены {_page_list(left)}. {reason}"
         )
     return Parsed("pdf", segments, warnings)
 

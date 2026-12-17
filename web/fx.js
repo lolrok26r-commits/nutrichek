@@ -1,9 +1,9 @@
-/* NutriChek — fx.js: water scrollbars with smooth wheel, scroll-to-bottom, slider jelly, ripples. Loaded after app.js. */
+/* NutriChek — fx.js: water scrollbars with smooth wheel, scroll-to-bottom, slider jelly. Loaded after app.js. */
 (function () {
   'use strict';
   var motionQuery = matchMedia('(prefers-reduced-motion: reduce)'), reduced;
   function syncMotion() {
-    reduced = motionQuery.matches || document.documentElement.dataset.motion === 'off';
+    reduced = motionQuery.matches || ['calm','off'].includes(document.documentElement.dataset.motion);
     if (reduced) {
       document.querySelectorAll('.rip-clip, .theme-wave').forEach(function (n) { n.remove(); });
       document.querySelectorAll('.kb-eye.hint').forEach(function (n) { n.classList.remove('hint'); });
@@ -174,49 +174,6 @@
       rw.style.setProperty('--jx', Math.min(6, d / 5 * 3));
       clearTimeout(jt); jt = setTimeout(function () { rw.style.setProperty('--jx', 0); }, 90);
     });
-  }
-
-  /* water ripple on buttons */
-  document.addEventListener('pointerdown', function (e) {
-    if (reduced || e.button !== 0 || !e.isPrimary) return;
-    var h = e.target.closest && e.target.closest('.btn, .icon-btn, .mode, .gear');
-    if (!h || h.id === 'dl-btn' || h.matches(':disabled, [aria-disabled="true"]')) return;
-    var r = h.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    var x = clamp((e.clientX - r.left) / r.width, 0, 1);
-    var y = clamp((e.clientY - r.top) / r.height, 0, 1);
-    var size = 2 * Math.hypot(Math.max(x, 1 - x) * h.clientWidth, Math.max(y, 1 - y) * h.clientHeight);
-    var prev = h.querySelector(':scope > .rip-clip');
-    if (prev) prev.remove();
-    var clip = document.createElement('span'), dot = document.createElement('span');
-    clip.className = 'rip-clip';
-    clip.setAttribute('aria-hidden', 'true');
-    dot.className = 'rip';
-    dot.style.cssText = 'width:' + size + 'px;height:' + size + 'px;left:' + x * 100 + '%;top:' + y * 100 + '%';
-    clip.appendChild(dot);
-    h.appendChild(clip);
-    function clearRipple() { clearTimeout(timer); clip.remove(); }
-    var timer = setTimeout(clearRipple, 1000);
-    dot.addEventListener('animationend', clearRipple);
-    dot.addEventListener('animationcancel', clearRipple);
-  }, true);
-
-  /* a soft wave of the new theme spreads from the toggle while the background and the colours change */
-  var tt = document.getElementById('theme-toggle'), ttClick = 0;
-  if (tt) {
-    tt.addEventListener('click', function () { ttClick = performance.now(); }, true);   // capture: runs before the app switches the theme
-    new MutationObserver(function () {
-      document.querySelectorAll('.empty-state').forEach(function (e) { e.classList.add('reveal-skip'); });   // one big animation at a time
-      if (reduced || performance.now() - ttClick > 800) return;
-      var r = tt.getBoundingClientRect(), dark = document.documentElement.dataset.theme === 'dark';
-      var w = document.createElement('div');
-      w.className = 'theme-wave';
-      w.style.cssText = 'left:' + (r.left + r.width / 2) + 'px;top:' + (r.top + r.height / 2) + 'px;--s:' +
-        (Math.max(innerWidth, innerHeight) * 1.5 / 30).toFixed(1) + ';background:radial-gradient(circle,' +
-        (dark ? 'rgba(14,26,52,.9)' : 'rgba(240,247,243,.9)') + ' 0 45%,transparent 72%)';
-      document.body.appendChild(w);
-      setTimeout(function () { w.remove(); }, 1400);
-    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   }
 
   /* the first time, the eye of a folder pulses softly, so that one notices it can be pressed */

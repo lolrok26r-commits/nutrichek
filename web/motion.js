@@ -11,6 +11,11 @@
   function apply() {
     const mode = media.matches ? 'off' : choice;
     document.documentElement.dataset.motion = mode;
+    if (mode !== 'normal') {
+      document.getAnimations?.().forEach(animation => {
+        if (animation.id === 'nc-feedback') animation.cancel();
+      });
+    }
     const hint = document.getElementById('motion-hint');
     if (!hint) return;
     document.querySelectorAll('#motion-options input').forEach(input => {
