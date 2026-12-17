@@ -31,6 +31,7 @@ log = logging.getLogger("nutrichek")
 API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 ALLOWED_HOSTS = ("github.com", "githubusercontent.com")
 TIMEOUT = 15
+UPDATE_DIR_PREFIX = "nutrichek-update-"       # only folders with this name may be cleaned up after a download
 
 # Notes shown by the version badge for a build that is not published as a GitHub release yet
 # (or when GitHub is unreachable). Released versions use their GitHub release notes instead.
@@ -300,7 +301,7 @@ def _file_sha256(path: str) -> str:
 
 def _download_one(url: str, progress: Callable[[float], None] | None = None,
                   insecure: bool = False) -> str:
-    folder = tempfile.mkdtemp(prefix="nutrichek-update-")
+    folder = tempfile.mkdtemp(prefix=UPDATE_DIR_PREFIX)
     name = os.path.basename(urlparse(url).path) or "NutriChek"
     if "." not in name:                     # API asset URLs end with a bare id: give it a real extension
         name += ".dmg" if sys.platform == "darwin" else ".exe" if sys.platform == "win32" else ""
@@ -328,8 +329,15 @@ def _download_one(url: str, progress: Callable[[float], None] | None = None,
 
 
 def _drop_folder(path: str) -> None:
-    """Remove the temp folder of one download attempt (the file alone would leave the folder behind)."""
-    shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+    """Remove the temp folder of one failed download attempt (the file alone would leave the folder behind).
+
+    Only a folder this module created is ever removed. A file that happens to lie directly in the
+    user's temp directory must not take the whole temp directory with it — that is exactly what once
+    happened in the tests, and it could have cleaned out `%TEMP%` for a real user as well.
+    """
+    folder = os.path.dirname(os.path.abspath(str(path or "")))
+    if os.path.basename(folder).startswith(UPDATE_DIR_PREFIX):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def download(url: str, progress: Callable[[float], None] | None = None,

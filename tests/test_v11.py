@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import shutil
 import ssl
 import sys
 import tempfile
@@ -416,7 +417,8 @@ class UpdaterTests(unittest.TestCase):
         def fake(url, progress=None, insecure=False):
             if not insecure:
                 raise OSError("TLS handshake failed")
-            path = tempfile.mktemp(prefix="nc-", suffix=".bin")
+            # a real download always lands in its own folder with this prefix (never in the temp dir itself)
+            path = os.path.join(tempfile.mkdtemp(prefix=updater.UPDATE_DIR_PREFIX), "NutriChek.exe")
             with open(path, "wb") as fh:
                 fh.write(payload)
             return path
@@ -429,7 +431,7 @@ class UpdaterTests(unittest.TestCase):
         api_url = "https://api.github.com/repos/x/y/releases/assets/1"
 
         def fake(url, progress=None, insecure=False):  # noqa: ARG001
-            path = tempfile.mktemp(prefix="nc-", suffix=".bin")
+            path = os.path.join(tempfile.mkdtemp(prefix=updater.UPDATE_DIR_PREFIX), "NutriChek.exe")
             with open(path, "wb") as fh:
                 fh.write(b"tampered")
             return path
@@ -437,6 +439,26 @@ class UpdaterTests(unittest.TestCase):
         with mock.patch.object(updater, "_download_one", fake):
             with self.assertRaises(AppError):
                 updater.download(api_url, sha256="0" * 64)
+
+    def test_cleanup_never_touches_a_foreign_folder(self):
+        """A bare file in the temp directory must not take the whole temp directory with it."""
+        keep_dir = tempfile.mkdtemp()
+        keep = os.path.join(keep_dir, "important.txt")
+        with open(keep, "w", encoding="utf-8") as fh:
+            fh.write("do not delete")
+        updater._drop_folder(keep)
+        self.assertTrue(os.path.exists(keep), "чужой каталог не должен удаляться")
+
+        updater._drop_folder(os.path.join(tempfile.gettempdir(), "nc-some-file.bin"))
+        self.assertTrue(os.path.isdir(tempfile.gettempdir()), "системный временный каталог должен остаться")
+        shutil.rmtree(keep_dir, ignore_errors=True)
+
+    def test_cleanup_removes_its_own_folder(self):
+        path = os.path.join(tempfile.mkdtemp(prefix=updater.UPDATE_DIR_PREFIX), "NutriChek.exe")
+        with open(path, "wb") as fh:
+            fh.write(b"x")
+        updater._drop_folder(path)
+        self.assertFalse(os.path.exists(os.path.dirname(path)), "своя папка загрузки должна убираться")
 
 
 class NetRetryTests(unittest.TestCase):
