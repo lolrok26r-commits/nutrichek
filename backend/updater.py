@@ -206,17 +206,51 @@ def _host_ok(url: str) -> bool:
     return parts.scheme == "https" and any(host == h or host.endswith("." + h) for h in ALLOWED_HOSTS)
 
 
-def check(current: str = __version__, fetch: Callable[[str], Any] = _fetch_json) -> dict[str, Any]:
+def _latest_from_web(repo: str = GITHUB_REPO) -> dict[str, Any]:
+    """The latest release straight from the website: no API, so the anonymous 60-requests-per-hour
+    limit of api.github.com cannot get in the way (shared networks hit it easily).
+
+    GitHub redirects /releases/latest to /releases/tag/<tag>; the asset links are predictable.
+    """
+    page = f"https://github.com/{repo}/releases/latest"
+    req = urllib.request.Request(page, headers={"User-Agent": "NutriChek"})
+    with urlopen(req, timeout=TIMEOUT, attempts=2) as resp:
+        final = resp.geturl() or ""
+    match = re.search(r"/releases/tag/([A-Za-z0-9._-]+)", final)
+    if not match:
+        raise err("update_failed")
+    tag = match.group(1)
+    names = ("NutriChek.exe", "NutriChek-Setup.exe", "NutriChek.dmg")
+    base = f"https://github.com/{repo}/releases/download/{tag}"
+    return {"tag_name": tag, "html_url": final, "body": "",
+            "assets": [{"name": name, "browser_download_url": f"{base}/{name}"} for name in names]}
+
+
+def _fallback(fetch: Callable[[str], Any]) -> dict[str, Any]:
+    """When the API answers with a limit (or not at all), ask the website instead.
+
+    Only for the real fetcher: an injected one is used by tests and by callers that know better.
+    """
+    if fetch is _fetch_json:
+        try:
+            return _latest_from_web()
+        except Exception:
+            log.warning("release lookup through the web also failed", exc_info=True)
+    raise err("update_failed")
+
+
+def check(current: str = __version__, fetch: Callable[[str], Any] | None = None) -> dict[str, Any]:
     """{"current", "latest", "available", "page", "asset_url", "notes"}"""
+    fetch = fetch or _fetch_json
     try:
         data = fetch(API_URL)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:    # no release published yet
             return {"current": current, "latest": current, "available": False, "page": None,
                     "asset_url": None, "setup_url": None, "dmg_url": None, "install_url": None, "notes": ""}
-        raise err("update_failed")
+        data = _fallback(fetch)
     except Exception:
-        raise err("update_failed")
+        data = _fallback(fetch)
     tag = str(data.get("tag_name") or "")
     assets = data.get("assets") or []
 

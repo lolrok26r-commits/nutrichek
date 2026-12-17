@@ -408,6 +408,53 @@ class UpdaterTests(unittest.TestCase):
         with self.assertRaises(AppError):
             updater.download("https://evil.example/a.exe", alternatives=("http://github.com/x/y/a.exe",))
 
+    def test_the_latest_tag_can_be_read_from_the_website_without_the_api(self):
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def geturl(self):
+                return "https://github.com/lolrok26r-commits/nutrichek/releases/tag/v1.4.2"
+
+        with mock.patch.object(updater, "urlopen", lambda *a, **k: Resp()):
+            data = updater._latest_from_web()
+        self.assertEqual(data["tag_name"], "v1.4.2")
+        names = [a["name"] for a in data["assets"]]
+        self.assertIn("NutriChek.exe", names)
+        self.assertIn("NutriChek.dmg", names)
+        self.assertTrue(all(a["browser_download_url"].startswith("https://github.com/") for a in data["assets"]))
+
+    def test_a_rate_limited_api_falls_back_to_the_website(self):
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def geturl(self):
+                return "https://github.com/lolrok26r-commits/nutrichek/releases/tag/v1.4.2"
+
+        def limited(url):
+            raise urllib.error.HTTPError(url, 403, "rate limit exceeded", None, None)
+
+        with mock.patch.object(updater, "_fetch_json", limited), \
+                mock.patch.object(updater, "urlopen", lambda *a, **k: Resp()):
+            info = updater.check("1.3.91")
+        self.assertEqual(info["latest"], "1.4.2")
+        self.assertTrue(info["available"])
+        self.assertTrue(info["asset_url"].startswith("https://github.com/"))
+
+    def test_an_injected_failure_is_not_retried_on_the_web(self):
+        def down(url):
+            raise OSError("no network")
+
+        with self.assertRaises(AppError):
+            updater.check("1.1.0", down)
+
     def test_download_uses_a_hash_pinned_fallback_when_tls_fails(self):
         import hashlib
         api_url = "https://api.github.com/repos/x/y/releases/assets/1"
