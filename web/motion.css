@@ -35,7 +35,11 @@ html[data-motion="calm"] :is(button, a, input, textarea, label, .btn, #theme-tog
 :root[data-theme=dark] :is(.hint,.a-foot,.a-spent,.s-meta,#compose-info,.lbl) {
   color:var(--text-2); opacity:1;
 }
-html.theme-switch, html.theme-switch *, html.theme-switch *::before, html.theme-switch *::after,
+/* Palette swaps in one paint, but the live theme control keeps its SVG transitions. */
+html.theme-switch,
+html.theme-switch:not(.theme-morph) *,
+html.theme-switch.theme-morph :not(#theme-toggle, #theme-toggle *),
+html.theme-switch *::before, html.theme-switch *::after,
 html.resizing #app *, html.resizing .panel * { transition:none !important }
 #scrim, .viewer, .palette-scrim, .wn-scrim {
   backdrop-filter:blur(1px); -webkit-backdrop-filter:blur(1px);
@@ -65,7 +69,7 @@ html[data-motion=normal]:not(.resizing):not(.snap) #settings.open { transition-d
 #thread .fresh-answer .cite-body::after { display:none }
 #thread .b-quote::before, .session.active .s-glow, .composer.has-text .btn-primary,
 .doc[data-state=empty] .dz, .kb-empty-icon svg, .kb-eye .eye, .to-bottom svg,
-#think-toggle.on svg, .gear.busy, button:hover svg * { animation:none !important }
+#think-toggle.on svg, .gear.busy { animation:none !important }
 #bg .nc-daylight:not([data-light=welcome])::before { animation-play-state:paused }
 html[data-motion=normal] #bg::before, html[data-motion=normal] #bg::after {
   animation:quiet-leaves 25s ease-in-out infinite alternate paused;

@@ -1,0 +1,43 @@
+/* Replace the old looping hover animations without interfering with busy indicators. */
+html[data-motion] :is(button,[role=button],a):hover :is(.ic-search,.ic-edit,.ic-pencil,.ic-chat,.ic-folder,.ic-warning,
+  .dl-arrow,.up-arrow,.gl-m,.ic-chart path,.ic-dots circle,.ic-wave path,.ic-coin .co-r),
+html[data-motion] :is(button,[role=button],a):hover .ic-speaker path:not(.sp-body) {
+  animation-name:none !important;
+}
+html[data-motion] :is(button,[role=button],a):hover .ic-star {transform:none}
+html[data-motion] :is(button,[role=button],a):hover .ic-gear {transform:rotate(45deg);transition-duration:.42s}
+html[data-motion] #ask:hover .ic-send {translate:0;transform:translateY(-2px)}
+html[data-motion] #kb-new:hover svg.ic, html[data-motion] #kb-disk:hover svg.ic {transform:none}
+.nc-flap,.nc-paper,.nc-add,.ic-chart path,.ic-dots circle,.ic-wave path,.ic-tag,.ic-globe .gl-m {
+  transform-box:fill-box; transform-origin:center;
+}
+.nc-flap,.ic-chart path {transform-origin:center bottom}
+.nc-form-icon {width:16px;height:16px;flex:none;pointer-events:none}
+#test-conn,#save-settings {display:flex;align-items:center;justify-content:center;gap:6px}
+.nc-form-icon,.nc-flap,.nc-paper {overflow:visible}
+#kb-new svg,#kb-disk svg {overflow:visible}
+/* Never add children to user labels or menu rows. The accent paints inside their border. */
+html[data-motion=normal] .nc-brush {
+  background-image:linear-gradient(90deg,transparent,color-mix(in srgb,currentColor 54%,transparent),transparent),
+    linear-gradient(90deg,transparent,color-mix(in srgb,currentColor 8%,transparent),transparent) !important;
+  background-size:0% 1.5px,0% 100%;
+  background-repeat:no-repeat !important;
+  background-position:center calc(100% - 3px),center !important;
+}
+html[data-motion]:not([data-motion=normal]) :is(button,[role=button],a):not(#theme-toggle,#think-toggle):hover .ic:not(.ic-chevron),
+html[data-motion]:not([data-motion=normal]) :is(button,[role=button],a):hover .ic :is(.tr-lid,.dl-tray,.cp-f,.cp-b) {
+  transform:none !important;
+  translate:none !important;
+  rotate:none !important;
+}
+html[data-motion=normal] .nc-held .ic-star path {
+  fill:color-mix(in srgb,currentColor 65%,transparent);
+  transition:fill .26s ease;
+}
+html[data-motion=normal] .ic-star path { transition:fill .21s ease }
+html[data-motion=normal] #thread .answer-star.on .ic-star path {fill:var(--studio-foil)}
+
+:root {--nc-light:#168663}
+:root[data-theme=dark] {--nc-light:#7ee6c4}
+html[data-motion=normal] :is(#new-session,#ask,#save-settings,.btn-primary) {--nc-light:#d0ffea}
+html[data-motion=normal][data-theme=dark] :is(#new-session,#ask,#save-settings,.btn-primary) {--nc-light:#087454}

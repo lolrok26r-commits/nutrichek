@@ -90,11 +90,19 @@ class LayoutRules(unittest.TestCase):
         self.assertEqual(final(".panel-foot .actions .btn", "min-width"), "0")
         self.assertEqual(final(".panel-foot .actions .btn", "white-space"), "normal")
 
-    def test_the_interface_size_glides(self):
+    def test_interface_scaling_tracks_the_visible_scale_and_preserves_slider(self):
         with open(CSS, encoding="utf-8-sig") as f:
             css = f.read()
         self.assertRegex(css, r"@property\s+--s\s*\{[^}]*syntax:\s*'<number>'")
-        self.assertIn("--s", final("#stage", "transition") or "")
+        self.assertNotIn("--s", final("#stage", "transition") or "")
+        with open(os.path.join(os.path.dirname(CSS), "app.js"), encoding="utf-8-sig") as f:
+            js = f.read()
+        self.assertIn("cancelAnimationFrame(scaleFrame)", js)
+        self.assertIn("scaleFrame = requestAnimationFrame(paint)", js)
+        self.assertIn("stage.style.setProperty('--s', String(visibleScale))", js)
+        self.assertIn("pane.scrollTop +=", js)
+        self.assertNotIn("feedback(stage, [{scale:visualStart", js)
+        self.assertIn("stage.toggleAttribute('data-scaled'", js)
 
     def test_listen_buttons_open_by_width_not_by_display(self):
         for sel in (".a-listen .a-dl", ".a-listen .a-rate", ".a-listen .a-stop"):

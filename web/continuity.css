@@ -1,0 +1,62 @@
+/* Both palettes are captured once, independent of the number of open documents. */
+html[data-motion=normal] #theme-toggle { view-transition-name:nc-theme }
+::view-transition {pointer-events:none}
+::view-transition-group(*) { animation-duration:.42s; animation-timing-function:ease-in-out }
+::view-transition-new(root) {animation:none;mix-blend-mode:normal}
+::view-transition-old(root) {z-index:1;mix-blend-mode:normal;animation:nc-uncover .42s ease-in-out both}
+::view-transition-group(nc-theme) {z-index:2}
+::view-transition-old(nc-theme) {display:none}
+::view-transition-new(nc-theme) {animation:none;mix-blend-mode:normal}
+@keyframes nc-uncover { to {opacity:0} }
+html[data-motion=normal] #settings.open .panel-body > * {animation:none}
+html[data-motion=normal] #stage[data-zooming] #app {will-change:transform}
+html[data-motion=normal] #stage[data-zooming] #settings {will-change:transform}
+html[data-motion=normal] #stage[data-zooming] #scrim {backdrop-filter:none}
+#settings .flow-actions {position:relative}
+.section-track {
+  position:absolute; left:0; top:0; height:2px; border-radius:2px;
+  pointer-events:none; background:var(--accent); opacity:.82;
+  transition:transform .36s cubic-bezier(.22,.7,.25,1),width .32s ease;
+}
+#settings [data-current] {color:var(--accent); border-color:var(--accent)}
+@keyframes nc-ink {from {opacity:0} to {opacity:1}}
+@keyframes nc-rise {from {opacity:0; translate:0 5px}}
+html[data-motion=normal] .nc-phrase {animation:nc-ink .22s ease-out backwards}
+html[data-motion=normal] :is(.panel.open .panel-body,.panel.open .panel-head,.viewer.open .viewer-body,
+  .panel.open .flow-actions,.panel.open .panel-foot,.viewer.open .viewer-head,details[open] > :not(summary)) {
+  animation:nc-rise .26s .045s ease-out backwards;
+}
+html[data-motion=normal]:not(.resizing) #stage:not([data-zooming]) #app {
+  transition:grid-template-columns .32s cubic-bezier(.22,.7,.25,1);
+}
+html[data-motion=normal]:not(.resizing) #stage :is(#settings,#side).panel {
+  max-width:100%;
+  transition:width .32s ease, transform .28s ease, opacity .23s ease,visibility 0s .28s;
+}
+html[data-motion=normal]:not(.resizing) #stage :is(#settings,#side).open {transition-delay:0s}
+html[data-motion=normal] .viewer-card {
+  transition:height .32s ease,width .32s ease,max-width .32s ease,border-radius .32s ease,transform .28s ease,opacity .22s ease;
+}
+html[data-motion=normal] #viewer {transition:padding .32s ease,opacity .25s ease,visibility .25s}
+html[data-motion=normal] #key-help {interpolate-size:allow-keywords}
+html[data-motion=normal] #key-help::details-content {
+  height:0;overflow:clip;opacity:0;
+  transition:height .3s ease,opacity .2s ease,content-visibility .3s allow-discrete;
+}
+html[data-motion=normal] #key-help[open]::details-content {height:auto;opacity:1}
+@media (prefers-reduced-motion:no-preference) {
+  html[data-motion=normal] :is(.session,.kb-folder,.kb-file,.b-row,.v-chunk,.msg) {
+    transition-behavior:allow-discrete;
+  }
+}
+
+#stage[data-sizing] :is(#settings,#settings > .panel-head,#settings > nav,#settings > .panel-body,#settings > .panel-foot,#sidebar,.topbar,#thread-wrap,#dock) {
+  transform-origin:0 0;
+}
+#stage[data-sizing] #settings > :is(.panel-head,nav,.panel-foot) {z-index:2;background-color:var(--bg)}
+#stage[data-sizing] #settings {overflow:clip}
+#stage[data-sizing] #app {transition:none!important}
+/* Avoid repeatedly blurring the entire moving backdrop when zooming. */
+html #scrim {backdrop-filter:none; -webkit-backdrop-filter:none; background:color-mix(in srgb,var(--scrim) 92%,#162924 8%)}
+html #settings.open {isolation:isolate}
+html #stage[data-sizing] #settings .panel-body {will-change:transform}

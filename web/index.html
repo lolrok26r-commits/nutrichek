@@ -9,8 +9,8 @@
     html { background: #FFFFFF; }
     html[data-theme="dark"] { background: #0E1117; color-scheme: dark; }
   </style>
-  <script src="boot.js?v=1.4.3"></script>
-  <script src="motion.js?v=1.4.3"></script>
+  <script src="boot.js?v=1.4.5"></script>
+  <script src="motion.js?v=1.4.5"></script>
   <script>
     /* Apply the saved theme before the first paint, so there is no flash. */
     try { if (localStorage.getItem('nc-theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch (e) {}
@@ -19,14 +19,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=1.4.3">
-  <link rel="stylesheet" href="fx.css?v=1.4.3">
-  <link rel="stylesheet" href="reading.css?v=1.4.3">
-  <link rel="stylesheet" href="motion.css?v=1.4.3">
-  <link rel="stylesheet" href="batch.css?v=1.4.3">
-  <link rel="stylesheet" href="flow.css?v=1.4.3">
-  <link rel="stylesheet" href="layout.css?v=1.4.3">
-  <link rel="stylesheet" href="downloads.css?v=1.4.3">
+  <link rel="stylesheet" href="style.css?v=1.4.5">
+  <link rel="stylesheet" href="fx.css?v=1.4.5">
+  <link rel="stylesheet" href="reading.css?v=1.4.5">
+  <link rel="stylesheet" href="motion.css?v=1.4.5">
+  <link rel="stylesheet" href="batch.css?v=1.4.5">
+  <link rel="stylesheet" href="flow.css?v=1.4.5">
+  <link rel="stylesheet" href="layout.css?v=1.4.5">
+  <link rel="stylesheet" href="downloads.css?v=1.4.5">
+  <link rel="stylesheet" href="continuity.css?v=1.4.5">
+  <link rel="stylesheet" href="controls.css?v=1.4.5">
+  <link rel="stylesheet" href="botanical.css?v=1.4.5">
 </head>
 <body>
   <div id="bg" aria-hidden="true">
@@ -331,9 +334,9 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </div><!-- /stage -->
 
-  <script src="hyphen.js?v=1.4.3"></script>
-  <script src="app.js?v=1.4.3"></script>
-  <script src="fx.js?v=1.4.3"></script>
+  <script src="hyphen.js?v=1.4.5"></script>
+  <script src="app.js?v=1.4.5"></script>
+  <script src="fx.js?v=1.4.5"></script>
   <script>
     /* Animated controls for Settings: dropdown (memory) and size slider.
        app.js keeps using the plain #memory-select / #scale-input elements (value, events);
@@ -465,6 +468,8 @@
       }
     })();
   </script>
+  <script src="continuity.js?v=1.4.5"></script>
+  <script src="controls.js?v=1.4.5"></script>
+  <script src="botanical.js?v=1.4.5"></script>
 </body>
 </html>
-

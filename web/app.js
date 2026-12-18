@@ -198,21 +198,43 @@
   }
 
   /* -------------------------------------------------------------- scale */
-  let scaledTimer = null;
+  const fullScaleMotion = () => document.documentElement.dataset.motion === 'normal' && !document.hidden;
+  let scaleFrame = 0, visibleScale = 1;
   function applyScale(v, instant) {
     const n = Math.min(1.5, Math.max(0.85, Number(v) || 1));
-    const stage = $('#stage'), calm = !!(instant || reduced), isOne = Math.abs(n - 1) < 0.005;
-    clearTimeout(scaledTimer);
-    if (calm) stage.style.transition = 'none';                 // at start and with «reduce motion» there is nothing to animate
-    if (!isOne) stage.setAttribute('data-scaled', '');
-    stage.style.setProperty('--s', String(n));                 // --s is a registered number: the change glides (see style.css)
-    if (calm) { void stage.offsetWidth; stage.style.transition = ''; }
-    if (isOne) {
-      if (calm) stage.removeAttribute('data-scaled');
-      else scaledTimer = setTimeout(() => { if (Math.abs((S.scale || 1) - 1) < 0.005) stage.removeAttribute('data-scaled'); }, 700);
+    const stage = $('#stage');
+    const start = visibleScale, at = performance.now();
+    const slider = $('#scale-input');
+    const drag = slider.matches(':active');
+    const pane = slider.closest('.panel-body');
+    const anchor = !instant && pane && slider.closest('#settings.open') && slider.getBoundingClientRect();
+    const center = anchor && anchor.top + anchor.height / 2;
+    const anchored = anchor && center >= pane.getBoundingClientRect().top && center <= pane.getBoundingClientRect().bottom;
+    if (anchored) window.ncMotion?.stop();
+    const ms = drag ? 110 : 360;
+    cancelAnimationFrame(scaleFrame);
+    function paint(now) {
+      const t = instant || document.documentElement.dataset.motion !== 'normal' ?
+        1 : Math.min(1, Math.max(0,(now-at)/ms));
+      visibleScale = t === 1 ? n : start + (n-start)*(1-(1-t)**3);
+      stage.style.setProperty('--s', String(visibleScale));
+      $('#toast')?.style.setProperty('--s', String(visibleScale));
+      stage.toggleAttribute('data-scaled', visibleScale !== 1);
+      stage.toggleAttribute('data-zooming', t < 1);
+      if (anchored) {
+        const bounds = pane.getBoundingClientRect(), box = slider.getBoundingClientRect();
+        const target = Math.min(bounds.bottom-28, Math.max(center,bounds.top+28));
+        pane.scrollTop += (box.top+box.height/2-target)/visibleScale;
+      }
+      if (t < 1) scaleFrame = requestAnimationFrame(paint);
+      else window.dispatchEvent(new Event('nc-scale-end'));
     }
+    const resize = anchored && n !== start && fullScaleMotion() && window.ncMotion?.resize;
+    if (resize) resize(n, slider, () => paint(at+ms), drag ? 145 : 360);
+    else if (instant || n === start) paint(at+ms);
+    else scaleFrame = requestAnimationFrame(paint);
     S.scale = n;
-    if (S.settings) S.settings.scale = n;                      // the settings page reads it from here, so it never shows an old number
+    if (S.settings) S.settings.scale = n;
     store.set('nc-scale', String(n));
     const inp = $('#scale-input');
     if (inp) inp.value = String(Math.round(n * 100));
@@ -239,7 +261,7 @@
      bar's place is measured and put into CSS variables. */
   function syncDockVars() {
     const dock = $('#dock');
-    if (!dock) return;
+    if (!dock || $('#stage')?.hasAttribute('data-zooming')) return;
     const r = dock.getBoundingClientRect(), root = document.documentElement.style;
     if (!r.width || !r.height) { ['--dock-up', '--dock-cx', '--dock-w'].forEach((k) => root.removeProperty(k)); return; }
     root.setProperty('--dock-up', Math.round(window.innerHeight - r.top + 12) + 'px');
@@ -251,6 +273,7 @@
     if (!dock) return;
     syncDockVars();
     window.addEventListener('resize', syncDockVars);
+    window.addEventListener('nc-scale-end', syncDockVars);
     if (window.ResizeObserver) new ResizeObserver(syncDockVars).observe(dock);   // the bar grows with the text and folds away
   }
   /* ------------------------------------------------ whole words, hyphens by syllables (v1.8)
@@ -346,17 +369,32 @@
   }
 
   /* -------------------------------------------------------------- theme */
+  let paletteTransition, requestedTheme;
   function applyTheme(theme, animate) {
     const root = document.documentElement;
-    root.classList.add('theme-switch');
-    root.dataset.theme = theme;
-    void root.offsetWidth; // Resolve the entire palette in one paint.
-    root.classList.remove('theme-switch');
-    if (animate) feedback($('#theme-toggle'), [{opacity:.65},{opacity:1}], 160);
+    const morph = animate && root.dataset.motion === 'normal' && !motionPref.matches;
+    requestedTheme = theme;
+    const update = () => {
+      if (requestedTheme !== theme) return;
+      root.classList.add('theme-switch');
+      root.dataset.theme = theme;
+      void root.offsetWidth;
+      root.classList.remove('theme-switch');
+    };
+    paletteTransition?.skipTransition();
+    if (morph && document.startViewTransition && !document.hidden) {
+      // Crossfade the rendered surfaces once. The live SVG keeps its own timeline.
+      const transition = document.startViewTransition(update);
+      paletteTransition = transition;
+      transition.ready.catch(() => {});
+      transition.finished.then(() => {
+        if (paletteTransition === transition) paletteTransition = null;
+      });
+    } else update();
     try { localStorage.setItem('nc-theme', theme); } catch (e) { /* storage may be unavailable */ }
   }
   function toggleTheme() {
-    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    const next = (requestedTheme || document.documentElement.dataset.theme) === 'dark' ? 'light' : 'dark';
     applyTheme(next, true);
     call('set_theme', next);
   }
@@ -517,6 +555,7 @@
       shown.forEach((s) => { const li = existing.get(s.id); if (li) updateSessionEl(li, s); });
       return;
     }
+    const reposition = window.ncMotion?.beforeList(list,'id');
     const keep = new Set(shown.map((x) => x.id));
     existing.forEach((li, id) => {                       // the leaving ones are marked first, so the reordering below leaves them where they are
       if (!keep.has(id)) { existing.delete(id); removeSessionEl(li); }
@@ -540,6 +579,7 @@
     if (S.tagFilter && !shown.length && !list.querySelector('.tag-empty:not(.removing)')) {
       list.append(el('li', 'tag-empty', 'В этой подборке пока нет чатов.'));
     }
+    reposition?.();
   }
   /* ------------------------------------------------- tags and collections */
   function applyTagsData(data) {
@@ -2056,6 +2096,7 @@
     const animation = node.animate(calm ? [{opacity:.74},{opacity:1}] : frames,
       {duration:calm ? 120 : duration, easing:'ease-out'});
     animation.id = 'nc-feedback';
+    return animation;
   }
   function revealQuote(cite, source, fresh) {
     cite.classList.add('open');
@@ -2205,7 +2246,7 @@
   }
   function scrollDown(smooth = true) {
     const w = $('#thread-wrap');
-    w.scrollTo({ top: w.scrollHeight, behavior: smooth && !reduced ? 'smooth' : 'auto' });
+    w.scrollTo({ top: w.scrollHeight, behavior: smooth && !reduced && document.documentElement.dataset.motion === 'normal' ? 'smooth' : 'auto' });
   }
   /* Words (or letters) fade in one after another. Used for the text of the model and for the greeting. */
   function revealWords(host, opt = {}) {
@@ -2256,16 +2297,13 @@
       host.normalize();
     }, base + Math.min(i, cap) * step + 1100);
   }
-  function appendLive(node) {
+  function appendLive(node, follow = true) {
     $('#thread').append(node);
     if (node.classList && node.classList.contains('msg') && !node.classList.contains('q')) {   // an answer arrives: its text appears softly
       node.classList.add('fresh-answer');
-      node.querySelectorAll('.x-text > *, .a-expl, .a-text').forEach((part,i)=>{
-        part.style.setProperty('--arrival', (90+Math.min(i,6)*68)+'ms');
-        part.classList.add('ink-arrival');
-      });
+      window.ncMotion?.words(node);
     }
-    scrollDown();
+    if (follow) scrollDown();
     return node;
   }
   // One clock keeps the page, the pupil and both ends of the ray together.
@@ -2431,11 +2469,12 @@
   const qInput = $('#q');
   function autosize() {
     const old = qInput.offsetHeight;
+    autosize.animation?.cancel();
     qInput.style.height = 'auto';
     const next = Math.min(qInput.scrollHeight,160);
     qInput.style.height = next + 'px';
-    if (old && next && Math.abs(next-old)>4 && !reduced && qInput.animate && document.activeElement===qInput)
-      qInput.animate([{height:old+'px'},{height:next+'px'}],{duration:145,easing:'ease-out'});
+    if (old && next && Math.abs(next-old)>4 && document.documentElement.dataset.motion==='normal' && qInput.animate)
+      autosize.animation = qInput.animate([{height:old+'px'},{height:next+'px'}],{duration:145,easing:'ease-out'});
   }
   function updateHasText() {
     const info = $('#compose-info');
@@ -2631,6 +2670,8 @@
   async function finishAsk(sid, run, res) {
     announce(res && res.ok ? 'Ответ готов' : 'Не удалось получить ответ');
     const active = sid === S.activeId;
+    const wrap = $('#thread-wrap');
+    const follow = active && wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 105;
     const wait = run.waitNode;
     run.waitNode = null;
     if (wait && wait.isConnected) {
@@ -2665,8 +2706,8 @@
       if (d.kind === 'explain' || d.kind === 'chat') d.question_text = run.text;
       appendLive(d.kind === 'explain' ? explainEl(d, 350, true)
         : d.kind === 'chat' ? chatEl(d)
-        : answerEl(d, 350, { text: run.text }, true));
-      followExpansion(900);   // after the citation has expanded
+        : answerEl(d, 350, { text: run.text }, true), follow);
+      if (follow) followExpansion(900);   // after the citation has expanded
       qInput.focus();
     } else {
       S.unread.add(sid);
@@ -3189,10 +3230,12 @@
     return row;
   }
 
+  const LARGE_FOLDER_THRESHOLD = 24;
   function folderEl(f) {
     const open = folderExpanded(f);
     const box = el('div', 'kb-folder' + (open ? ' open' : '') + (f.visible ? '' : ' closed'));
     box.dataset.fid = f.id;
+    box.classList.toggle('kb-large', f.documents.length >= LARGE_FOLDER_THRESHOLD);
     box.setAttribute('role', 'listitem');
     const head = el('div', 'kb-fhead');
     head.tabIndex = 0;
@@ -3211,7 +3254,7 @@
     } else {
       f.documents.forEach((d,i) => {
         const row=fileEl(d);
-        row.style.setProperty('--file-delay',Math.min(i,8)*24+'ms');
+        if (!box.classList.contains('kb-large')) row.style.setProperty('--file-delay', Math.min(i,8)*24+'ms');
         files.append(row);
       });
     }
@@ -3224,9 +3267,11 @@
     if (empty) updateGreeting(empty);
   }
   function renderKb() {
+    const reposition = window.ncMotion?.beforeList(kbList,'fid');
     kbEl.dataset.state = S.folders.length ? 'list' : 'empty';
     kbList.replaceChildren();
     S.folders.forEach((f) => kbList.append(folderEl(f)));
+    reposition?.();
     paintMarks();
     refreshEmptyText();
   }
@@ -3259,12 +3304,13 @@
       }
     }
   }
+  function paintFolderSummary(head) {
+    if (!head.parentElement.classList.contains('open')) paintRowMark(head);
+    else { $('.kb-fmk', head).replaceChildren(); head.dataset.mark = ''; }
+  }
   function paintMarks() {
     kbList.querySelectorAll('.kb-file').forEach(paintRowMark);
-    kbList.querySelectorAll('.kb-fhead').forEach((h) => {
-      const folded = !h.parentElement.classList.contains('open');
-      if (folded) paintRowMark(h); else { $('.kb-fmk', h).replaceChildren(); h.dataset.mark = ''; }
-    });
+    kbList.querySelectorAll('.kb-fhead').forEach(paintFolderSummary);
   }
   function marksFromScan(scan) {
     const out = {};
@@ -3763,15 +3809,33 @@
       if (row) { openViewer(+row.dataset.doc, null); return; }
       if (e.target.closest('.kb-fhead')) {
         const on = !box.classList.contains('open');
-        if (on) box.classList.add('animate');   // animate only a real user expand, never a re-render
-        const files=$('.kb-files',box);
-        const h=files.offsetHeight;
+        const files = $('.kb-files', box);
+        const motion = document.documentElement.dataset.motion === 'normal' && !motionPref.matches && files.animate;
+        const height = motion ? files.getBoundingClientRect().height / zoomK(box) : 0;
+        const opacity = height ? getComputedStyle(files).opacity : 0;
+        files._foldMotion?.cancel();
+        files._foldMotion = null;
+        box.classList.remove('animate');
         box.classList.toggle('open', on);
-        if (!on && files.animate && !reduced && document.documentElement.dataset.motion!=='calm') {
-          files.animate([{display:'block',height:h+'px',opacity:1,overflow:'hidden'},{display:'block',height:'0px',opacity:0,overflow:'hidden'}],{duration:160,easing:'ease-out'});
+        box.classList.toggle('kb-closing', !on && !!motion);
+        files.inert = !on;
+        if (motion) {
+          const end = on ? files.offsetHeight : 0;
+          const fold = files.animate([
+            {height:height+'px',opacity,overflow:'hidden'},
+            {height:end+'px',opacity:on?1:0,overflow:'hidden'}
+          ],{duration:280,easing:'cubic-bezier(.22,.7,.25,1)',id:'nc-feedback'});
+          files._foldMotion = fold;
+          const done = () => {
+            if (files._foldMotion !== fold) return;
+            files._foldMotion = null;
+            box.classList.remove('kb-closing');
+          };
+          fold.finished.then(done,done);
         }
         setExpanded(fid, on);
-        paintMarks();
+        // File marks haven't changed; update just this folder's folded summary.
+        paintFolderSummary($('.kb-fhead', box));
       }
     });
     kbList.addEventListener('keydown', (e) => {
@@ -5870,7 +5934,8 @@
       save();
       flash();
     });
-    const fit = () => { if (!drag) apply(preferred); };
+    const fit = () => { if (!drag && !$('#stage').hasAttribute('data-zooming')) apply(preferred); };
+    window.addEventListener('nc-scale-end',fit);
     window.addEventListener('resize', fit);
     if (window.ResizeObserver) new ResizeObserver(fit).observe($('#stage'));
     apply(width);
@@ -5969,7 +6034,7 @@
     button.onclick = () => {
       const heading = document.getElementById(button.dataset.jump);
       heading.focus({preventScroll: true});
-      heading.scrollIntoView({block: 'start'});
+      window.ncMotion ? ncMotion.jump(heading) : heading.scrollIntoView({block:'start'});
     };
   }
   function openSettings() {
@@ -5987,12 +6052,13 @@
     settingsPanel.setAttribute('aria-hidden', 'false');
     const body = $('.panel-body', settingsPanel);
     if (body) body.scrollTop = 0;                         // always open at the top (API key)
-    setTimeout(() => { if (body) body.scrollTop = 0; }, 60);
+    window.ncMotion?.reset();
     if (!S.settings.has_key) $('#key-input').focus({preventScroll: true});
   }
   function closeSettings() {
     const wasOpen = settingsPanel.classList.contains('open');
     $('#scrim').classList.remove('on');
+    window.ncMotion?.stop();
     settingsPanel.classList.remove('open');
     settingsPanel.setAttribute('aria-hidden', 'true');
     if (wasOpen) focusBack(S.settingsOpener);
@@ -6111,10 +6177,12 @@
     $('#viewer-expand').addEventListener('click', () => expandViewer(!$('#viewer').classList.contains('expanded')));
     $('#viewer-close').addEventListener('click', closeViewer);
     $('#viewer').addEventListener('click', (e) => { if (e.target.id === 'viewer') closeViewer(); });
-    // The interface size is applied only after the handle is released, not while dragging.
-    $('#scale-input').addEventListener('change', (e) => {
-      applyScale(e.target.value / 100);
-      call('set_scale', e.target.value / 100);
+    $('#scale-input').addEventListener('input', e => applyScale(e.target.value / 100));
+    $('#scale-input').addEventListener('change', e => {
+      const value = e.target.value / 100;
+      if (S.scale !== value) applyScale(value);
+      clearTimeout(scaleTimer);
+      call('set_scale', value);
     });
     const updCheck = $('#update-check');
     if (updCheck) updCheck.addEventListener('click', checkUpdate);
@@ -6357,7 +6425,7 @@
         V.opener = qInput;
         viewer.classList.add('open');
         viewer.setAttribute('aria-hidden', 'false');
-        body.scrollTo({ top: offset, behavior: 'instant' });
+        body.scrollTo({ top: offset, behavior: full() ? 'smooth' : 'instant' });
         focusBack($('#viewer-close'));
         resume.hidden = true;
       });
@@ -6840,17 +6908,6 @@
       seal.dataset.light = state;
       if (state !== 'welcome') seal.style.removeProperty('--lean');
     }
-    function tilt() {
-      frame = 0;
-      if (seal?.dataset.light !== 'welcome') return;
-      seal.style.setProperty('--lean', 'translate(' + x*3 + 'px,' + y*2 + 'px) rotate(' + x*4 + 'deg)');
-    }
-    window.addEventListener('pointermove', e => {
-      if (e.pointerType === 'touch' || seal?.dataset.light !== 'welcome') return;
-      x = 2*e.clientX/innerWidth - 1; y = 2*e.clientY/innerHeight - 1;
-      if (!frame) frame = requestAnimationFrame(tilt);
-    }, { passive: true });
-    document.documentElement.addEventListener('pointerleave', () => { x = y = 0; tilt(); });
     const observe = new MutationObserver(syncSeal);
     observe.observe(thread, {childList:true});
     observe.observe(composer, {attributes:true, attributeFilter:['class']});

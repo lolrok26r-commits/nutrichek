@@ -1435,8 +1435,8 @@ html.resizing .panel, html.resizing #app { transition: none !important; }
    ===================================================================== */
 
 /* Размер интерфейса меняется плавно: --s зарегистрирована как число, поэтому ширина, высота и масштаб идут вместе */
-@property --s { syntax: '<number>'; inherits: true; initial-value: 1; }
-#stage { transition: --s .55s cubic-bezier(.22, 1, .36, 1); }
+@property --s { syntax: '<number>'; inherits: false; initial-value: 1; }
+/* The scale and its layout dimensions change together, without per-frame reflow. */
 
 /* Нижняя панель настроек: кнопки переносятся и не касаются края даже при самой узкой панели */
 .panel-foot { padding: 14px 24px 18px; }

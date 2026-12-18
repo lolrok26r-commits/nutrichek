@@ -99,3 +99,15 @@ html.resizing #stage :is(#app,.panel) { transition:none !important }
 @keyframes vine-unfold { 0%,100% { transform:scale(0) rotate(-30deg) } 32%,70% { transform:scale(1) rotate(0) } }
 html:not([data-motion=normal]) .update-vines { display:none }
 @media (prefers-reduced-motion:reduce) { .update-vines { display:none } }
+
+/* Keep the DOM, tab navigation and search, but don't lay out offscreen row contents. */
+.kb-large:is(.open,.kb-closing) > .kb-files > .kb-file {
+  content-visibility:auto;
+  contain-intrinsic-block-size:auto 30px;
+}
+/* Keep both surfaces mounted while the dock trades height between them. */
+#dock .collapse {transition:grid-template-rows .32s var(--ease),opacity .24s ease,visibility 0s}
+#dock .collapse.collapsed {visibility:hidden;transition-delay:0s,0s,.32s}
+#dock .collapse.collapsed > .clip {pointer-events:none}
+#stage { transform-origin:0 0; }
+.kb-folder.kb-closing > .kb-files { display:block; pointer-events:none; }

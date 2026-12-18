@@ -94,14 +94,17 @@ const text = (n) => strip(n.textContent).replace(/\s+/g, ' ').trim();
   d.querySelector('#gear').click(); await sleep(200);
   const range = d.querySelector('#scale-input');
   range.value = '120'; range.dispatchEvent(new w.Event('change', { bubbles: true }));
-  ok('the size is applied at once (the stage scale follows)', d.querySelector('#stage').style.getPropertyValue('--s') === '1.2' && d.querySelector('#stage').hasAttribute('data-scaled'));
+  await sleep(480);
+  ok('the size settles at the requested scale', d.querySelector('#stage').style.getPropertyValue('--s') === '1.2' && d.querySelector('#stage').hasAttribute('data-scaled'));
   ok('and is saved without pressing «Сохранить»', calls.some((c) => c[0] === 'set_scale' && c[1] === 1.2));
   d.querySelector('#scrim').click(); await sleep(150); d.querySelector('#gear').click(); await sleep(250);
   ok('opening the settings again shows the size that is really applied (not the old number)', d.querySelector('#scale-input').value === '120' && d.querySelector('#scale-value').textContent === '120%');
   range.value = '100'; range.dispatchEvent(new w.Event('change', { bubbles: true }));
-  ok('back to 100%: the scaling frame is kept while the size glides back', d.querySelector('#stage').style.getPropertyValue('--s') === '1' && d.querySelector('#stage').hasAttribute('data-scaled'));
-  await sleep(900);
-  ok('and removed afterwards, once it is no longer needed', !d.querySelector('#stage').hasAttribute('data-scaled'));
+  await sleep(480);
+  ok('back to 100% restores the final geometry',
+    d.querySelector('#stage').style.getPropertyValue('--s') === '1' && !d.querySelector('#stage').hasAttribute('data-scaled'));
+  ok('reset to 100% is saved and shown immediately',
+    calls.some((c) => c[0] === 'set_scale' && c[1] === 1) && d.querySelector('#scale-value').textContent === '100%');
   d.querySelector('#scrim').click(); await sleep(200);
 
   /* 2. a deleted session: the title is shortened by words */

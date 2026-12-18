@@ -1,0 +1,24 @@
+/* Local transforms stay inside the controls, preserving all click targets. */
+#theme-toggle svg.nc-liquid, #think-toggle svg.nc-spokes {
+  transform:none !important;
+  overflow:visible;
+}
+#think-toggle .nc-spokes { width:20px; height:20px }
+#theme-toggle .nc-liquid { stroke:none; fill:none }
+#theme-toggle .nc-liquid > g { transform-origin:12px 12px; transition:none !important }
+.nc-seal .nc-sprout {
+  --growth:.49;
+  transform-origin:0 0;
+  transform:scale(var(--growth));
+  transition:transform .28s cubic-bezier(.15,.55,.3,1);
+}
+.nc-seal .nc-sprout.nc-open { transition:transform .15s ease-out }
+.nc-seal .nc-ink {
+  stroke-dasharray:1;
+  stroke-dashoffset:1;
+  stroke:var(--accent);
+  transition:stroke-dashoffset .26s ease-in;
+}
+.nc-seal.nc-reading .nc-ink { stroke-dashoffset:0; transition-duration:.48s }
+html:not([data-motion=normal]) .nc-seal :is(.nc-sprout,.nc-ink,.nc-blade),
+html:not([data-motion=normal]) #theme-toggle .nc-liquid > g { transition:none !important }

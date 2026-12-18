@@ -18,7 +18,7 @@ def _selftest() -> int:
     if sys.platform == "darwin":
         import webview.platforms.cocoa  # noqa: F401  (proves PyObjC/WebKit were bundled)
     for name in ("web/index.html", "web/style.css", "web/fx.css", "web/fx.js",
-                 "web/app.js", "web/boot.js"):
+                 "web/app.js", "web/boot.js", "web/continuity.js", "web/continuity.css", "web/controls.js", "web/controls.css", "web/botanical.js", "web/botanical.css"):
         path = resource_path(name)
         if not os.path.exists(path):
             print("SELFTEST FAIL missing:", path)

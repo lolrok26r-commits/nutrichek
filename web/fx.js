@@ -98,8 +98,9 @@
     // cursor and cannot be grabbed.
     th.addEventListener('pointerenter', function () { b.hoverThumb = true; wake(); });
     th.addEventListener('pointerleave', function () { b.hoverThumb = false; wake(); });
+    sc.addEventListener('nc-stop-wheel', () => { b.goal = null; });
     sc.addEventListener('wheel', function (e) {
-      if (reduced || e.ctrlKey || e.shiftKey || e.defaultPrevented) return;
+      if (document.documentElement.dataset.motion !== "normal" || reduced || e.ctrlKey || e.shiftKey || e.defaultPrevented) return;
       if (e.target.closest && e.target.closest('textarea')) return;
       var max = sc.scrollHeight - sc.clientHeight;
       if (max <= 0) return;
